@@ -768,3 +768,136 @@ class AgentProposal(Base):
     reviewed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     review_note: Mapped[Optional[str]] = mapped_column(Text)
     created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+# ===== TradeVault v2: Money Chain, Document Desk, Timers, Tasks & Tie-Out =====
+
+class MoneyLeg(Base):
+    __tablename__ = "money_leg"
+    __table_args__ = (UniqueConstraint("instrument_id", "leg_code", "drawing_id", name="uq_money_leg_inst_code"),)
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    instrument_id: Mapped[int] = mapped_column(PKInt, ForeignKey("instrument.id"), nullable=False)
+    leg_code: Mapped[str] = mapped_column(Text, nullable=False)  # ML-1..ML-15
+    drawing_id: Mapped[Optional[int]] = mapped_column(Integer, default=0)
+    direction: Mapped[str] = mapped_column(Text, nullable=False)  # OUT | IN
+    from_party: Mapped[str] = mapped_column(Text, nullable=False)
+    to_party: Mapped[str] = mapped_column(Text, nullable=False)
+    expected_amount: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    currency: Mapped[str] = mapped_column(Text, default="INR")
+    expected_inr: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    expected_date: Mapped[Optional[date]] = mapped_column(Date)
+    tolerance_inr: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("1"))
+    trm_flow_id: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("flow.id"))
+    fi_posting_id: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("fi_posting.id"))
+    bank_line_id: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("bank_statement_line.id"))
+    evidence_document_id: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("document.id"))
+    matched_amount_inr: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2))
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="EXPECTED")
+    break_code: Mapped[Optional[str]] = mapped_column(Text)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class RemittanceEvidence(Base):
+    __tablename__ = "remittance_evidence"
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    instrument_id: Mapped[int] = mapped_column(PKInt, ForeignKey("instrument.id"), nullable=False)
+    drawing_id: Mapped[Optional[int]] = mapped_column(Integer)
+    evidence_type: Mapped[str] = mapped_column(Text, nullable=False)  # MT103|UTR|BANK_ADVICE|SUPPLIER_CONFIRMATION|FIRC|REALISATION_ADVICE
+    reference: Mapped[Optional[str]] = mapped_column(Text)
+    amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2))
+    currency: Mapped[str] = mapped_column(Text, default="INR")
+    value_date: Mapped[Optional[date]] = mapped_column(Date)
+    document_id: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("document.id"))
+    source: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class DocumentExtraction(Base):
+    __tablename__ = "document_extraction"
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    document_id: Mapped[int] = mapped_column(PKInt, ForeignKey("document.id"), nullable=False)
+    field: Mapped[str] = mapped_column(Text, nullable=False)
+    value_text: Mapped[Optional[str]] = mapped_column(Text)
+    value_norm: Mapped[Optional[str]] = mapped_column(Text)
+    confidence: Mapped[Optional[Decimal]] = mapped_column(Numeric(5, 4))
+    page: Mapped[int] = mapped_column(Integer, default=1)
+    bbox: Mapped[Optional[Any]] = mapped_column(JSONType)
+    method: Mapped[str] = mapped_column(Text, default="REGEX")  # REGEX | TABLE | LLM
+    confirmed_by: Mapped[Optional[str]] = mapped_column(Text)
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class DocumentCheck(Base):
+    __tablename__ = "document_check"
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    document_id: Mapped[int] = mapped_column(PKInt, ForeignKey("document.id"), nullable=False)
+    rule_code: Mapped[str] = mapped_column(Text, nullable=False)  # DC-xx | DL-xx | DB-xx
+    result: Mapped[str] = mapped_column(Text, nullable=False)  # PASS | FAIL | WARN | NA
+    expected: Mapped[Optional[str]] = mapped_column(Text)
+    found: Mapped[Optional[str]] = mapped_column(Text)
+    message: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class Timer(Base):
+    __tablename__ = "timer"
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    instrument_id: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("instrument.id"))
+    bank_id: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("bank.id"))
+    code: Mapped[str] = mapped_column(Text, nullable=False)  # T-01..T-21
+    due_date: Mapped[Optional[date]] = mapped_column(Date)
+    basis_text: Mapped[Optional[str]] = mapped_column(Text)
+    earlier_of_json: Mapped[Optional[Any]] = mapped_column(JSONType)
+    state: Mapped[str] = mapped_column(Text, nullable=False, default="OK")  # OK|DUE_SOON|DUE_TODAY|OVERDUE|MET|NOT_APPLICABLE
+    met_on: Mapped[Optional[date]] = mapped_column(Date)
+    owner_role: Mapped[Optional[str]] = mapped_column(Text)
+    last_reminder_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class Task(Base):
+    __tablename__ = "task"
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(Text, nullable=False)  # STEP | BREAK | TIMER | DOCUMENT
+    source_id: Mapped[Optional[str]] = mapped_column(Text)
+    instrument_id: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("instrument.id"))
+    title: Mapped[str] = mapped_column(Text, nullable=False)
+    waiting_on_party: Mapped[Optional[str]] = mapped_column(Text)
+    owner_user_id: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("app_user.id"))
+    due_date: Mapped[Optional[date]] = mapped_column(Date)
+    state: Mapped[str] = mapped_column(Text, nullable=False, default="OPEN")  # OPEN | DONE | CANCELLED
+    created_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    done_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class TrmActivity(Base):
+    __tablename__ = "trm_activity"
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    instrument_id: Mapped[int] = mapped_column(PKInt, ForeignKey("instrument.id"), nullable=False)
+    activity_no: Mapped[str] = mapped_column(Text, nullable=False)  # 01 | 02 | SETTLE
+    user_id: Mapped[Optional[str]] = mapped_column(Text)
+    occurred_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    status_after: Mapped[Optional[str]] = mapped_column(Text)
+
+
+class BankOutstandingStatement(Base):
+    __tablename__ = "bank_outstanding_statement"
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    bank_id: Mapped[int] = mapped_column(PKInt, ForeignKey("bank.id"), nullable=False)
+    statement_date: Mapped[date] = mapped_column(Date, nullable=False)
+    bank_ref_no: Mapped[str] = mapped_column(Text, nullable=False)
+    kind: Mapped[Optional[str]] = mapped_column(Text)
+    amount: Mapped[Optional[Decimal]] = mapped_column(Numeric(18, 2))
+    currency: Mapped[str] = mapped_column(Text, default="INR")
+    bank_status: Mapped[str] = mapped_column(Text, default="OPEN")  # OPEN | EXPIRED | CANCELLED
+
+
+class PeriodTieout(Base):
+    __tablename__ = "period_tieout"
+    __table_args__ = (UniqueConstraint("period", "bank_id", name="uq_period_tieout_pb"),)
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    period: Mapped[str] = mapped_column(Text, nullable=False)
+    bank_id: Mapped[int] = mapped_column(PKInt, ForeignKey("bank.id"), nullable=False)
+    trm_total: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    fi_total: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    bank_total: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    diff: Mapped[Decimal] = mapped_column(Numeric(18, 2), default=Decimal("0"))
+    explained_by_breaks: Mapped[int] = mapped_column(Integer, default=0)
+    signed_off_by: Mapped[Optional[str]] = mapped_column(Text)
