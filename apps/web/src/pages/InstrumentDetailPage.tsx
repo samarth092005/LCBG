@@ -17,7 +17,7 @@ export const InstrumentDetailPage: React.FC<{
   const { id } = useParams();
   const navigate = useNavigate();
   const [inst, setInst] = useState<any>(null);
-  const [tab, setTab] = useState<'terms' | 'closure' | 'financials' | 'audit'>('terms');
+  const [tab, setTab] = useState<'closure' | 'financials' | 'audit'>('closure');
   const [postings, setPostings] = useState<any[] | null>(null);
   const [postingsErr, setPostingsErr] = useState('');
   const [letter, setLetter] = useState<any>(null);
@@ -94,50 +94,38 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       </div>
 
-      {/* 3-Party Swimlane Flow & Documents Strip (Spec §8.1) */}
-      <div className="card" style={{ marginBottom: '1.25rem' }}>
+      {/* 2-Column Enterprise Lifecycle Timeline + Sticky Summary Sidebar */}
+      <div style={{ marginBottom: '1.25rem' }}>
         {inst.flow?.lanes?.length > 0 && inst.flow?.steps?.length > 0 ? (
           <PartySwimlane
             flow={inst.flow}
+            inst={inst}
             onUploadDoc={(dt) => setUploadDocType(dt)}
             onDraftLetter={(t) => openLetter(t)}
           />
         ) : (
-          <MilestoneStepper
-            steps={buildMilestonesForInstrument(inst)}
-            getActionLabel={getMilestoneActionLabel}
-            onAction={handleMilestoneAction}
-          />
+          <div className="card">
+            <MilestoneStepper
+              steps={buildMilestonesForInstrument(inst)}
+              getActionLabel={getMilestoneActionLabel}
+              onAction={handleMilestoneAction}
+            />
+          </div>
         )}
       </div>
 
       <div className="subtabs">
         {([
-          ['terms', 'Terms & Links'],
-          ['closure', `Closure (${inst.closure_items_done}/${inst.closure_items_total})`],
-          ['financials', `Financials & FI (${(inst.flows || []).length})`],
-          ['audit', `Risk & Audit (${(inst.breaks?.length || 0) + (inst.alerts?.length || 0) + (inst.validations?.length || 0)})`],
+          ['closure', `Closure & Edits (${inst.closure_items_done}/${inst.closure_items_total})`],
+          ['financials', `Flows & FI (${(inst.flows || []).length})`],
+          ['audit', `Audit & Issues (${(inst.breaks?.length || 0) + (inst.alerts?.length || 0) + (inst.validations?.length || 0)})`],
         ] as const).map(([k, lbl]) => (
           <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
         ))}
       </div>
 
-      {tab === 'terms' && (
-        <div className="grid-2">
-          <div className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.9rem' }}>Key terms</h3>
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.9rem', fontSize: 13 }}>
-              <div><div className="card-sub">Counterparty</div><div style={{ fontWeight: 500, marginTop: 2 }}>{inst.counterparty_name}</div></div>
-              <div><div className="card-sub">Amount (INR)</div><div className="mono" style={{ fontWeight: 600, marginTop: 2 }}>{formatInrExact(inst.amount_inr)}</div></div>
-              <div><div className="card-sub">Start date</div><div className="mono" style={{ marginTop: 2 }}>{formatDate(inst.start_date)}</div></div>
-              <div><div className="card-sub">Validity / Expiry</div><div className="mono" style={{ marginTop: 2 }}>{formatDate(inst.end_date)}</div></div>
-              <div><div className="card-sub">Claim expiry</div><div className="mono" style={{ marginTop: 2 }}>{formatDate(inst.claim_expiry_date)}</div></div>
-              <div><div className="card-sub">Margin FD</div><div className="mono" style={{ marginTop: 2 }}>{inst.margin_fd_no || '—'} ({formatInrShort(inst.required_margin_inr)})</div></div>
-              <div><div className="card-sub">Commission wasted</div><div className="mono" style={{ marginTop: 2, color: inst.commission_wasted_to_date > 0 ? 'var(--m-rose)' : 'inherit' }}>{formatInrExact(inst.commission_wasted_to_date)}</div></div>
-              <div><div className="card-sub">Business / PC</div><div className="mono" style={{ marginTop: 2 }}>{inst.business} · {inst.profit_center}</div></div>
-            </div>
-          </div>
-
+      {tab === 'closure' && (
+        <div className="grid-2" style={{ alignItems: 'start' }}>
           <div className="card">
             <h3 className="card-title" style={{ marginBottom: '0.35rem' }}>Portal-entered fields</h3>
             <p className="card-sub" style={{ marginBottom: '1rem' }}>Editable when not stored in SAP S21. Recorded in immutable audit log.</p>
@@ -162,11 +150,8 @@ export const InstrumentDetailPage: React.FC<{
               Save fields
             </button>
           </div>
-        </div>
-      )}
 
-      {tab === 'closure' && (
-        <div className="card">
+          <div className="card">
           <div className="card-head">
             <h3 className="card-title">Closure checklist</h3>
             <span className="pill" style={{ background: 'var(--m-accent-soft)', color: 'var(--m-accent)' }}>
@@ -176,7 +161,7 @@ export const InstrumentDetailPage: React.FC<{
           {closureChecks.length === 0 ? (
             <p className="card-sub">No closure checklist items generated yet.</p>
           ) : closureChecks.map((ci) => (
-            <label key={ci.item_code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 0', borderBottom: '1px solid var(--m-border)', cursor: 'pointer', fontSize: 13 }}>
+            <label key={ci.item_code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 0', borderBottom: '1px solid var(--m-border)', cursor: ci.auto ? 'default' : 'pointer', fontSize: 13 }}>
               <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
                 <input
                   type="checkbox"
@@ -195,6 +180,7 @@ export const InstrumentDetailPage: React.FC<{
               </span>
             </label>
           ))}
+          </div>
         </div>
       )}
 
@@ -248,8 +234,8 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       )}
 
-      {tab === 'terms' && (inst.drawings?.length > 0 || inst.discrepancies?.length > 0 || inst.reductions?.length > 0 || inst.relations?.length > 0 || inst.shares?.length > 0 || inst.transfers?.length > 0 || inst.custody?.length > 0) && (
-        <div className="grid-2" style={{ marginTop: '1rem' }}>
+      {tab === 'audit' && (inst.drawings?.length > 0 || inst.discrepancies?.length > 0 || inst.reductions?.length > 0 || inst.relations?.length > 0 || inst.shares?.length > 0 || inst.transfers?.length > 0 || inst.custody?.length > 0) && (
+        <div className="grid-2" style={{ marginBottom: '1rem' }}>
           <div className="card">
             <h3 className="card-title" style={{ marginBottom: '0.6rem' }}>Drawings &amp; Discrepancies</h3>
             {(inst.drawings || []).length === 0 ? <p className="card-sub">No LC drawings recorded.</p> : (inst.drawings || []).map((dr: any, idx: number) => (

@@ -85,7 +85,7 @@ def verify_document_fields(
 def get_lanes_for_kind(kind: str) -> List[Dict[str, str]]:
     if kind == "IMPORT_LC":
         return [
-            {"id": "BUYER", "label": "Buyer (Astral)", "color": "blue"},
+            {"id": "BUYER", "label": "Buyer (Us)", "color": "blue"},
             {"id": "ISSUING_BANK", "label": "Issuing Bank", "color": "purple"},
             {"id": "ADVISING_BANK", "label": "Advising / Confirming Bank", "color": "purple"},
             {"id": "SELLER", "label": "Seller (Supplier)", "color": "teal"},
@@ -95,11 +95,11 @@ def get_lanes_for_kind(kind: str) -> List[Dict[str, str]]:
             {"id": "BUYER", "label": "Buyer (Customer)", "color": "teal"},
             {"id": "ISSUING_BANK", "label": "Buyer's Issuing Bank", "color": "purple"},
             {"id": "ADVISING_BANK", "label": "Advising Bank (Ours)", "color": "purple"},
-            {"id": "SELLER", "label": "Seller (Astral)", "color": "blue"},
+            {"id": "SELLER", "label": "Seller (Us)", "color": "blue"},
         ]
     if kind == "INLAND_LC":
         return [
-            {"id": "BUYER", "label": "Buyer (Astral)", "color": "blue"},
+            {"id": "BUYER", "label": "Buyer (Us)", "color": "blue"},
             {"id": "ISSUING_BANK", "label": "Issuing Bank", "color": "purple"},
             {"id": "ADVISING_BANK", "label": "Seller's Bank", "color": "purple"},
             {"id": "SELLER", "label": "Seller (Supplier)", "color": "teal"},
@@ -108,10 +108,10 @@ def get_lanes_for_kind(kind: str) -> List[Dict[str, str]]:
         return [
             {"id": "APPLICANT", "label": "Applicant (Supplier)", "color": "teal"},
             {"id": "SUPPLIER_BANK", "label": "Supplier's Bank", "color": "purple"},
-            {"id": "BENEFICIARY", "label": "Beneficiary (Astral)", "color": "blue"},
+            {"id": "BENEFICIARY", "label": "Beneficiary (Us)", "color": "blue"},
         ]
     return [
-        {"id": "APPLICANT", "label": "Applicant (Astral)", "color": "blue"},
+        {"id": "APPLICANT", "label": "Applicant (Us)", "color": "blue"},
         {"id": "GUARANTOR_BANK", "label": "Guarantor Bank", "color": "purple"},
         {"id": "BENEFICIARY", "label": "Beneficiary (Customer / Auth)", "color": "teal"},
     ]
@@ -369,10 +369,10 @@ def derive_party_flow(
 
         _add_step("RB-01", "BG required by PO", "APPLICANT", 1, "AUTO", bool(links), "Applicant", "Link PO/contract with BG clause", reached_on=inst.get("start_date"), step_checks=[_chk("RB-01", "PS-1", "SELLER", "Supplier in BP master", ps1_status, ps1_detail)])
         _add_step("RB-02", "BG received", "SUPPLIER_BANK", 2, "AUTO_DOC", has_bg and has_bank_ref, "Supplier Bank", "Original BG / e-BG copy", reached_on=doc_dates.get("BG_SCAN") or inst.get("start_date"))
-        _add_step("RB-03", "Verified with issuing bank", "BENEFICIARY", 3, "CONFIRM", verified, "Astral / Bank", "Confirm authenticity (B3V)", requires_checker=True, due_date=(inst["start_date"] + timedelta(days=7)) if inst.get("start_date") else None, reached_on=doc_dates.get("BANK_VERIFICATION"), step_checks=[rb3_chk])
-        _add_step("RB-04", "Text checked vs contract", "BENEFICIARY", 4, "CONFIRM", verified and bool(inst.get("claim_expiry_date")), "Astral", "Check amount % and claim expiry", reached_on=inst.get("start_date"))
-        _add_step("RB-05", "Expiry / claim watch", "BENEFICIARY", 5, "AUTO", bool(inst.get("claim_expiry_date") and as_of > inst["claim_expiry_date"]) or returned, "Astral", "Watch claim expiry", due_date=inst.get("claim_expiry_date"), reached_on=inst.get("claim_expiry_date"))
-        _add_step("RB-06", "Obligation done & returned", "BENEFICIARY", 6, "CONFIRM", returned or inst.get("status") == "CLOSED", "Astral", "Return original BG to supplier", requires_checker=True, reached_on=doc_dates.get("ORIGINAL_RETURNED") or inst.get("cancellation_date"))
+        _add_step("RB-03", "Verified with issuing bank", "BENEFICIARY", 3, "CONFIRM", verified, "Our Company / Bank", "Confirm authenticity (B3V)", requires_checker=True, due_date=(inst["start_date"] + timedelta(days=7)) if inst.get("start_date") else None, reached_on=doc_dates.get("BANK_VERIFICATION"), step_checks=[rb3_chk])
+        _add_step("RB-04", "Text checked vs contract", "BENEFICIARY", 4, "CONFIRM", verified and bool(inst.get("claim_expiry_date")), "Our Company", "Check amount % and claim expiry", reached_on=inst.get("start_date"))
+        _add_step("RB-05", "Expiry / claim watch", "BENEFICIARY", 5, "AUTO", bool(inst.get("claim_expiry_date") and as_of > inst["claim_expiry_date"]) or returned, "Our Company", "Watch claim expiry", due_date=inst.get("claim_expiry_date"), reached_on=inst.get("claim_expiry_date"))
+        _add_step("RB-06", "Obligation done & returned", "BENEFICIARY", 6, "CONFIRM", returned or inst.get("status") == "CLOSED", "Our Company", "Return original BG to supplier", requires_checker=True, reached_on=doc_dates.get("ORIGINAL_RETURNED") or inst.get("cancellation_date"))
     else:
         has_bg_doc = doc_state.get("BG_SCAN") in ("RECEIVED", "VERIFIED")
         has_rel = doc_state.get("RELEASE_LETTER") in ("RECEIVED", "VERIFIED")

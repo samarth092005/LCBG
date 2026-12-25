@@ -451,8 +451,8 @@ def main() -> None:
             if not na:
                 continue
             wp = str(na.get("waiting_on_party") or "").lower()
-            bucket = "bank" if "bank" in wp else ("us" if any(k in wp for k in ("buyer", "applicant", "astral")) and oi["direction"] == "ISSUED" else "counterparty")
-            if oi["kind"] == "RECEIVED_BG" and "astral" in wp:
+            bucket = "bank" if "bank" in wp else ("us" if any(k in wp for k in ("buyer", "applicant", "our company")) and oi["direction"] == "ISSUED" else "counterparty")
+            if oi["kind"] == "RECEIVED_BG" and "our company" in wp:
                 bucket = "us"
             amt = float(oi.get("amount_inr") or 0)
             mgn = float(oi.get("required_margin_inr") or 0)

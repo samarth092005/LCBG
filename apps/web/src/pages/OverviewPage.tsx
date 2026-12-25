@@ -93,7 +93,7 @@ export const OverviewPage: React.FC<{
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem', marginBottom: '1.1rem' }}>
           {([
             ['bank', 'Waiting on banks', '#7c3aed'],
-            ['us', 'Waiting on us (Astral)', '#2563eb'],
+            ['us', 'Waiting on us (CO 1000)', '#2563eb'],
             ['counterparty', 'Waiting on counterparties', '#0d9488'],
           ] as const).map(([key, title, color]) => {
             const g = cfoFlow.waiting[key] || { count: 0, amount_inr: 0, margin_inr: 0 };
