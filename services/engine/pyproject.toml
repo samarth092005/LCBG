@@ -1,0 +1,29 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lcbg-engine"
+version = "1.0.0"
+description = "LC & BG Reconciliation Control Tower processing engine"
+requires-python = ">=3.11"
+dependencies = [
+    "typer>=0.12",
+    "pandas>=2.2",
+    "openpyxl>=3.1",
+    "sqlalchemy>=2.0",
+    "psycopg[binary]>=3.1",
+    "rapidfuzz>=3.9",
+    "faker>=28.0",
+    "pyyaml>=6.0",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+lcbg = "lcbg_engine.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["lcbg_engine*"]

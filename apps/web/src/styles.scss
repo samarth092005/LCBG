@@ -1,0 +1,87 @@
+@use '@carbon/react';
+
+body {
+  font-family: 'IBM Plex Sans', 'Helvetica Neue', Arial, sans-serif;
+  margin: 0;
+}
+
+.mono {
+  font-family: 'IBM Plex Mono', monospace;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1rem;
+  margin-bottom: 2rem;
+}
+
+@media (max-width: 1200px) {
+  .kpi-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 768px) {
+  .kpi-grid {
+    grid-template-columns: repeat(1, minmax(0, 1fr));
+  }
+}
+
+.kpi-tile {
+  min-height: 128px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.kpi-value {
+  font-size: 1.75rem;
+  font-weight: 400;
+  line-height: 2.25rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.kpi-error {
+  color: #da1e28;
+}
+
+.kpi-success {
+  color: #24a148;
+}
+
+.page-content {
+  padding: 2rem;
+  max-width: 1584px;
+}
+
+.section-gap {
+  margin-top: 2rem;
+}
+
+.bar-track {
+  height: 12px;
+  background: #e0e0e0;
+  width: 100%;
+  margin-top: 4px;
+}
+
+.bar-fill-lc {
+  height: 100%;
+  background: #1192e8;
+}
+
+.bar-fill-bg {
+  height: 100%;
+  background: #6929c4;
+}
+
+.bar-fill-err {
+  height: 100%;
+  background: #da1e28;
+}

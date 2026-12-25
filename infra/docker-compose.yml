@@ -1,0 +1,80 @@
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: lcbg-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-lcbg}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-lcbg}
+      POSTGRES_DB: ${POSTGRES_DB:-lcbg}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./db/init.sql:/docker-entrypoint-initdb.d/01-init.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U lcbg -d lcbg"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mailhog:
+    image: mailhog/mailhog:latest
+    container_name: lcbg-mailhog
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  engine:
+    build:
+      context: ../services/engine
+    container_name: lcbg-engine
+    environment:
+      DATABASE_URL: postgresql://lcbg:lcbg@db:5432/lcbg
+      DATA_DIR: /data
+      SOURCE_MODE: ${SOURCE_MODE:-dummy}
+      AS_OF_DATE: ${AS_OF_DATE:-2027-03-24}
+      SMTP_HOST: mailhog
+      SMTP_PORT: 1025
+      AGENTS_ENABLED: ${AGENTS_ENABLED:-false}
+    volumes:
+      - ../data:/data
+      - ../config:/app/config:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    command: ["sleep", "infinity"]
+
+  api:
+    build:
+      context: ../apps/api
+    container_name: lcbg-api
+    environment:
+      DATABASE_URL: postgresql://lcbg:lcbg@db:5432/lcbg
+      DATA_DIR: /data
+      API_PORT: 3000
+      AUTH_MODE: dev
+      SMTP_HOST: mailhog
+      SMTP_PORT: 1025
+      APP_BASE_URL: http://localhost:5173
+      AGENTS_ENABLED: ${AGENTS_ENABLED:-false}
+    ports:
+      - "3000:3000"
+    volumes:
+      - ../data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+  web:
+    build:
+      context: ../apps/web
+    container_name: lcbg-web
+    ports:
+      - "5173:5173"
+    environment:
+      VITE_API_URL: http://localhost:3000/api/v1
+    depends_on:
+      - api
+
+volumes:
+  pgdata:

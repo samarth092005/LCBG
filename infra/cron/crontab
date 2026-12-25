@@ -1,0 +1,9 @@
+# IST schedules (run with supercronic in production)
+# Nightly pipeline at 01:00 IST
+0 1 * * * lcbg run-pipeline --source odata
+# Daily digest on weekdays at 08:30 IST
+30 8 * * 1-5 lcbg send-alerts --digest
+# Weekly CFO summary Mondays 09:00 IST
+0 9 * * 1 lcbg send-alerts --weekly
+# Period tie-out (R6) on 2nd working day of month at 06:00 IST
+0 6 2 * * lcbg reconcile --period last-month

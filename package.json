@@ -1,0 +1,23 @@
+{
+  "name": "lcbg-control-tower",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LC & BG Reconciliation Control Tower (SAP TRM add-on, read-only)",
+  "workspaces": [
+    "apps/api",
+    "apps/web"
+  ],
+  "scripts": {
+    "dev:api": "npm --workspace apps/api run start:dev",
+    "dev:web": "npm --workspace apps/web run dev",
+    "build": "npm --workspace apps/api run build && npm --workspace apps/web run build",
+    "build:api": "npm --workspace apps/api run build",
+    "build:web": "npm --workspace apps/web run build",
+    "test:api": "npm --workspace apps/api test",
+    "test:web": "npm --workspace apps/web test",
+    "prisma:generate": "npm --workspace apps/api run prisma:generate"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

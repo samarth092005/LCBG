@@ -1,0 +1,757 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Setting {
+  key         String   @id
+  value       Json
+  description String?
+  updatedBy   String?  @map("updated_by")
+  updatedAt   DateTime @default(now()) @map("updated_at") @db.Timestamptz
+
+  @@map("setting")
+}
+
+model CodeMap {
+  id          BigInt  @id @default(autoincrement())
+  system      String  @default("S21")
+  field       String
+  code        String
+  mapsTo      String  @map("maps_to")
+  description String?
+
+  @@unique([system, field, code])
+  @@map("code_map")
+}
+
+model AppUser {
+  id                  BigInt   @id @default(autoincrement())
+  email               String   @unique
+  name                String
+  role                String
+  isFinanceController Boolean  @default(false) @map("is_finance_controller")
+  profitCenters       String[] @default([]) @map("profit_centers")
+  active              Boolean  @default(true)
+
+  instrumentsOwned Instrument[] @relation("InstrumentOwner")
+  breaksOwned      ReconBreak[] @relation("BreakOwner")
+  alertsOwned      Alert[]      @relation("AlertOwner")
+
+  @@map("app_user")
+}
+
+model Bank {
+  id        BigInt   @id @default(autoincrement())
+  bpNo      String?  @unique @map("bp_no")
+  name      String
+  shortCode String   @map("short_code")
+  branch    String?
+  swiftBic  String?  @map("swift_bic")
+  ifsc      String?
+  rmName    String?  @map("rm_name")
+  rmEmail   String?  @map("rm_email")
+  source    String?
+  sourceRef String?  @map("source_ref")
+  loadedAt  DateTime @default(now()) @map("loaded_at") @db.Timestamptz
+
+  aliases            BankAlias[]
+  limits             FacilityLimit[]
+  instruments        Instrument[]     @relation("BankInstruments")
+  confirmedInsts     Instrument[]     @relation("ConfirmingBankInstruments")
+  statements         BankStatement[]
+  breaks             ReconBreak[]
+  limitSnapshots     LimitSnapshot[]
+  bgShares           BgShare[]
+  chargeTariffs      ChargeTariff[]
+  moneyReleasedItems MoneyReleased[]
+
+  @@map("bank")
+}
+
+model BankAlias {
+  id     BigInt @id @default(autoincrement())
+  bankId BigInt @map("bank_id")
+  alias  String @unique
+  bank   Bank   @relation(fields: [bankId], references: [id])
+
+  @@map("bank_alias")
+}
+
+model Counterparty {
+  id           BigInt   @id @default(autoincrement())
+  bpNo         String?  @unique @map("bp_no")
+  legalName    String   @map("legal_name")
+  address      String?
+  city         String?
+  country      String   @default("IN")
+  vendorNo     String?  @map("vendor_no")
+  customerNo   String?  @map("customer_no")
+  isGovernment Boolean  @default(false) @map("is_government")
+  source       String?
+  sourceRef    String?  @map("source_ref")
+  loadedAt     DateTime @default(now()) @map("loaded_at") @db.Timestamptz
+
+  instruments Instrument[]
+
+  @@map("counterparty")
+}
+
+model FacilityLimit {
+  id                     BigInt    @id @default(autoincrement())
+  bankId                 BigInt    @map("bank_id")
+  limitType              String    @map("limit_type")
+  sanctionedInr          Decimal   @map("sanctioned_inr") @db.Decimal(18, 2)
+  interchangeable        Boolean   @default(false)
+  interchangeCapInr      Decimal?  @map("interchange_cap_inr") @db.Decimal(18, 2)
+  marginPct              Decimal?  @map("margin_pct") @db.Decimal(9, 6)
+  commissionRate         Decimal?  @map("commission_rate") @db.Decimal(9, 6)
+  minCommissionInr       Decimal?  @map("min_commission_inr") @db.Decimal(18, 2)
+  sblcBucket             String?   @map("sblc_bucket")
+  commissionOnTolerance  Boolean   @default(false) @map("commission_on_tolerance")
+  commissionBillingCycle String    @default("QUARTERLY_ADVANCE") @map("commission_billing_cycle")
+  quarterBasis           String    @default("ISSUE_DATE") @map("quarter_basis")
+  temporary              Boolean   @default(false)
+  validFrom              DateTime? @map("valid_from") @db.Date
+  validTo                DateTime? @map("valid_to") @db.Date
+  sanctionRef            String?   @map("sanction_ref")
+  source                 String    @default("PORTAL")
+  updatedBy              String?   @map("updated_by")
+  loadedAt               DateTime  @default(now()) @map("loaded_at") @db.Timestamptz
+
+  bank Bank @relation(fields: [bankId], references: [id])
+
+  @@unique([bankId, limitType, validFrom])
+  @@map("facility_limit")
+}
+
+model FxRate {
+  currency   String
+  rateDate   DateTime @map("rate_date") @db.Date
+  inrPerUnit Decimal  @map("inr_per_unit") @db.Decimal(18, 6)
+  source     String?
+
+  @@id([currency, rateDate])
+  @@map("fx_rate")
+}
+
+model Instrument {
+  id                       BigInt    @id @default(autoincrement())
+  companyCode              String    @map("company_code")
+  dealNo                   String    @map("deal_no")
+  kind                     String
+  bgType                   String?   @map("bg_type")
+  productType              String?   @map("product_type")
+  transactionType          String?   @map("transaction_type")
+  direction                String
+  bankId                   BigInt?   @map("bank_id")
+  confirmingBankId         BigInt?   @map("confirming_bank_id")
+  bankRefNo                String?   @map("bank_ref_no")
+  counterpartyId           BigInt?   @map("counterparty_id")
+  amount                   Decimal   @db.Decimal(18, 2)
+  originalAmount           Decimal?  @map("original_amount") @db.Decimal(18, 2)
+  currency                 String    @default("INR")
+  amountInr                Decimal?  @map("amount_inr") @db.Decimal(18, 2)
+  tolerancePct             Decimal?  @default(0) @map("tolerance_pct") @db.Decimal(9, 6)
+  paidAmountInr            Decimal?  @default(0) @map("paid_amount_inr") @db.Decimal(18, 2)
+  startDate                DateTime  @map("start_date") @db.Date
+  endDate                  DateTime  @map("end_date") @db.Date
+  claimExpiryDate          DateTime? @map("claim_expiry_date") @db.Date
+  latestShipmentDate       DateTime? @map("latest_shipment_date") @db.Date
+  presentationDays         Int?      @map("presentation_days")
+  usanceDays               Int?      @default(0) @map("usance_days")
+  acceptanceDate           DateTime? @map("acceptance_date") @db.Date
+  maturityDate             DateTime? @map("maturity_date") @db.Date
+  cancellationDate         DateTime? @map("cancellation_date") @db.Date
+  releaseDate              DateTime? @map("release_date") @db.Date
+  contractEndDate          DateTime? @map("contract_end_date") @db.Date
+  firstDemand              Boolean?  @map("first_demand")
+  autoRenewal              Boolean   @default(false) @map("auto_renewal")
+  placeOfExpiry            String?   @map("place_of_expiry")
+  placeOfExpiryTz          String    @default("Asia/Kolkata") @map("place_of_expiry_tz")
+  conditionsText           String?   @map("conditions_text")
+  profitCenter             String?   @map("profit_center")
+  costCenter               String?   @map("cost_center")
+  business                 String?
+  ownerUserId              BigInt?   @map("owner_user_id")
+  marginPct                Decimal?  @map("margin_pct") @db.Decimal(9, 6)
+  commissionRate           Decimal?  @map("commission_rate") @db.Decimal(9, 6)
+  marginFdNo               String?   @map("margin_fd_no")
+  requiredMarginInr        Decimal?  @map("required_margin_inr") @db.Decimal(18, 2)
+  lcPaymentType            String?   @map("lc_payment_type")
+  usanceBase               String?   @map("usance_base")
+  confirmed                Boolean   @default(false)
+  confirmationFeeBy        String?   @map("confirmation_fee_by")
+  revolving                Boolean   @default(false)
+  revolvingBasis           String?   @map("revolving_basis")
+  revolvingCumulative      Boolean?  @map("revolving_cumulative")
+  revolvePeriodMonths      Int?      @map("revolve_period_months")
+  revolveCount             Int?      @map("revolve_count")
+  revolutionsUsed          Int       @default(0) @map("revolutions_used")
+  transferable             Boolean   @default(false)
+  backToBack               Boolean   @default(false) @map("back_to_back")
+  redClause                Boolean   @default(false) @map("red_clause")
+  greenClause              Boolean   @default(false) @map("green_clause")
+  incoterm                 String?
+  eucp                     Boolean   @default(false)
+  bgStructure              String    @default("DIRECT") @map("bg_structure")
+  sblcType                 String?   @map("sblc_type")
+  conditional              Boolean   @default(false)
+  reducing                 Boolean   @default(false)
+  partialInvocationAllowed Boolean   @default(true) @map("partial_invocation_allowed")
+  claimPeriodMonths        Int?      @map("claim_period_months")
+  renewalPeriodMonths      Int?      @map("renewal_period_months")
+  nonRenewalNoticeDays     Int?      @map("non_renewal_notice_days")
+  finalExpiryDate          DateTime? @map("final_expiry_date") @db.Date
+  eBg                      Boolean   @default(false) @map("e_bg")
+  neslEbgId                String?   @map("nesl_ebg_id")
+  sfmsAdvised              Boolean   @default(false) @map("sfms_advised")
+  sfmsRef                  String?   @map("sfms_ref")
+  stampDutyState           String?   @map("stamp_duty_state")
+  estampCertNo             String?   @map("estamp_cert_no")
+  governingRules           String?   @map("governing_rules")
+  formatRef                String?   @map("format_ref")
+  crossBorder              Boolean   @default(false) @map("cross_border")
+  invokedPaidInr           Decimal   @default(0) @map("invoked_paid_inr") @db.Decimal(18, 2)
+  acceptedNotPaidInr       Decimal   @default(0) @map("accepted_not_paid_inr") @db.Decimal(18, 2)
+  utilisedInr              Decimal   @default(0) @map("utilised_inr") @db.Decimal(18, 2)
+  legacy                   Boolean   @default(false)
+  kindOverride             String?   @map("kind_override")
+  kindOverrideReason       String?   @map("kind_override_reason")
+  closedReason             String?   @map("closed_reason")
+  status                   String    @default("REQUESTED")
+  milestone                String?
+  versionNo                Int       @default(1) @map("version_no")
+  daysToEnd                Int?      @map("days_to_end")
+  daysToClaimExpiry        Int?      @map("days_to_claim_expiry")
+  daysOverdue              Int?      @map("days_overdue")
+  commissionWastedToDate   Decimal   @default(0) @map("commission_wasted_to_date") @db.Decimal(18, 2)
+  closureItemsDone         Int       @default(0) @map("closure_items_done")
+  closureItemsTotal        Int       @default(0) @map("closure_items_total")
+  dataIssue                Boolean   @default(false) @map("data_issue")
+  sourceMissing            Boolean   @default(false) @map("source_missing")
+  source                   String
+  sourceRef                String?   @map("source_ref")
+  loadedAt                 DateTime  @default(now()) @map("loaded_at") @db.Timestamptz
+  derivedAt                DateTime? @map("derived_at") @db.Timestamptz
+
+  bank           Bank?               @relation("BankInstruments", fields: [bankId], references: [id])
+  confirmingBank Bank?               @relation("ConfirmingBankInstruments", fields: [confirmingBankId], references: [id])
+  counterparty   Counterparty?       @relation(fields: [counterpartyId], references: [id])
+  owner          AppUser?            @relation("InstrumentOwner", fields: [ownerUserId], references: [id])
+  versions       InstrumentVersion[]
+  flows          Flow[]
+  postings       FiPosting[]
+  links          Link[]
+  documents      Document[]
+  custodyLogs    CustodyLog[]
+  discrepancies  LcDiscrepancy[]
+  drawings       LcDrawing[]
+  transfers      LcTransfer[]
+  reductions     BgReductionSchedule[]
+  shares         BgShare[]
+  closureChecks  ClosureCheck[]
+  alerts         Alert[]
+  breaks         ReconBreak[]
+  validations    ValidationResult[]
+  moneyReleased  MoneyReleased?
+
+  @@unique([companyCode, dealNo])
+  @@map("instrument")
+}
+
+model InstrumentVersion {
+  id            BigInt    @id @default(autoincrement())
+  instrumentId  BigInt    @map("instrument_id")
+  versionNo     Int       @map("version_no")
+  changeType    String    @map("change_type")
+  field         String?
+  oldValue      String?   @map("old_value")
+  newValue      String?   @map("new_value")
+  effectiveDate DateTime? @map("effective_date") @db.Date
+  approvalRef   String?   @map("approval_ref")
+  source        String?
+  sourceRef     String?   @map("source_ref")
+  loadedAt      DateTime  @default(now()) @map("loaded_at") @db.Timestamptz
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+
+  @@map("instrument_version")
+}
+
+model Flow {
+  id           BigInt    @id @default(autoincrement())
+  instrumentId BigInt    @map("instrument_id")
+  sapFlowId    String?   @map("sap_flow_id")
+  flowType     String    @map("flow_type")
+  category     String
+  updateType   String?   @map("update_type")
+  amount       Decimal   @db.Decimal(18, 2)
+  currency     String
+  amountInr    Decimal?  @map("amount_inr") @db.Decimal(18, 2)
+  dueDate      DateTime? @map("due_date") @db.Date
+  periodFrom   DateTime? @map("period_from") @db.Date
+  periodTo     DateTime? @map("period_to") @db.Date
+  posted       Boolean   @default(false)
+  source       String?
+  sourceRef    String?   @map("source_ref")
+  loadedAt     DateTime  @default(now()) @map("loaded_at") @db.Timestamptz
+
+  instrument Instrument  @relation(fields: [instrumentId], references: [id])
+  postings   FiPosting[]
+
+  @@unique([instrumentId, sapFlowId])
+  @@map("flow")
+}
+
+model FiPosting {
+  id           BigInt    @id @default(autoincrement())
+  instrumentId BigInt    @map("instrument_id")
+  flowId       BigInt?   @map("flow_id")
+  fiDocNo      String    @map("fi_doc_no")
+  fiscalYear   Int       @map("fiscal_year")
+  lineNo       Int?      @map("line_no")
+  glAccount    String?   @map("gl_account")
+  amount       Decimal?  @db.Decimal(18, 2)
+  currency     String?
+  taxCode      String?   @map("tax_code")
+  postingDate  DateTime? @map("posting_date") @db.Date
+  referenceKey String?   @map("reference_key")
+  profitCenter String?   @map("profit_center")
+  source       String?
+  sourceRef    String?   @map("source_ref")
+  loadedAt     DateTime  @default(now()) @map("loaded_at") @db.Timestamptz
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+  flow       Flow?      @relation(fields: [flowId], references: [id])
+
+  @@map("fi_posting")
+}
+
+model Link {
+  id           BigInt   @id @default(autoincrement())
+  instrumentId BigInt   @map("instrument_id")
+  linkType     String   @map("link_type")
+  refNo        String   @map("ref_no")
+  refValueInr  Decimal? @map("ref_value_inr") @db.Decimal(18, 2)
+  refParty     String?  @map("ref_party")
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+
+  @@unique([instrumentId, linkType, refNo])
+  @@map("link")
+}
+
+model Document {
+  id           BigInt    @id @default(autoincrement())
+  instrumentId BigInt    @map("instrument_id")
+  docType      String    @map("doc_type")
+  docDate      DateTime? @map("doc_date") @db.Date
+  fileName     String?   @map("file_name")
+  filePath     String?   @map("file_path")
+  sha256       String?
+  mimeType     String?   @map("mime_type")
+  sizeBytes    BigInt?   @map("size_bytes")
+  uploadedBy   BigInt?   @map("uploaded_by")
+  uploadedAt   DateTime  @default(now()) @map("uploaded_at") @db.Timestamptz
+  note         String?
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+
+  @@map("document")
+}
+
+model CustodyLog {
+  id           BigInt   @id @default(autoincrement())
+  instrumentId BigInt   @map("instrument_id")
+  holder       String
+  since        DateTime @db.Date
+  note         String?
+  recordedBy   BigInt?  @map("recorded_by")
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+
+  @@map("custody_log")
+}
+
+model LcDiscrepancy {
+  id             BigInt    @id @default(autoincrement())
+  instrumentId   BigInt    @map("instrument_id")
+  presentationNo Int?      @map("presentation_no")
+  noticeDate     DateTime? @map("notice_date") @db.Date
+  discrepancies  String?
+  decision       String    @default("PENDING")
+  decidedBy      BigInt?   @map("decided_by")
+  decidedAt      DateTime? @map("decided_at") @db.Timestamptz
+  reason         String?
+  chargesInr     Decimal?  @map("charges_inr") @db.Decimal(18, 2)
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+
+  @@map("lc_discrepancy")
+}
+
+model LcDrawing {
+  id               BigInt    @id @default(autoincrement())
+  instrumentId     BigInt    @map("instrument_id")
+  presentationNo   Int       @map("presentation_no")
+  presentationDate DateTime? @map("presentation_date") @db.Date
+  shipmentDate     DateTime? @map("shipment_date") @db.Date
+  blNo             String?   @map("bl_no")
+  amount           Decimal?  @db.Decimal(18, 2)
+  currency         String?
+  amountInr        Decimal?  @map("amount_inr") @db.Decimal(18, 2)
+  paymentType      String?   @map("payment_type")
+  examDeadline     DateTime? @map("exam_deadline") @db.Date
+  compliant        Boolean?
+  discrepancyId    BigInt?   @map("discrepancy_id")
+  acceptedDate     DateTime? @map("accepted_date") @db.Date
+  maturityDate     DateTime? @map("maturity_date") @db.Date
+  paidDate         DateTime? @map("paid_date") @db.Date
+  paidAmountInr    Decimal?  @map("paid_amount_inr") @db.Decimal(18, 2)
+  boeNo            String?   @map("boe_no")
+  boeDate          DateTime? @map("boe_date") @db.Date
+  realisedDate     DateTime? @map("realised_date") @db.Date
+  shippingBillNo   String?   @map("shipping_bill_no")
+  fxBookingRate    Decimal?  @map("fx_booking_rate") @db.Decimal(18, 6)
+  fxPaymentRate    Decimal?  @map("fx_payment_rate") @db.Decimal(18, 6)
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+
+  @@map("lc_drawing")
+}
+
+model LcTransfer {
+  id                BigInt    @id @default(autoincrement())
+  instrumentId      BigInt    @map("instrument_id")
+  secondBeneficiary String    @map("second_beneficiary")
+  amount            Decimal?  @db.Decimal(18, 2)
+  transferDate      DateTime? @map("transfer_date") @db.Date
+  note              String?
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+
+  @@map("lc_transfer")
+}
+
+model InstrumentRelation {
+  id               BigInt @id @default(autoincrement())
+  fromInstrumentId BigInt @map("from_instrument_id")
+  toInstrumentId   BigInt @map("to_instrument_id")
+  relation         String
+
+  @@unique([fromInstrumentId, toInstrumentId, relation])
+  @@map("instrument_relation")
+}
+
+model BgReductionSchedule {
+  id               BigInt    @id @default(autoincrement())
+  instrumentId     BigInt    @map("instrument_id")
+  dueDate          DateTime? @map("due_date") @db.Date
+  milestone        String?
+  newAmount        Decimal   @map("new_amount") @db.Decimal(18, 2)
+  appliedVersionNo Int?      @map("applied_version_no")
+  status           String    @default("PLANNED")
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+
+  @@map("bg_reduction_schedule")
+}
+
+model BgShare {
+  id           BigInt   @id @default(autoincrement())
+  instrumentId BigInt   @map("instrument_id")
+  bankId       BigInt   @map("bank_id")
+  sharePct     Decimal? @map("share_pct") @db.Decimal(9, 6)
+  shareAmount  Decimal? @map("share_amount") @db.Decimal(18, 2)
+  bankRefNo    String?  @map("bank_ref_no")
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+  bank       Bank       @relation(fields: [bankId], references: [id])
+
+  @@map("bg_share")
+}
+
+model ChargeTariff {
+  id             BigInt    @id @default(autoincrement())
+  bankId         BigInt    @map("bank_id")
+  instrumentKind String?   @map("instrument_kind")
+  chargeType     String    @map("charge_type")
+  basis          String?
+  rate           Decimal?  @db.Decimal(9, 6)
+  flatInr        Decimal?  @map("flat_inr") @db.Decimal(18, 2)
+  minInr         Decimal?  @map("min_inr") @db.Decimal(18, 2)
+  maxInr         Decimal?  @map("max_inr") @db.Decimal(18, 2)
+  rateSlab       Json?     @map("rate_slab")
+  validFrom      DateTime? @map("valid_from") @db.Date
+  validTo        DateTime? @map("valid_to") @db.Date
+
+  bank Bank @relation(fields: [bankId], references: [id])
+
+  @@map("charge_tariff")
+}
+
+model StampDutyRule {
+  id             BigInt    @id @default(autoincrement())
+  state          String
+  instrumentKind String?   @map("instrument_kind")
+  pct            Decimal?  @db.Decimal(9, 6)
+  minInr         Decimal?  @map("min_inr") @db.Decimal(18, 2)
+  maxInr         Decimal?  @map("max_inr") @db.Decimal(18, 2)
+  flatInr        Decimal?  @map("flat_inr") @db.Decimal(18, 2)
+  validFrom      DateTime? @map("valid_from") @db.Date
+  note           String?
+
+  @@map("stamp_duty_rule")
+}
+
+model HolidayCalendar {
+  country     String
+  holidayDate DateTime @map("holiday_date") @db.Date
+  name        String?
+  bankHoliday Boolean  @default(true) @map("bank_holiday")
+
+  @@id([country, holidayDate])
+  @@map("holiday_calendar")
+}
+
+model DailyExposureSnapshot {
+  asOf        DateTime @map("as_of") @db.Date
+  bankId      BigInt   @map("bank_id")
+  kind        String
+  exposureInr Decimal? @map("exposure_inr") @db.Decimal(18, 2)
+  count       Int?
+
+  @@id([asOf, bankId, kind])
+  @@map("daily_exposure_snapshot")
+}
+
+model BankStatement {
+  id                 BigInt   @id @default(autoincrement())
+  bankId             BigInt   @map("bank_id")
+  statementDate      DateTime @map("statement_date") @db.Date
+  fileName           String?  @map("file_name")
+  sha256             String?
+  uploadedBy         BigInt?  @map("uploaded_by")
+  uploadedAt         DateTime @default(now()) @map("uploaded_at") @db.Timestamptz
+  limitSanctionedInr Decimal? @map("limit_sanctioned_inr") @db.Decimal(18, 2)
+  limitUsedInr       Decimal? @map("limit_used_inr") @db.Decimal(18, 2)
+  status             String   @default("UPLOADED")
+
+  bank  Bank                @relation(fields: [bankId], references: [id])
+  lines BankStatementLine[]
+
+  @@map("bank_statement")
+}
+
+model BankStatementLine {
+  id                  BigInt    @id @default(autoincrement())
+  statementId         BigInt    @map("statement_id")
+  bankRefNo           String?   @map("bank_ref_no")
+  instrumentType      String?   @map("instrument_type")
+  counterpartyName    String?   @map("counterparty_name")
+  amount              Decimal?  @db.Decimal(18, 2)
+  currency            String?
+  issueDate           DateTime? @map("issue_date") @db.Date
+  expiryDate          DateTime? @map("expiry_date") @db.Date
+  claimExpiryDate     DateTime? @map("claim_expiry_date") @db.Date
+  status              String?
+  chargesPeriodInr    Decimal?  @map("charges_period_inr") @db.Decimal(18, 2)
+  marginHeldInr       Decimal?  @map("margin_held_inr") @db.Decimal(18, 2)
+  matchedInstrumentId BigInt?   @map("matched_instrument_id")
+  matchMethod         String?   @map("match_method")
+
+  statement BankStatement @relation(fields: [statementId], references: [id])
+
+  @@map("bank_statement_line")
+}
+
+model ReconBreak {
+  id              BigInt    @id @default(autoincrement())
+  checkId         String    @map("check_id")
+  breakType       String    @map("break_type")
+  instrumentId    BigInt?   @map("instrument_id")
+  bankId          BigInt?   @map("bank_id")
+  statementLineId BigInt?   @map("statement_line_id")
+  field           String?
+  sapValue        String?   @map("sap_value")
+  bankValue       String?   @map("bank_value")
+  diffInr         Decimal?  @map("diff_inr") @db.Decimal(18, 2)
+  ownerUserId     BigInt?   @map("owner_user_id")
+  status          String    @default("OPEN")
+  openedAt        DateTime  @default(now()) @map("opened_at") @db.Timestamptz
+  closedAt        DateTime? @map("closed_at") @db.Timestamptz
+  lastSeenRunId   BigInt?   @map("last_seen_run_id")
+  note            String?
+  acceptedReason  String?   @map("accepted_reason")
+
+  instrument Instrument? @relation(fields: [instrumentId], references: [id])
+  bank       Bank?       @relation(fields: [bankId], references: [id])
+  owner      AppUser?    @relation("BreakOwner", fields: [ownerUserId], references: [id])
+
+  @@map("recon_break")
+}
+
+model PeriodSignoff {
+  id           BigInt   @id @default(autoincrement())
+  period       String
+  bankId       BigInt?  @map("bank_id")
+  tmTotalInr   Decimal? @map("tm_total_inr") @db.Decimal(18, 2)
+  fiTotalInr   Decimal? @map("fi_total_inr") @db.Decimal(18, 2)
+  bankTotalInr Decimal? @map("bank_total_inr") @db.Decimal(18, 2)
+  openBreaks   Int?     @map("open_breaks")
+  signedBy     BigInt?  @map("signed_by")
+  signedAt     DateTime @default(now()) @map("signed_at") @db.Timestamptz
+  snapshot     Json?
+
+  @@map("period_signoff")
+}
+
+model Alert {
+  id                BigInt    @id @default(autoincrement())
+  ruleId            String    @map("rule_id")
+  instrumentId      BigInt?   @map("instrument_id")
+  breakId           BigInt?   @map("break_id")
+  bankId            BigInt?   @map("bank_id")
+  severity          String
+  title             String
+  detail            String?
+  dueDate           DateTime? @map("due_date") @db.Date
+  daysToDue         Int?      @map("days_to_due")
+  ownerUserId       BigInt?   @map("owner_user_id")
+  recommendedAction String?   @map("recommended_action")
+  status            String    @default("OPEN")
+  decision          String?
+  decisionNote      String?   @map("decision_note")
+  decidedBy         BigInt?   @map("decided_by")
+  decidedAt         DateTime? @map("decided_at") @db.Timestamptz
+  openedAt          DateTime  @default(now()) @map("opened_at") @db.Timestamptz
+  resolvedAt        DateTime? @map("resolved_at") @db.Timestamptz
+  lastNotifiedAt    DateTime? @map("last_notified_at") @db.Timestamptz
+
+  instrument Instrument? @relation(fields: [instrumentId], references: [id])
+  owner      AppUser?    @relation("AlertOwner", fields: [ownerUserId], references: [id])
+
+  @@map("alert")
+}
+
+model ClosureCheck {
+  id                 BigInt    @id @default(autoincrement())
+  instrumentId       BigInt    @map("instrument_id")
+  itemCode           String    @map("item_code")
+  itemLabel          String    @map("item_label")
+  done               Boolean   @default(false)
+  auto               Boolean   @default(false)
+  evidenceDocumentId BigInt?   @map("evidence_document_id")
+  doneBy             BigInt?   @map("done_by")
+  doneAt             DateTime? @map("done_at") @db.Timestamptz
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+
+  @@unique([instrumentId, itemCode])
+  @@map("closure_check")
+}
+
+model MoneyReleased {
+  id                       BigInt   @id @default(autoincrement())
+  instrumentId             BigInt   @unique @map("instrument_id")
+  bankId                   BigInt?  @map("bank_id")
+  closedOn                 DateTime @map("closed_on") @db.Date
+  limitFreedInr            Decimal? @map("limit_freed_inr") @db.Decimal(18, 2)
+  marginReleasedInr        Decimal? @map("margin_released_inr") @db.Decimal(18, 2)
+  yearlyCommissionAvoided  Decimal? @map("yearly_commission_avoided_inr") @db.Decimal(18, 2)
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+  bank       Bank?      @relation(fields: [bankId], references: [id])
+
+  @@map("money_released")
+}
+
+model LimitSnapshot {
+  id             BigInt   @id @default(autoincrement())
+  asOf           DateTime @map("as_of") @db.Date
+  bankId         BigInt   @map("bank_id")
+  limitType      String   @map("limit_type")
+  sanctionedInr  Decimal? @map("sanctioned_inr") @db.Decimal(18, 2)
+  usedInr        Decimal? @map("used_inr") @db.Decimal(18, 2)
+  headroomInr    Decimal? @map("headroom_inr") @db.Decimal(18, 2)
+  utilisationPct Decimal? @map("utilisation_pct") @db.Decimal(7, 2)
+
+  bank Bank @relation(fields: [bankId], references: [id])
+
+  @@unique([asOf, bankId, limitType])
+  @@map("limit_snapshot")
+}
+
+model PipelineRun {
+  id         BigInt    @id @default(autoincrement())
+  startedAt  DateTime  @default(now()) @map("started_at") @db.Timestamptz
+  finishedAt DateTime? @map("finished_at") @db.Timestamptz
+  asOf       DateTime  @map("as_of") @db.Date
+  sourceMode String    @map("source_mode")
+  status     String    @default("RUNNING")
+  stats      Json?
+  error      String?
+
+  @@map("pipeline_run")
+}
+
+model StgRow {
+  id        BigInt  @id @default(autoincrement())
+  runId     BigInt  @map("run_id")
+  entity    String
+  sourceRef String? @map("source_ref")
+  payload   Json
+
+  @@map("stg_row")
+}
+
+model ValidationResult {
+  id           BigInt   @id @default(autoincrement())
+  runId        BigInt   @map("run_id")
+  instrumentId BigInt   @map("instrument_id")
+  ruleId       String   @map("rule_id")
+  severity     String
+  message      String?
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  instrument Instrument @relation(fields: [instrumentId], references: [id])
+
+  @@map("validation_result")
+}
+
+model EventLog {
+  id           BigInt   @id @default(autoincrement())
+  occurredAt   DateTime @default(now()) @map("occurred_at") @db.Timestamptz
+  actorType    String   @map("actor_type")
+  actorId      String?  @map("actor_id")
+  instrumentId BigInt?  @map("instrument_id")
+  entity       String?
+  entityId     String?  @map("entity_id")
+  eventType    String   @map("event_type")
+  before       Json?
+  after        Json?
+
+  @@map("event_log")
+}
+
+model AgentProposal {
+  id              BigInt    @id @default(autoincrement())
+  agent           String
+  instrumentId    BigInt?   @map("instrument_id")
+  proposalType    String    @map("proposal_type")
+  payload         Json
+  confidence      Decimal?  @db.Decimal(5, 4)
+  guardrailResult Json?     @map("guardrail_result")
+  status          String    @default("PENDING")
+  reviewedBy      BigInt?   @map("reviewed_by")
+  reviewedAt      DateTime? @map("reviewed_at") @db.Timestamptz
+  reviewNote      String?   @map("review_note")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@map("agent_proposal")
+}
