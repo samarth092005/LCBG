@@ -108,11 +108,16 @@ def compute_timers_for_instrument(
         d = inst["claim_expiry_date"]
         timers.append({"code": "T-10", "due_date": d, "basis_text": "BG last date for claim (> validity)", "state": _state(d, 15, inst.get("status") == "CLOSED"), "owner_role": "TREASURY"})
     if "T-14" in pack.timer_codes and inst.get("payment_date"):
-        d = inst["payment_date"] + timedelta(days=180)
-        timers.append({"code": "T-14", "due_date": d, "basis_text": "RBI IDPMS: Bill of Entry within 6 months of payment", "state": _state(d, 30, bool(inst.get("boe_recorded"))), "owner_role": "TRADE_OPS"})
+        # RBI FEMA 2026: track IDPMS entry open after payment (configurable target, default 30d)
+        target_days = int(inst.get("idpms_target_days") or 30)
+        d = inst["payment_date"] + timedelta(days=target_days)
+        timers.append({"code": "T-14", "due_date": d, "basis_text": f"RBI FEMA 2026: IDPMS entry open after payment (target {target_days}d)", "state": _state(d, 7, bool(inst.get("boe_recorded"))), "owner_role": "TRADE_OPS"})
     if "T-15" in pack.timer_codes and inst.get("shipment_date"):
-        d = inst["shipment_date"] + timedelta(days=270)
-        timers.append({"code": "T-15", "due_date": d, "basis_text": "RBI EDPMS: Export realisation within 9 months of shipment", "state": _state(d, 30, bool(inst.get("edpms_closed"))), "owner_role": "EXPORT_DESK"})
+        # RBI FEMA 2026: 9 months (270d) foreign currency, 12 months (365d) INR-invoiced exports
+        days_limit = 365 if str(inst.get("currency") or "").upper() == "INR" else 270
+        label_m = "12 months (INR)" if days_limit == 365 else "9 months"
+        d = inst["shipment_date"] + timedelta(days=days_limit)
+        timers.append({"code": "T-15", "due_date": d, "basis_text": f"RBI FEMA 2026: Export realisation within {label_m} of shipment", "state": _state(d, 30, bool(inst.get("edpms_closed"))), "owner_role": "EXPORT_DESK"})
     if "T-16" in pack.timer_codes and inst.get("start_date"):
         d = add_banking_days(inst["start_date"], 5, holidays)
         timers.append({"code": "T-16", "due_date": d, "basis_text": "Received BG verification SLA (5 working days)", "state": _state(d, 2, bool(inst.get("verified"))), "owner_role": "TREASURY"})

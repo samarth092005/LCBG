@@ -86,11 +86,9 @@ export default function App() {
   const navItems = [
     { label: 'Command Centre', path: '/', Icon: Dashboard, active: location.pathname === '/' },
     { label: 'Instruments', path: '/portfolio', Icon: ListBulleted, active: location.pathname.startsWith('/portfolio') || location.pathname.startsWith('/instruments') || location.pathname.startsWith('/deals') },
-    { label: 'Workbench', path: '/workbench', Icon: TaskComplete, active: location.pathname.startsWith('/workbench') },
-    { label: 'Documents', path: '/documents', Icon: Document, active: location.pathname.startsWith('/documents') },
+    { label: 'Exceptions', path: '/alerts', Icon: Notification, active: location.pathname.startsWith('/alerts'), badge: openAlerts },
     { label: 'Reconciliation', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
     { label: 'Limits & Cost', path: '/limits', Icon: Meter, active: location.pathname.startsWith('/limits') },
-    { label: 'Deadlines & Alerts', path: '/alerts', Icon: Notification, active: location.pathname.startsWith('/alerts'), badge: openAlerts },
     { label: 'Reports & Audit', path: '/setup', Icon: Report, active: location.pathname.startsWith('/setup') },
   ];
 

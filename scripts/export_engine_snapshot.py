@@ -483,7 +483,27 @@ def main() -> None:
             {"id": b.id, "short_code": b.short_code, "name": b.name, "swift_bic": b.swift_bic}
             for b in banks.values()
         ]
-        v2_data = build_v2_enrichment(out_instruments, bank_list, as_of=as_of)
+        real_breaks_list = [
+            {
+                "id": b.id,
+                "check_id": b.check_id,
+                "break_type": b.break_type,
+                "bank": banks[b.bank_id].short_code if b.bank_id in banks else "FI",
+                "deal_no": inst_by_id[b.instrument_id].deal_no if b.instrument_id in inst_by_id else None,
+                "sap_value": b.sap_value,
+                "bank_value": b.bank_value,
+                "diff_inr": _j(b.diff_inr or 0),
+                "status": b.status,
+            }
+            for b in s.execute(select(ReconBreak)).scalars().all()
+        ]
+        v2_data = build_v2_enrichment(
+            out_instruments,
+            bank_list,
+            as_of=as_of,
+            statement_rows=stmts,
+            recon_breaks=real_breaks_list,
+        )
 
         out = {
             "as_of": as_of.isoformat(),

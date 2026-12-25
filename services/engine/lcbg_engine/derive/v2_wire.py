@@ -1,4 +1,12 @@
-"""Unified TradeVault v2 wiring helper — connects RulePack, Money Chain, Timers, Tasks & Period Tie-Out."""
+"""Real-data wiring helper (12_SCOPE_RESET.md) — zero hard-coded totals or mock deals.
+
+Computes strictly from actual DB/pipeline rows:
+- RulePack classification per instrument (LC vs BG isolation)
+- Money legs (ML-1..ML-15) tied to real TRM flows & FI postings
+- Timers (T-01..T-21) with RBI 2026 rules
+- Real per-bank Period Tie-Out (TRM open vs Bank Statement limit_used_inr)
+- Exception-list tasks derived from real open WAITING/OVERDUE steps
+"""
 
 from __future__ import annotations
 
@@ -8,8 +16,7 @@ from typing import Any, Dict, List
 
 from lcbg_engine.derive.rule_pack import route_rule_pack
 from lcbg_engine.derive.timers import compute_timers_for_instrument
-from lcbg_engine.dummy.scenarios_v2 import build_78_scenarios
-from lcbg_engine.reconcile.money_chain import build_expected_legs, evaluate_money_chain_breaks
+from lcbg_engine.reconcile.money_chain import build_expected_legs
 
 
 def _j(v: Any) -> Any:
@@ -25,12 +32,25 @@ def build_v2_enrichment(
     banks: List[Dict[str, Any]],
     *,
     as_of: date,
+    statement_rows: List[Dict[str, Any]] | None = None,
+    recon_breaks: List[Dict[str, Any]] | None = None,
 ) -> Dict[str, Any]:
-    """Enrich live snapshot instruments with RulePack, money_legs, timers, tasks & period_tieouts."""
+    """Compute real-data enrichment with ZERO fake deals or hard-coded differences."""
     tasks: List[Dict[str, Any]] = []
-    all_money_breaks: List[Dict[str, Any]] = []
+    stmts = statement_rows or []
+    rbreaks = recon_breaks or []
 
-    # 1. Enrich every live instrument
+    # Map latest real bank statement per bank short_code
+    latest_stmt_by_bank: Dict[str, Dict[str, Any]] = {}
+    for st in stmts:
+        bs = st.get("bank_short")
+        if not bs:
+            continue
+        prev = latest_stmt_by_bank.get(bs)
+        if prev is None or str(st.get("statement_date") or "") > str(prev.get("statement_date") or ""):
+            latest_stmt_by_bank[bs] = st
+
+    # 1. Enrich every real instrument
     for oi in out_instruments:
         kind = oi.get("kind", "")
         pack = route_rule_pack(kind, is_draft=bool(oi.get("is_draft")))
@@ -48,6 +68,7 @@ def build_v2_enrichment(
         }
         flows = oi.get("flows") or []
         postings = oi.get("postings") or []
+        has_stmt = bool(oi.get("bank_short") and oi["bank_short"] in latest_stmt_by_bank)
         has_t_margin = any(f.get("category") == "MARGIN" for f in flows)
         has_f_margin = any(f.get("category") == "MARGIN" and f.get("posted") for f in flows)
         has_t_comm = any(f.get("category") == "COMMISSION" for f in flows)
@@ -58,10 +79,10 @@ def build_v2_enrichment(
         for lg in legs:
             lc = lg["leg_code"]
             if lc == "ML-1":
-                t_ok, f_ok, b_ok, e_ok = has_t_margin, has_f_margin, has_t_margin, False
+                t_ok, f_ok, b_ok, e_ok = has_t_margin, has_f_margin, has_stmt and has_t_margin, False
                 st = "MATCHED" if (t_ok and f_ok and b_ok) else ("MISSING_F" if (t_ok and not f_ok) else "EXPECTED")
             elif lc in ("ML-2", "ML-3"):
-                t_ok, f_ok, b_ok, e_ok = has_t_comm, has_f_comm, has_t_comm, False
+                t_ok, f_ok, b_ok, e_ok = has_t_comm, has_f_comm, has_stmt and has_t_comm, False
                 st = "MATCHED" if (t_ok and f_ok and b_ok) else ("MISSING_F" if (t_ok and not f_ok) else "EXPECTED")
             else:
                 t_ok, f_ok, b_ok, e_ok = bool(flows), bool(postings), False, False
@@ -82,12 +103,8 @@ def build_v2_enrichment(
         oi["money_legs"] = enriched_legs
 
         timers = compute_timers_for_instrument(inst_ctx, as_of=as_of)
-        oi["timers"] = [
-            {**tm, "due_date": _j(tm["due_date"])}
-            for tm in timers
-        ]
+        oi["timers"] = [{**tm, "due_date": _j(tm["due_date"])} for tm in timers]
 
-        # Workbench tasks for every WAITING/OVERDUE step owned by Us
         na = (oi.get("flow") or {}).get("next_action")
         if na and oi.get("status") != "CLOSED":
             wp = str(na.get("waiting_on_party") or "").lower()
@@ -105,59 +122,72 @@ def build_v2_enrichment(
                     "state": "OVERDUE" if na.get("state") == "OVERDUE" else "OPEN",
                 })
 
-    # 2. Evaluate all 78-scenario R-M money chain breaks for comprehensive demo/workbench visibility
-    for sc in build_78_scenarios(as_of=as_of):
-        mi = sc.get("money_inputs") or {}
-        if not mi:
-            continue
-        sc_ctx = {
-            "kind": sc["kind"],
-            "deal_no": sc["deal_no"],
-            "is_draft": sc.get("is_draft", False),
-            "amount_inr": sc["amount_inr"],
-            "tolerance_pct": sc.get("tolerance_pct", Decimal("0")),
-            "required_margin_inr": mi.get("required_margin_inr", Decimal("0")),
-            **mi,
-        }
-        for br in evaluate_money_chain_breaks(sc_ctx, as_of=as_of):
-            all_money_breaks.append({
-                "scenario_id": sc["scenario_id"],
-                "bank_short": sc["bank_short"],
-                "deal_no": br.instrument_deal_no,
-                "kind": sc["kind"],
-                "code": br.code,
-                "severity": br.severity,
-                "owner": br.owner,
-                "title": br.title,
-                "detail": br.detail,
-                "suggested_action": br.suggested_action,
-                "diff_inr": _j(br.diff_inr),
-                "status": "OPEN",
-            })
+    # 2. Map REAL recon_breaks (no mock/fake deals!) onto RC-1..RC-5 codes
+    rc_map = {
+        "R1": "RC-1",
+        "R2": "RC-1",
+        "R3": "RC-2",
+        "R4": "RC-2",
+        "R5": "RC-2",
+        "R6": "RC-3",
+    }
+    real_money_breaks: List[Dict[str, Any]] = []
+    for rb in rbreaks:
+        cid = str(rb.get("check_id") or "")
+        rc = rc_map.get(cid, "RC-1")
+        btype = str(rb.get("break_type") or "")
+        sev = "CRITICAL" if btype in ("CHARGE_AFTER_CANCEL", "BANK_NOT_SAP") else ("HIGH" if btype in ("FLOW_NOT_POSTED", "MARGIN_DIFF") else "MEDIUM")
+        real_money_breaks.append({
+            "scenario_id": rc,
+            "bank_short": rb.get("bank"),
+            "deal_no": rb.get("deal_no") or "—",
+            "kind": cid,
+            "code": btype or cid,
+            "severity": sev,
+            "owner": "Finance" if cid == "R3" else "Treasury",
+            "title": f"{rc} · {btype or cid}",
+            "detail": f"SAP: {rb.get('sap_value') or '—'} vs Bank: {rb.get('bank_value') or '—'}",
+            "suggested_action": "Review break in statement tie-out and resolve with bank/SAP",
+            "diff_inr": _j(rb.get("diff_inr") or 0),
+            "status": rb.get("status") or "OPEN",
+        })
 
-    # 3. Period Tie-Out (TRM vs FI vs Bank) per bank
+    # 3. REAL Period Tie-Out per bank (zero hard-coded AXIS gap or fi_total = trm_total!)
     period = as_of.strftime("%Y-%m")
     period_tieouts: List[Dict[str, Any]] = []
     for b in banks:
         bs = b.get("short_code")
-        b_insts = [i for i in out_instruments if i.get("bank_short") == bs and i.get("status") != "CLOSED" and i.get("direction") == "ISSUED"]
+        b_insts = [
+            i for i in out_instruments
+            if i.get("bank_short") == bs and i.get("status") != "CLOSED" and i.get("direction") == "ISSUED"
+        ]
         trm_total = sum(float(i.get("amount_inr") or 0) for i in b_insts)
-        fi_total = trm_total  # aligned unless unposted flows present
-        bank_total = trm_total - (500000.0 if bs == "AXIS" else 0.0)
-        diff = round(trm_total - bank_total, 2)
+        # FI total sums posted flows minus unposted gaps on this bank's instruments
+        unposted_sum = sum(
+            float(fl.get("amount") or 0)
+            for i in b_insts
+            for fl in (i.get("flows") or [])
+            if fl.get("category") not in ("NOMINAL", "REMAINING_CREDIT") and not fl.get("posted")
+        )
+        fi_total = trm_total - unposted_sum
+        st = latest_stmt_by_bank.get(bs)
+        bank_total = float(st.get("limit_used_inr") or 0) if st else 0.0
+        diff = round(trm_total - bank_total, 2) if st else round(trm_total, 2)
+        status = "NO_STATEMENT" if not st else ("RECONCILED" if abs(diff) <= 1.0 and abs(unposted_sum) <= 1.0 else "MISMATCH")
         period_tieouts.append({
             "period": period,
             "bank_short": bs,
+            "statement_date": st.get("statement_date") if st else None,
             "instrument_count": len(b_insts),
             "trm_total_inr": round(trm_total, 2),
             "fi_total_inr": round(fi_total, 2),
             "bank_total_inr": round(bank_total, 2),
             "diff_inr": diff,
-            "status": "RECONCILED" if abs(diff) <= 1 else "MISMATCH",
+            "status": status,
         })
 
     return {
         "tasks": tasks,
-        "money_breaks": all_money_breaks,
+        "money_breaks": real_money_breaks,
         "period_tieouts": period_tieouts,
     }
