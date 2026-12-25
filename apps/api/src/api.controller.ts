@@ -1352,6 +1352,88 @@ export class ApiController {
     return { ok: true, instrument_id: id, code, override_by: user.email, override_reason: body.reason };
   }
 
+  @Get('instruments/:id/money-ledger')
+  async getMoneyLedger(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const inst = (snap.instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+      if (!inst) throw new NotFoundException('Instrument not found');
+      return {
+        instrument_id: inst.id,
+        deal_no: inst.deal_no,
+        rule_pack: inst.rule_pack,
+        legs: inst.money_legs || [],
+        breaks: (snap.money_breaks || []).filter((b: any) => b.deal_no === inst.deal_no),
+      };
+    }
+    return { instrument_id: id, legs: [], breaks: [] };
+  }
+
+  @Get('instruments/:id/documents')
+  async getInstrumentDocuments(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const inst = (snap.instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+      if (!inst) throw new NotFoundException('Instrument not found');
+      return {
+        instrument_id: inst.id,
+        deal_no: inst.deal_no,
+        required_documents: (inst.flow && inst.flow.required_documents) || [],
+        docs: inst.docs || [],
+      };
+    }
+    return { instrument_id: id, required_documents: [], docs: [] };
+  }
+
+  @Get('recon/money-breaks')
+  async getMoneyBreaks(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      return { rows: snap.money_breaks || [] };
+    }
+    return { rows: [] };
+  }
+
+  @Get('recon/tieout')
+  async getPeriodTieout(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      return { rows: snap.period_tieouts || [] };
+    }
+    return { rows: [] };
+  }
+
+  @Get('timers')
+  async getTimers(@Query('state') state?: string, @Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      let rows: any[] = [];
+      for (const i of snap.instruments || []) {
+        for (const t of i.timers || []) {
+          rows.push({ ...t, instrument_id: i.id, deal_no: i.deal_no, bank_short: i.bank_short, kind: i.kind, rule_pack: i.rule_pack });
+        }
+      }
+      if (state) rows = rows.filter((r) => r.state === state);
+      return { total: rows.length, rows: rows.slice(0, 200) };
+    }
+    return { total: 0, rows: [] };
+  }
+
+  @Get('tasks')
+  async getTasks(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      return { total: (snap.tasks || []).length, rows: (snap.tasks || []).slice(0, 150) };
+    }
+    return { total: 0, rows: [] };
+  }
+
   @Post('agents/ask')
   askAgent(@Body() body: { question: string }) {
     return {

@@ -53,6 +53,7 @@ from lcbg_engine.db.models import (
 from lcbg_engine.db.session import get_engine, session_scope
 from lcbg_engine.derive.party_flow import get_lanes_for_kind
 from lcbg_engine.derive.status import derive_milestones
+from lcbg_engine.derive.v2_wire import build_v2_enrichment
 from lcbg_engine.pipeline import run_pipeline
 
 
@@ -478,9 +479,18 @@ def main() -> None:
             })
         stuck_items.sort(key=lambda x: x["amount_inr"], reverse=True)
 
+        bank_list = [
+            {"id": b.id, "short_code": b.short_code, "name": b.name, "swift_bic": b.swift_bic}
+            for b in banks.values()
+        ]
+        v2_data = build_v2_enrichment(out_instruments, bank_list, as_of=as_of)
+
         out = {
             "as_of": as_of.isoformat(),
             "generated_from": str(db_path),
+            "tasks": v2_data["tasks"],
+            "money_breaks": v2_data["money_breaks"],
+            "period_tieouts": v2_data["period_tieouts"],
             "cfo_flow_summary": {
                 "waiting": waiting_groups,
                 "by_step": sorted(by_step.values(), key=lambda x: x["amount_inr"], reverse=True),

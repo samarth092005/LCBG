@@ -3,14 +3,19 @@ import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 
 export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
+  const [tab, setTab] = useState<'alerts' | 'timers'>('alerts');
   const [rows, setRows] = useState<any[]>([]);
+  const [timers, setTimers] = useState<any[]>([]);
   const [sev, setSev] = useState('ALL');
   const [scope, setScope] = useState<'ALL' | 'INSTRUMENT' | 'BANK'>('ALL');
   const [selected, setSelected] = useState<any>(null);
   const [decision, setDecision] = useState('RELEASE');
   const [note, setNote] = useState('');
 
-  const load = () => apiFetch('/alerts', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
+  const load = () => {
+    apiFetch('/alerts', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
+    apiFetch('/timers', user.email).then((d) => setTimers(d.rows || [])).catch(() => {});
+  };
   useEffect(() => { load(); }, [user.email]);
 
   const bySev = sev === 'ALL' ? rows : rows.filter((a) => a.severity === sev);
@@ -22,12 +27,42 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-h1">Alerts</h1>
+          <h1 className="page-h1">Deadlines &amp; Alerts</h1>
           <p className="page-sub">
-            {rows.filter((a) => a.status === 'OPEN').length} open alerts across rules A1–A24 · {bankCount} bank-level
+            {rows.filter((a) => a.status === 'OPEN').length} open alerts (A1–A24) · {bankCount} bank-level · {timers.length} tracked timers (T-01–T-21)
           </p>
         </div>
       </div>
+
+      <div className="subtabs">
+        <button type="button" className={`subtab ${tab === 'alerts' ? 'active' : ''}`} onClick={() => setTab('alerts')}>Alerts ({rows.length})</button>
+        <button type="button" className={`subtab ${tab === 'timers' ? 'active' : ''}`} onClick={() => setTab('timers')}>Deadlines &amp; Timers ({timers.length})</button>
+      </div>
+
+      {tab === 'timers' && (
+        <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+          <div className="m-table-wrap">
+            <table className="m-table">
+              <thead><tr><th>Timer</th><th>Deal</th><th>Bank</th><th>Rule Pack</th><th>Due Date</th><th>Basis</th><th>State</th></tr></thead>
+              <tbody>
+                {timers.slice(0, 120).map((t, idx) => (
+                  <tr key={`${t.instrument_id}-${t.code}-${idx}`}>
+                    <td className="mono" style={{ fontWeight: 700 }}>{t.code}</td>
+                    <td className="mono">{t.deal_no}</td>
+                    <td>{t.bank_short}</td>
+                    <td className="mono" style={{ fontSize: 11 }}>{t.rule_pack}</td>
+                    <td className="mono">{t.due_date || '—'}</td>
+                    <td style={{ fontSize: 12, color: 'var(--m-muted)' }}>{t.basis_text}</td>
+                    <td><span className="pill" style={{ background: t.state === 'OVERDUE' ? 'var(--m-rose-soft)' : t.state === 'DUE_SOON' ? 'var(--m-amber-soft, #fef3c7)' : t.state === 'MET' ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: t.state === 'OVERDUE' ? 'var(--m-rose)' : t.state === 'DUE_SOON' ? '#b45309' : t.state === 'MET' ? '#047857' : 'var(--m-muted)' }}>{t.state}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {tab === 'alerts' && (<>
 
       <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
         <div className="chips" style={{ marginBottom: 0 }}>
@@ -67,6 +102,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
           </table>
         </div>
       </div>
+      </>)}
 
       {selected && (
         <div className="modal-center" onClick={() => setSelected(null)}>

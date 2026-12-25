@@ -186,6 +186,30 @@ export const InstrumentDetailPage: React.FC<{
 
       {tab === 'financials' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        {(inst.money_legs || []).length > 0 && (
+          <div className="card">
+            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Money Chain Ledger (4-Source: T · F · B · E)</h3>
+            <div className="m-table-wrap">
+              <table className="m-table">
+                <thead><tr><th>Leg</th><th>Flow</th><th style={{ textAlign: 'right' }}>Expected</th><th>TRM</th><th>FI</th><th>Bank</th><th>Proof</th><th>Status</th></tr></thead>
+                <tbody>
+                  {(inst.money_legs || []).map((lg: any, idx: number) => (
+                    <tr key={idx}>
+                      <td className="mono" style={{ fontWeight: 700 }}>{lg.leg_code}</td>
+                      <td style={{ fontSize: 12 }}>{lg.from_party} → {lg.to_party}</td>
+                      <td className="num">{formatInrExact(lg.expected_inr)}</td>
+                      <td className="mono">{lg.t_ok ? '✓' : '—'}</td>
+                      <td className="mono">{lg.f_ok ? '✓' : '—'}</td>
+                      <td className="mono">{lg.b_ok ? '✓' : '—'}</td>
+                      <td className="mono">{lg.e_ok ? '✓' : '—'}</td>
+                      <td><span className="pill" style={{ background: lg.status === 'MATCHED' ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: lg.status === 'MATCHED' ? '#047857' : 'var(--m-muted)' }}>{lg.status}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
         <div className="card">
           <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>TRM Flows &amp; Charges</h3>
           {(inst.flows || []).length === 0 ? <p className="card-sub">No flows recorded.</p> : (

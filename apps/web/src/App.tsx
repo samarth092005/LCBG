@@ -4,7 +4,7 @@ import {
   CheckmarkOutline,
   Compare,
   Dashboard,
-  Link as LinkIcon,
+  Document,
   ListBulleted,
   Logout,
   Meter,
@@ -13,6 +13,7 @@ import {
   Report,
   Search,
   Sun,
+  TaskComplete,
 } from '@carbon/icons-react';
 import { apiFetch } from './api/client';
 import { AuthView, SessionUser } from './components/AuthView';
@@ -20,12 +21,14 @@ import { CommandPalette } from './components/CommandPalette';
 import { DetailDrawer } from './components/DetailDrawer';
 import { AlertsPage } from './pages/AlertsPage';
 import { DealsPage } from './pages/DealsPage';
+import { DocumentsPage } from './pages/DocumentsPage';
 import { InstrumentDetailPage } from './pages/InstrumentDetailPage';
 import { LimitsPage } from './pages/LimitsPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PortfolioPage } from './pages/PortfolioPage';
 import { ReconcilePage } from './pages/ReconcilePage';
 import { ReportsSetupPage } from './pages/ReportsSetupPage';
+import { WorkbenchPage } from './pages/WorkbenchPage';
 
 export default function App() {
   const navigate = useNavigate();
@@ -81,13 +84,14 @@ export default function App() {
   }
 
   const navItems = [
-    { label: 'Overview', path: '/', Icon: Dashboard, active: location.pathname === '/' },
-    { label: 'Portfolio', path: '/portfolio', Icon: ListBulleted, active: location.pathname.startsWith('/portfolio') || location.pathname.startsWith('/instruments') },
-    { label: 'Deals', path: '/deals', Icon: LinkIcon, active: location.pathname.startsWith('/deals') },
-    { label: 'Limits', path: '/limits', Icon: Meter, active: location.pathname.startsWith('/limits') },
-    { label: 'Reconcile', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
-    { label: 'Alerts', path: '/alerts', Icon: Notification, active: location.pathname.startsWith('/alerts'), badge: openAlerts },
-    { label: 'Reports & Setup', path: '/setup', Icon: Report, active: location.pathname.startsWith('/setup') },
+    { label: 'Command Centre', path: '/', Icon: Dashboard, active: location.pathname === '/' },
+    { label: 'Instruments', path: '/portfolio', Icon: ListBulleted, active: location.pathname.startsWith('/portfolio') || location.pathname.startsWith('/instruments') || location.pathname.startsWith('/deals') },
+    { label: 'Workbench', path: '/workbench', Icon: TaskComplete, active: location.pathname.startsWith('/workbench') },
+    { label: 'Documents', path: '/documents', Icon: Document, active: location.pathname.startsWith('/documents') },
+    { label: 'Reconciliation', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
+    { label: 'Limits & Cost', path: '/limits', Icon: Meter, active: location.pathname.startsWith('/limits') },
+    { label: 'Deadlines & Alerts', path: '/alerts', Icon: Notification, active: location.pathname.startsWith('/alerts'), badge: openAlerts },
+    { label: 'Reports & Audit', path: '/setup', Icon: Report, active: location.pathname.startsWith('/setup') },
   ];
 
   const cmdItems = [
@@ -161,6 +165,8 @@ export default function App() {
             <Route path="/" element={<OverviewPage user={user} onNavigate={navigate} onToast={showToast} />} />
             <Route path="/portfolio" element={<PortfolioPage user={user} onInspect={setInspect} />} />
             <Route path="/deals" element={<DealsPage user={user} />} />
+            <Route path="/workbench" element={<WorkbenchPage user={user} />} />
+            <Route path="/documents" element={<DocumentsPage user={user} />} />
             <Route path="/instruments/:id" element={<InstrumentDetailPage user={user} onToast={showToast} />} />
             <Route path="/limits" element={<LimitsPage user={user} onNavigate={navigate} />} />
             <Route path="/reconcile" element={<ReconcilePage user={user} onToast={showToast} />} />

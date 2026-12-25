@@ -4,17 +4,21 @@ import { SessionUser } from '../components/AuthView';
 import { formatDate, formatInrShort } from '../utils/format';
 
 export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
-  const [sub, setSub] = useState<'breaks' | 'signoff' | 'statements'>('breaks');
+  const [sub, setSub] = useState<'money' | 'breaks' | 'tieout' | 'signoff' | 'statements'>('money');
   const [rows, setRows] = useState<any[]>([]);
+  const [moneyBreaks, setMoneyBreaks] = useState<any[]>([]);
+  const [tieouts, setTieouts] = useState<any[]>([]);
   const [signoffs, setSignoffs] = useState<any[]>([]);
   const [statements, setStatements] = useState<any[]>([]);
   const [selected, setSelected] = useState<any>(null);
   const [note, setNote] = useState('');
-  const [period, setPeriod] = useState('2027-03');
+  const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
   const [signoffMsg, setSignoffMsg] = useState('');
 
   const load = () => {
     apiFetch('/recon/breaks', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
+    apiFetch('/recon/money-breaks', user.email).then((d) => setMoneyBreaks(d.rows || [])).catch(() => {});
+    apiFetch('/recon/tieout', user.email).then((d) => setTieouts(d.rows || [])).catch(() => {});
     apiFetch('/recon/signoffs', user.email).then((d) => setSignoffs(d.rows || [])).catch(() => {});
     apiFetch('/recon/statements', user.email).then((d) => setStatements(d.rows || [])).catch(() => {});
   };
@@ -50,10 +54,63 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
       {signoffMsg && <div className="m-error" style={{ marginBottom: '1rem' }}>{signoffMsg}</div>}
 
       <div className="subtabs">
-        <button type="button" className={`subtab ${sub === 'breaks' ? 'active' : ''}`} onClick={() => setSub('breaks')}>Break Queue ({rows.filter((r) => r.status === 'OPEN').length} open)</button>
-        <button type="button" className={`subtab ${sub === 'signoff' ? 'active' : ''}`} onClick={() => setSub('signoff')}>Period Sign-off ({signoffs.length})</button>
-        <button type="button" className={`subtab ${sub === 'statements' ? 'active' : ''}`} onClick={() => setSub('statements')}>Bank Statements ({statements.length})</button>
+        <button type="button" className={`subtab ${sub === 'money' ? 'active' : ''}`} onClick={() => setSub('money')}>Money Chain (R-M: {moneyBreaks.length})</button>
+        <button type="button" className={`subtab ${sub === 'breaks' ? 'active' : ''}`} onClick={() => setSub('breaks')}>Statement Breaks ({rows.filter((r) => r.status === 'OPEN').length})</button>
+        <button type="button" className={`subtab ${sub === 'tieout' ? 'active' : ''}`} onClick={() => setSub('tieout')}>Period Tie-Out ({tieouts.length})</button>
+        <button type="button" className={`subtab ${sub === 'signoff' ? 'active' : ''}`} onClick={() => setSub('signoff')}>Sign-off ({signoffs.length})</button>
+        <button type="button" className={`subtab ${sub === 'statements' ? 'active' : ''}`} onClick={() => setSub('statements')}>Statements ({statements.length})</button>
       </div>
+
+      {sub === 'money' && (
+        <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+          <div className="m-table-wrap">
+            <table className="m-table">
+              <thead><tr><th>Code</th><th>Severity</th><th>Deal / Scenario</th><th>Issue</th><th>Owner</th><th style={{ textAlign: 'right' }}>Diff</th><th>Suggested Action</th></tr></thead>
+              <tbody>
+                {moneyBreaks.map((mb, idx) => (
+                  <tr key={`${mb.code}-${idx}`}>
+                    <td className="mono" style={{ fontWeight: 700 }}>{mb.code}</td>
+                    <td>
+                      <span className="pill" style={{ background: mb.severity === 'CRITICAL' ? 'var(--m-rose-soft)' : mb.severity === 'HIGH' ? 'var(--m-amber-soft, #fef3c7)' : 'var(--m-accent-soft)', color: mb.severity === 'CRITICAL' ? 'var(--m-rose)' : mb.severity === 'HIGH' ? '#b45309' : 'var(--m-accent)' }}>
+                        {mb.severity}
+                      </span>
+                    </td>
+                    <td className="mono" style={{ fontSize: 11.5 }}>{mb.deal_no} · {mb.scenario_id}</td>
+                    <td style={{ fontWeight: 500 }}>{mb.title}<div style={{ fontSize: 11, color: 'var(--m-muted)', fontWeight: 400 }}>{mb.detail}</div></td>
+                    <td style={{ fontSize: 12 }}>{mb.owner}</td>
+                    <td className="num">{formatInrShort(mb.diff_inr)}</td>
+                    <td style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>{mb.suggested_action}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {sub === 'tieout' && (
+        <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+          <div className="m-table-wrap">
+            <table className="m-table">
+              <thead><tr><th>Period</th><th>Bank</th><th>Instruments</th><th style={{ textAlign: 'right' }}>TRM Total</th><th style={{ textAlign: 'right' }}>FI Total</th><th style={{ textAlign: 'right' }}>Bank Total</th><th style={{ textAlign: 'right' }}>Diff</th><th>Status</th></tr></thead>
+              <tbody>
+                {tieouts.map((t, idx) => (
+                  <tr key={idx}>
+                    <td className="mono">{t.period}</td>
+                    <td style={{ fontWeight: 600 }}>{t.bank_short}</td>
+                    <td className="mono">{t.instrument_count}</td>
+                    <td className="num">{formatInrShort(t.trm_total_inr)}</td>
+                    <td className="num">{formatInrShort(t.fi_total_inr)}</td>
+                    <td className="num">{formatInrShort(t.bank_total_inr)}</td>
+                    <td className="num" style={{ color: Math.abs(t.diff_inr) > 1 ? 'var(--m-rose)' : 'inherit' }}>{formatInrShort(t.diff_inr)}</td>
+                    <td><span className="pill" style={{ background: t.status === 'RECONCILED' ? 'var(--m-emerald-soft)' : 'var(--m-rose-soft)', color: t.status === 'RECONCILED' ? '#047857' : 'var(--m-rose)' }}>{t.status}</span></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {sub === 'breaks' && (
         <div className="grid-2-wide">

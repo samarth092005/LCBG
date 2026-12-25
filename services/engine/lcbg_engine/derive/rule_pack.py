@@ -31,7 +31,7 @@ IMPORT_LC_PACK = RulePack(
     money_leg_codes=frozenset({"ML-1", "ML-2", "ML-3", "ML-4", "ML-5", "ML-6", "ML-7", "ML-8"}),
     recon_break_codes=frozenset({"R-M1", "R-M2", "R-M3", "R-M4", "R-M5", "R-M6", "R-M7", "R-M8", "R-M9", "R-M10"}),
     allowed_statuses=frozenset({
-        "REQUESTED", "APPROVED", "ISSUED", "ADVISED", "SHIPPED", "DOCS_PRESENTED",
+        "REQUESTED", "APPROVED", "ISSUED", "ADVISED", "ACTIVE", "SHIPPED", "DOCS_PRESENTED",
         "UNDER_EXAMINATION", "DISCREPANT", "WAIVED", "REJECTED", "ACCEPTED",
         "PAYMENT_DUE", "PAID", "CLOSING", "CLOSED",
         "AMENDMENT_PENDING", "EXPIRING_SOON", "EXPIRED_UNUSED", "ON_HOLD", "DATA_ISSUE",
