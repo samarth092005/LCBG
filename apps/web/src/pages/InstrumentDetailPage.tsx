@@ -1,11 +1,11 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckmarkFilled } from '@carbon/icons-react';
-import { apiFetch } from '../api/client';
+import { apiFetch, apiUpload } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 import { BankBadge } from '../components/BankBadge';
 import { buildMilestonesForInstrument } from '../components/DetailDrawer';
-import { MilestoneStepper } from '../components/MilestoneStepper';
+import { MilestoneNode, MilestoneStepper } from '../components/MilestoneStepper';
 import { StatusPill } from '../components/StatusPill';
 import { formatDate, formatInrExact, formatInrShort } from '../utils/format';
 
@@ -16,16 +16,22 @@ export const InstrumentDetailPage: React.FC<{
   const { id } = useParams();
   const navigate = useNavigate();
   const [inst, setInst] = useState<any>(null);
-  const [tab, setTab] = useState<'overview' | 'closure' | 'postings' | 'recon' | 'history'>('overview');
+  const [tab, setTab] = useState<'overview' | 'closure' | 'postings' | 'recon' | 'history' | 'quality'>('overview');
   const [postings, setPostings] = useState<any[] | null>(null);
   const [postingsErr, setPostingsErr] = useState('');
   const [letter, setLetter] = useState<any>(null);
+  const [uploadDocType, setUploadDocType] = useState<string | null>(null);
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [claimEdit, setClaimEdit] = useState('');
+  const [bankRefEdit, setBankRefEdit] = useState('');
+  const [fdEdit, setFdEdit] = useState('');
 
   const load = () => {
     apiFetch(`/instruments/${id}`, user.email).then((d) => {
       setInst(d);
       setClaimEdit(d.claim_expiry_date || '');
+      setBankRefEdit(d.bank_ref_no || '');
+      setFdEdit(d.margin_fd_no || '');
     }).catch(() => {});
     apiFetch(`/instruments/${id}/postings`, user.email)
       .then((d) => { setPostings(d.postings); setPostingsErr(''); })
@@ -34,33 +40,36 @@ export const InstrumentDetailPage: React.FC<{
 
   useEffect(() => { load(); }, [id, user.email]);
 
-  const checklist = useMemo(() => {
-    if (!inst) return [];
-    if (inst.kind === 'RECEIVED_BG') {
-      return [
-        { code: 'RBG_1', label: 'Supplier contract obligations complete', auto: false },
-        { code: 'RBG_2', label: 'Original BG returned to supplier (custody log)', auto: false },
-        { code: 'RBG_3', label: 'Deal closed in TRM', auto: true },
-      ];
-    }
-    return [
-      { code: 'BG_1', label: 'Underlying obligation finished', auto: false },
-      { code: 'BG_2', label: 'Original returned or release letter received (B7)', auto: false },
-      { code: 'BG_3', label: 'Bank cancellation advice received (B8)', auto: true },
-      { code: 'BG_4', label: 'Claim expiry passed or bank cancelled earlier', auto: true },
-      { code: 'BG_5', label: 'Margin FD released', auto: true },
-      { code: 'BG_6', label: 'Commission stopped after cancellation', auto: true },
-      { code: 'BG_7', label: 'Contingent liability removed in FI', auto: true },
-      { code: 'BG_8', label: 'Deal settled / expired in TRM', auto: true },
-      { code: 'BG_9', label: 'Not on latest bank statement (R1)', auto: true },
-    ];
-  }, [inst]);
-
   const openLetter = (type: string) => {
-    apiFetch(`/instruments/${id}/draft-letter?type=${type}`, user.email).then(setLetter).catch(() => {});
+    apiFetch(`/instruments/${id}/draft-letter?type=${type}`, user.email)
+      .then(setLetter)
+      .catch((e) => onToast(`Draft letter failed: ${e.message}`));
+  };
+
+  const getMilestoneActionLabel = (step: MilestoneNode): string | null => {
+    if (step.id === 'B3V') return 'Upload verification';
+    if (step.id === 'B4' || step.id === 'L4') return 'Draft extension letter';
+    if (step.id === 'B7') return 'Upload release letter';
+    if (step.id === 'B8') return 'Upload cancellation advice';
+    if (step.id === 'L5') return 'Upload doc arrival advice';
+    if (step.id === 'L6') return 'Upload acceptance advice';
+    if (step.id === 'L7') return 'Upload Bill of Entry';
+    return null;
+  };
+
+  const handleMilestoneAction = (step: MilestoneNode) => {
+    if (step.id === 'B3V') setUploadDocType('BANK_VERIFICATION');
+    else if (step.id === 'B4' || step.id === 'L4') openLetter('EXTENSION');
+    else if (step.id === 'B7') setUploadDocType('RELEASE_LETTER');
+    else if (step.id === 'B8') setUploadDocType('CANCELLATION_ADVICE');
+    else if (step.id === 'L5') setUploadDocType('DOC_ARRIVAL_ADVICE');
+    else if (step.id === 'L6') setUploadDocType('ACCEPTANCE_ADVICE');
+    else if (step.id === 'L7') setUploadDocType('BILL_OF_ENTRY');
   };
 
   if (!inst) return <div className="skel" style={{ height: 220 }} />;
+
+  const closureChecks: Array<{ item_code: string; item_label: string; done: boolean; auto: boolean }> = inst.closure_checks || [];
 
   return (
     <div>
@@ -73,7 +82,7 @@ export const InstrumentDetailPage: React.FC<{
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.35rem' }}>
             <StatusPill status={inst.status} />
             <BankBadge code={inst.bank_short} />
-            <span className="mono" style={{ fontSize: 12, color: 'var(--m-subtle)' }}>{inst.deal_no} · {inst.kind}</span>
+            <span className="mono" style={{ fontSize: 12, color: 'var(--m-subtle)' }}>{inst.deal_no} · {inst.kind} · v{inst.version_no}</span>
           </div>
           <h1 className="page-h1 mono">{inst.bank_ref_no || inst.deal_no}</h1>
         </div>
@@ -84,12 +93,12 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       </div>
 
-      {/* Circular Connected Milestone Stepper */}
+      {/* Engine-backed Circular Connected Milestone Stepper */}
       <div className="card" style={{ marginBottom: '1.25rem' }}>
         <MilestoneStepper
           steps={buildMilestonesForInstrument(inst)}
-          actionLabel="Draft cancellation letter"
-          onAction={() => openLetter('CANCELLATION')}
+          getActionLabel={getMilestoneActionLabel}
+          onAction={handleMilestoneAction}
         />
       </div>
 
@@ -99,6 +108,7 @@ export const InstrumentDetailPage: React.FC<{
           ['closure', `Closure (${inst.closure_items_done}/${inst.closure_items_total})`],
           ['postings', 'FI Postings'],
           ['recon', `Recon & Alerts (${(inst.breaks?.length || 0) + (inst.alerts?.length || 0)})`],
+          ['quality', `Data Quality (${(inst.validations || []).length})`],
           ['history', `History (${inst.history?.length || 0})`],
         ] as const).map(([k, lbl]) => (
           <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
@@ -124,15 +134,25 @@ export const InstrumentDetailPage: React.FC<{
           <div className="card">
             <h3 className="card-title" style={{ marginBottom: '0.35rem' }}>Portal-entered fields</h3>
             <p className="card-sub" style={{ marginBottom: '1rem' }}>Editable when not stored in SAP S21. Recorded in immutable audit log.</p>
-            <label className="m-label">Claim expiry date (YYYY-MM-DD)</label>
-            <input className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} />
+            <div className="m-field">
+              <label className="m-label">Claim expiry date (YYYY-MM-DD)</label>
+              <input className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} />
+            </div>
+            <div className="m-field">
+              <label className="m-label">Bank reference no</label>
+              <input className="m-input mono" value={bankRefEdit} onChange={(e) => setBankRefEdit(e.target.value)} />
+            </div>
+            <div className="m-field">
+              <label className="m-label">Margin FD no</label>
+              <input className="m-input mono" value={fdEdit} onChange={(e) => setFdEdit(e.target.value)} />
+            </div>
             <button
               type="button"
               className="m-btn m-btn-primary m-btn-sm"
-              style={{ marginTop: '0.85rem' }}
-              onClick={() => apiFetch(`/instruments/${id}/portal-fields`, user.email, { method: 'PATCH', body: JSON.stringify({ claim_expiry_date: claimEdit }) }).then(() => { onToast('Claim expiry updated & logged.'); load(); })}
+              style={{ marginTop: '0.5rem' }}
+              onClick={() => apiFetch(`/instruments/${id}/portal-fields`, user.email, { method: 'PATCH', body: JSON.stringify({ claim_expiry_date: claimEdit, bank_ref_no: bankRefEdit, margin_fd_no: fdEdit }) }).then(() => { onToast('Portal fields updated & logged.'); load(); }).catch((e) => onToast(`Save failed: ${e.message}`))}
             >
-              Save field
+              Save fields
             </button>
           </div>
         </div>
@@ -146,24 +166,23 @@ export const InstrumentDetailPage: React.FC<{
               {inst.closure_items_done} of {inst.closure_items_total} complete
             </span>
           </div>
-          {checklist.map((ci) => {
-            const done = Boolean(inst._checks?.[ci.code]);
-            return (
-              <label key={ci.code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 0', borderBottom: '1px solid var(--m-border)', cursor: 'pointer', fontSize: 13 }}>
-                <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                  <input
-                    type="checkbox"
-                    checked={done}
-                    onChange={(e) => apiFetch(`/instruments/${id}/closure-checks/${ci.code}`, user.email, { method: 'POST', body: JSON.stringify({ done: e.target.checked }) }).then(() => { onToast(`${ci.code} updated.`); load(); })}
-                  />
-                  <span style={{ textDecoration: done ? 'line-through' : 'none', color: done ? 'var(--m-muted)' : 'var(--m-ink)' }}>{ci.label}</span>
-                </span>
-                <span className="pill" style={{ background: ci.auto ? 'var(--m-accent-soft)' : 'var(--m-surface-muted)', color: ci.auto ? 'var(--m-accent)' : 'var(--m-muted)' }}>
-                  {ci.auto ? 'Auto' : 'Manual'}
-                </span>
-              </label>
-            );
-          })}
+          {closureChecks.length === 0 ? (
+            <p className="card-sub">No closure checklist items generated yet.</p>
+          ) : closureChecks.map((ci) => (
+            <label key={ci.item_code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 0', borderBottom: '1px solid var(--m-border)', cursor: 'pointer', fontSize: 13 }}>
+              <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
+                <input
+                  type="checkbox"
+                  checked={ci.done}
+                  onChange={(e) => apiFetch(`/instruments/${id}/closure-checks/${ci.item_code}`, user.email, { method: 'POST', body: JSON.stringify({ done: e.target.checked }) }).then(() => { onToast(`${ci.item_code} updated.`); load(); }).catch((err) => onToast(`Update failed: ${err.message}`))}
+                />
+                <span style={{ textDecoration: ci.done ? 'line-through' : 'none', color: ci.done ? 'var(--m-muted)' : 'var(--m-ink)' }}>{ci.item_label}</span>
+              </span>
+              <span className="pill" style={{ background: ci.auto ? 'var(--m-accent-soft)' : 'var(--m-surface-muted)', color: ci.auto ? 'var(--m-accent)' : 'var(--m-muted)' }}>
+                {ci.auto ? 'Auto' : 'Manual'}
+              </span>
+            </label>
+          ))}
         </div>
       )}
 
@@ -215,6 +234,26 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       )}
 
+      {tab === 'quality' && (
+        <div className="card">
+          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Validation Findings (V1–V23)</h3>
+          {(inst.validations || []).length === 0 ? <p className="card-sub">No validation issues found.</p> : (
+            <table className="m-table">
+              <thead><tr><th>Rule</th><th>Severity</th><th>Message</th></tr></thead>
+              <tbody>
+                {inst.validations.map((v: any, idx: number) => (
+                  <tr key={idx}>
+                    <td className="mono">{v.rule_id}</td>
+                    <td><span className="pill" style={{ background: v.severity === 'BLOCKING' ? 'var(--m-rose-soft)' : 'var(--m-amber-soft)', color: v.severity === 'BLOCKING' ? 'var(--m-rose)' : '#b45309' }}>{v.severity}</span></td>
+                    <td>{v.message}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      )}
+
       {tab === 'history' && (
         <div className="card">
           {(inst.history || []).length === 0 ? (
@@ -224,10 +263,47 @@ export const InstrumentDetailPage: React.FC<{
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 500 }}>
                 <CheckmarkFilled size={14} color="#10b981" /> {h.event_type}
               </div>
-              <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)', marginTop: 2 }}>{h.occurred_at} · {h.actor_id} ({h.actor_role})</div>
+              <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)', marginTop: 2 }}>{h.occurred_at} · {h.actor_id || h.actor_type}</div>
               <div className="mono" style={{ fontSize: 11, color: 'var(--m-muted)', marginTop: 2 }}>{JSON.stringify(h.after)}</div>
             </div>
           ))}
+        </div>
+      )}
+
+      {uploadDocType && (
+        <div className="modal-center" onClick={() => { setUploadDocType(null); setUploadFile(null); }}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 0.25rem 0' }}>Upload {uploadDocType.replace(/_/g, ' ')}</h3>
+            <p className="card-sub" style={{ marginBottom: '0.85rem' }}>
+              Attached to <strong>{inst.bank_ref_no || inst.deal_no}</strong> (ID #{inst.id}) · max 20 MB · SHA-256 verified.
+            </p>
+            <input type="file" accept=".pdf,.png,.jpg,.jpeg,.xlsx,.csv" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.1rem' }}>
+              <button type="button" className="m-btn m-btn-ghost" onClick={() => { setUploadDocType(null); setUploadFile(null); }}>Cancel</button>
+              <button
+                type="button"
+                className="m-btn m-btn-primary"
+                disabled={!uploadFile}
+                onClick={() => {
+                  if (!uploadFile) return;
+                  const fd = new FormData();
+                  fd.append('file', uploadFile);
+                  fd.append('instrument_id', String(inst.id));
+                  fd.append('doc_type', uploadDocType);
+                  apiUpload('/uploads/document', user.email, fd)
+                    .then(() => {
+                      onToast(`${uploadDocType} uploaded.`);
+                      setUploadDocType(null);
+                      setUploadFile(null);
+                      load();
+                    })
+                    .catch((err) => onToast(`Upload failed: ${err.message}`));
+                }}
+              >
+                Upload
+              </button>
+            </div>
+          </div>
         </div>
       )}
 
@@ -243,7 +319,7 @@ export const InstrumentDetailPage: React.FC<{
               <button type="button" className="m-btn m-btn-ghost" onClick={() => {
                 const blob = new Blob([`To: ${letter.to}\nSubject: ${letter.subject}\n\n${letter.body}`], { type: 'text/plain' });
                 const url = URL.createObjectURL(blob);
-                const a = document.createElement('a'); a.href = url; a.download = `${inst.bank_ref_no}_draft.txt`; a.click();
+                const a = document.createElement('a'); a.href = url; a.download = `${inst.bank_ref_no || inst.deal_no}_draft.txt`; a.click();
                 URL.revokeObjectURL(url);
                 onToast('Draft downloaded as .txt');
               }}>Download .txt</button>

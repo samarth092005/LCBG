@@ -30,6 +30,7 @@ from lcbg_engine.dummy.reference_data import (
     build_stamp_duty_rules,
     ensure_all_177_scenarios_mapped,
 )
+from lcbg_engine.dummy.structures import build_structures
 
 BANKS = [
     {"id": 1, "bp_no": "100041", "short_code": "HDFC", "name": "HDFC Bank Ltd", "swift_bic": "HDFCINBB", "ifsc": "HDFC0004521", "branch": "Fort, Mumbai", "rm_name": "Arjun Mehta", "rm_email": "rm.arjun@example-bank.test", "total_cr": 300, "lc_cr": 180, "bg_cr": 120, "margin_lc": 0.15, "margin_bg": 0.15, "comm_lc": 0.0100, "comm_bg": 0.0120, "inter_state": False},
@@ -667,6 +668,7 @@ def generate_dataset(as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[st
         "charge_tariffs": build_charge_tariffs(BANKS, as_of),
         "stamp_duty_rules": build_stamp_duty_rules(as_of),
         "bank_aliases": build_bank_aliases(BANKS),
+        "structures": build_structures(instruments, as_of),
         "planted_breaks": [
             {"id": 1, "bank": "HDFC", "type": "SAP_NOT_BANK", "deal_no": hdfc_overdue_bg["deal_no"]},
             {"id": 2, "bank": "HDFC", "type": "COMMISSION_OVER", "deal_no": hdfc_comm_over_bg["deal_no"]},
@@ -730,6 +732,7 @@ def write_dummy_bundle(out_dir: str | Path, as_of: date = date(2027, 3, 24), see
     (out / "charge_tariffs.json").write_text(json.dumps(data["charge_tariffs"], indent=2), encoding="utf-8")
     (out / "stamp_duty_rules.json").write_text(json.dumps(data["stamp_duty_rules"], indent=2), encoding="utf-8")
     (out / "bank_aliases.json").write_text(json.dumps(data["bank_aliases"], indent=2), encoding="utf-8")
+    (out / "structures.json").write_text(json.dumps(data["structures"], indent=2), encoding="utf-8")
 
     with (out / "documents_manifest.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=["deal_no", "doc_type", "doc_date", "file"])

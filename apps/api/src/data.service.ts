@@ -21,6 +21,7 @@ export function serializeJson<T>(value: T): T {
 @Injectable()
 export class DataService {
   private cachedSnapshot: any = null;
+  private snapshotPath: string | null = null;
 
   constructor(readonly prisma: PrismaService) {}
 
@@ -33,8 +34,19 @@ export class DataService {
     ];
     const found = candidates.find((p) => fs.existsSync(p));
     if (!found) return null;
+    this.snapshotPath = found;
     this.cachedSnapshot = JSON.parse(fs.readFileSync(found, 'utf-8'));
     return this.cachedSnapshot;
+  }
+
+  persistSnapshot(): void {
+    if (this.snapshotPath && this.cachedSnapshot) {
+      try {
+        fs.writeFileSync(this.snapshotPath, JSON.stringify(this.cachedSnapshot, null, 2), 'utf-8');
+      } catch {
+        // Ignore read-only volume write errors
+      }
+    }
   }
 
   get useSnapshot(): boolean {
@@ -224,6 +236,7 @@ export class DataService {
         after,
       };
       this.getSnapshot().event_log = [ev, ...(this.getSnapshot().event_log || [])];
+      this.persistSnapshot();
       return ev;
     }
     return this.prisma.eventLog.create({

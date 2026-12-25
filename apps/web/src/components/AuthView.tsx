@@ -86,7 +86,7 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
             <div className="auth-stat">
               <div className="auth-stat-lbl">Open exposure</div>
               <div className="auth-stat-val">Rs 650+ cr</div>
-              <div className="auth-stat-sub">107 active instruments</div>
+              <div className="auth-stat-sub">194 active instruments</div>
             </div>
             <div className="auth-stat">
               <div className="auth-stat-lbl">Overdue / stuck</div>

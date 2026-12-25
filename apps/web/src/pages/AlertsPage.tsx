@@ -6,6 +6,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
   const [rows, setRows] = useState<any[]>([]);
   const [sev, setSev] = useState('ALL');
   const [selected, setSelected] = useState<any>(null);
+  const [decision, setDecision] = useState('RELEASE');
   const [note, setNote] = useState('');
 
   const load = () => apiFetch('/alerts', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
@@ -56,6 +57,13 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <h3 style={{ margin: '0 0 0.35rem 0' }}>{selected.title}</h3>
             <p className="card-sub" style={{ marginBottom: '1rem' }}>{selected.recommended_action}</p>
+            <label className="m-label">Decision</label>
+            <select className="m-select" style={{ marginBottom: '0.75rem' }} value={decision} onChange={(e) => setDecision(e.target.value)}>
+              <option value="RELEASE">Release / Cancel</option>
+              <option value="EXTEND">Extend validity</option>
+              <option value="PAY">Pay / Settle</option>
+              <option value="HOLD">Hold / Escalate</option>
+            </select>
             <label className="m-label">Decision note</label>
             <textarea className="m-textarea" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
@@ -63,7 +71,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
               <button
                 type="button"
                 className="m-btn m-btn-primary"
-                onClick={() => apiFetch(`/alerts/${selected.id}/decision`, user.email, { method: 'POST', body: JSON.stringify({ decision: 'RELEASE', note: note || 'Actioned via Alerts queue' }) }).then(() => { setSelected(null); setNote(''); onToast('Decision saved.'); load(); })}
+                onClick={() => apiFetch(`/alerts/${selected.id}/decision`, user.email, { method: 'POST', body: JSON.stringify({ decision, note: note || `Decision: ${decision}` }) }).then(() => { setSelected(null); setNote(''); onToast(`Decision (${decision}) saved.`); load(); }).catch((e) => onToast(`Failed: ${e.message}`))}
               >
                 Save decision
               </button>

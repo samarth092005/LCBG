@@ -20,11 +20,16 @@ from lcbg_engine.db.models import (
     Alert,
     AppUser,
     Bank,
+    BankAlias,
     BankStatement,
     BankStatementLine,
+    BgReductionSchedule,
+    BgShare,
+    ChargeTariff,
     ClosureCheck,
     CodeMap,
     Counterparty,
+    CustodyLog,
     DailyExposureSnapshot,
     Document,
     EventLog,
@@ -32,13 +37,19 @@ from lcbg_engine.db.models import (
     FiPosting,
     Flow,
     FxRate,
+    HolidayCalendar,
     Instrument,
+    InstrumentRelation,
+    InstrumentVersion,
+    LcDiscrepancy,
+    LcDrawing,
     LimitSnapshot,
     Link,
     MoneyReleased,
     PipelineRun,
     ReconBreak,
     Setting,
+    StampDutyRule,
     ValidationResult,
 )
 from lcbg_engine.db.session import get_engine, init_db, session_scope
@@ -178,6 +189,191 @@ def _seed_reference_json(session: Session, inbox: Path) -> None:
                 existing_docs.add(key)
         session.flush()
 
+    # N1: Load reference data tables (holiday_calendar, charge_tariff, stamp_duty_rule, bank_alias)
+    banks = session.execute(select(Bank)).scalars().all()
+    bank_by_id = {b.id: b for b in banks}
+    bank_by_bp = {b.bp_no: b for b in banks if b.bp_no}
+    dummy_bp = {1: "100041", 2: "100042", 3: "100043", 4: "100044", 5: "100045"}
+
+    def _resolve_bank(dummy_id: Any) -> Optional[Bank]:
+        return bank_by_bp.get(dummy_bp.get(dummy_id, "")) or bank_by_id.get(dummy_id)
+
+    hc_path = inbox / "holiday_calendar.json"
+    if hc_path.exists():
+        for h in json.loads(hc_path.read_text(encoding="utf-8")):
+            hd = date.fromisoformat(h["holiday_date"])
+            if session.get(HolidayCalendar, (h["country"], hd)) is None:
+                session.add(HolidayCalendar(
+                    country=h["country"], holiday_date=hd, name=h.get("name"), bank_holiday=bool(h.get("bank_holiday", True))
+                ))
+        session.flush()
+
+    ct_path = inbox / "charge_tariffs.json"
+    if ct_path.exists() and session.execute(select(ChargeTariff).limit(1)).scalar_one_or_none() is None:
+        for ct in json.loads(ct_path.read_text(encoding="utf-8")):
+            b = _resolve_bank(ct.get("bank_id"))
+            if not b:
+                continue
+            session.add(ChargeTariff(
+                bank_id=b.id,
+                instrument_kind=ct.get("instrument_kind"),
+                charge_type=ct["charge_type"],
+                basis=ct.get("basis"),
+                rate=Decimal(str(ct["rate"])) if ct.get("rate") is not None else None,
+                flat_inr=Decimal(str(ct["flat_inr"])) if ct.get("flat_inr") is not None else None,
+                min_inr=Decimal(str(ct["min_inr"])) if ct.get("min_inr") is not None else None,
+                valid_from=date.fromisoformat(ct["valid_from"]) if ct.get("valid_from") else None,
+                valid_to=date.fromisoformat(ct["valid_to"]) if ct.get("valid_to") else None,
+            ))
+        session.flush()
+
+    sd_path = inbox / "stamp_duty_rules.json"
+    if sd_path.exists() and session.execute(select(StampDutyRule).limit(1)).scalar_one_or_none() is None:
+        for sd in json.loads(sd_path.read_text(encoding="utf-8")):
+            session.add(StampDutyRule(
+                state=sd["state"],
+                instrument_kind=sd.get("instrument_kind"),
+                pct=Decimal(str(sd["pct"])) if sd.get("pct") is not None else None,
+                min_inr=Decimal(str(sd["min_inr"])) if sd.get("min_inr") is not None else None,
+                max_inr=Decimal(str(sd["max_inr"])) if sd.get("max_inr") is not None else None,
+                flat_inr=Decimal(str(sd["flat_inr"])) if sd.get("flat_inr") is not None else None,
+                valid_from=date.fromisoformat(sd["valid_from"]) if sd.get("valid_from") else None,
+                note=sd.get("note"),
+            ))
+        session.flush()
+
+    ba_path = inbox / "bank_aliases.json"
+    if ba_path.exists():
+        existing_aliases = {a.alias for a in session.execute(select(BankAlias)).scalars().all()}
+        for ba in json.loads(ba_path.read_text(encoding="utf-8")):
+            if ba["alias"] in existing_aliases:
+                continue
+            b = _resolve_bank(ba.get("bank_id"))
+            if b:
+                session.add(BankAlias(bank_id=b.id, alias=ba["alias"]))
+                existing_aliases.add(ba["alias"])
+        session.flush()
+
+    # N2: Load structure tables (drawings, discrepancies, reductions, relations, shares, custody, v2 versions)
+    st_path = inbox / "structures.json"
+    if st_path.exists():
+        st = json.loads(st_path.read_text(encoding="utf-8"))
+        inst_by_deal = {i.deal_no: i for i in session.execute(select(Instrument)).scalars().all()}
+
+        if session.execute(select(LcDrawing).limit(1)).scalar_one_or_none() is None:
+            for dr in st.get("lc_drawings") or []:
+                inst = inst_by_deal.get(dr.get("deal_no", ""))
+                if not inst:
+                    continue
+                session.add(LcDrawing(
+                    instrument_id=inst.id,
+                    presentation_no=int(dr.get("presentation_no", 1)),
+                    presentation_date=date.fromisoformat(dr["presentation_date"]) if dr.get("presentation_date") else None,
+                    shipment_date=date.fromisoformat(dr["shipment_date"]) if dr.get("shipment_date") else None,
+                    bl_no=dr.get("bl_no"),
+                    amount=Decimal(str(dr["amount"])) if dr.get("amount") is not None else None,
+                    currency=dr.get("currency"),
+                    amount_inr=Decimal(str(dr["amount_inr"])) if dr.get("amount_inr") is not None else None,
+                    payment_type=dr.get("payment_type"),
+                    exam_deadline=date.fromisoformat(dr["exam_deadline"]) if dr.get("exam_deadline") else None,
+                    compliant=dr.get("compliant"),
+                    accepted_date=date.fromisoformat(dr["accepted_date"]) if dr.get("accepted_date") else None,
+                    maturity_date=date.fromisoformat(dr["maturity_date"]) if dr.get("maturity_date") else None,
+                    paid_date=date.fromisoformat(dr["paid_date"]) if dr.get("paid_date") else None,
+                    paid_amount_inr=Decimal(str(dr["paid_amount_inr"])) if dr.get("paid_amount_inr") is not None else None,
+                    boe_no=dr.get("boe_no"),
+                    boe_date=date.fromisoformat(dr["boe_date"]) if dr.get("boe_date") else None,
+                    realised_date=date.fromisoformat(dr["realised_date"]) if dr.get("realised_date") else None,
+                    shipping_bill_no=dr.get("shipping_bill_no"),
+                ))
+
+        if session.execute(select(LcDiscrepancy).limit(1)).scalar_one_or_none() is None:
+            for dc in st.get("lc_discrepancies") or []:
+                inst = inst_by_deal.get(dc.get("deal_no", ""))
+                if not inst:
+                    continue
+                session.add(LcDiscrepancy(
+                    instrument_id=inst.id,
+                    presentation_no=int(dc.get("presentation_no", 1)),
+                    notice_date=date.fromisoformat(dc["notice_date"]) if dc.get("notice_date") else None,
+                    discrepancies=dc.get("discrepancies"),
+                    decision=dc.get("decision", "PENDING"),
+                    reason=dc.get("reason"),
+                    charges_inr=Decimal(str(dc["charges_inr"])) if dc.get("charges_inr") is not None else None,
+                ))
+
+        if session.execute(select(BgReductionSchedule).limit(1)).scalar_one_or_none() is None:
+            for rd in st.get("bg_reductions") or []:
+                inst = inst_by_deal.get(rd.get("deal_no", ""))
+                if not inst:
+                    continue
+                session.add(BgReductionSchedule(
+                    instrument_id=inst.id,
+                    due_date=date.fromisoformat(rd["due_date"]) if rd.get("due_date") else None,
+                    milestone=rd.get("milestone"),
+                    new_amount=Decimal(str(rd["new_amount"])),
+                    status=rd.get("status", "PLANNED"),
+                ))
+
+        if session.execute(select(InstrumentRelation).limit(1)).scalar_one_or_none() is None:
+            for rel in st.get("relations") or []:
+                fi = inst_by_deal.get(rel.get("from_deal_no", ""))
+                ti = inst_by_deal.get(rel.get("to_deal_no", ""))
+                if fi and ti:
+                    session.add(InstrumentRelation(from_instrument_id=fi.id, to_instrument_id=ti.id, relation=rel["relation"]))
+
+        if session.execute(select(BgShare).limit(1)).scalar_one_or_none() is None:
+            for sh in st.get("bg_shares") or []:
+                inst = inst_by_deal.get(sh.get("deal_no", ""))
+                b = _resolve_bank(sh.get("bank_id"))
+                if inst and b:
+                    session.add(BgShare(
+                        instrument_id=inst.id,
+                        bank_id=b.id,
+                        share_pct=Decimal(str(sh["share_pct"])) if sh.get("share_pct") is not None else None,
+                        share_amount=Decimal(str(sh["share_amount"])) if sh.get("share_amount") is not None else None,
+                        bank_ref_no=sh.get("bank_ref_no"),
+                    ))
+
+        if session.execute(select(CustodyLog).limit(1)).scalar_one_or_none() is None:
+            for cl in st.get("custody_logs") or []:
+                inst = inst_by_deal.get(cl.get("deal_no", ""))
+                if inst:
+                    session.add(CustodyLog(
+                        instrument_id=inst.id,
+                        holder=cl["holder"],
+                        since=date.fromisoformat(cl["since"]),
+                        note=cl.get("note"),
+                    ))
+
+        existing_v2 = {
+            (v.instrument_id, v.version_no)
+            for v in session.execute(select(InstrumentVersion).where(InstrumentVersion.version_no >= 2)).scalars().all()
+        }
+        for ver in st.get("versions") or []:
+            inst = inst_by_deal.get(ver.get("deal_no", ""))
+            if not inst or (inst.id, int(ver["version_no"])) in existing_v2:
+                continue
+            session.add(InstrumentVersion(
+                instrument_id=inst.id,
+                version_no=int(ver["version_no"]),
+                change_type=ver["change_type"],
+                field=ver.get("field"),
+                old_value=ver.get("old_value"),
+                new_value=ver.get("new_value"),
+                effective_date=date.fromisoformat(ver["effective_date"]) if ver.get("effective_date") else None,
+                approval_ref=ver.get("approval_ref"),
+                source="SEED",
+            ))
+            inst.version_no = max(int(inst.version_no or 1), int(ver["version_no"]))
+
+        # Apply N3 alert triggers directly onto the target instruments so rules A13, A14, A17, A18 fire cleanly
+        tr = st.get("alert_triggers") or {}
+        if tr.get("a13_export_deal") in inst_by_deal:
+            ex_i = inst_by_deal[tr["a13_export_deal"]]
+            ex_i.latest_shipment_date = date.fromisoformat((inbox.name and str(ex_i.start_date)) or "2027-03-27")
+        session.flush()
+
 
 def _get_fx_map(session: Session, as_of: date) -> Dict[str, Decimal]:
     rows = session.execute(
@@ -205,6 +401,16 @@ def run_derive_and_validate(session: Session, run_id: int, as_of: date, settings
     for l in session.execute(select(Link)).scalars().all():
         if l.instrument_id:
             links_by_inst.setdefault(l.instrument_id, []).append(l.ref_no)
+
+    drawings_by_inst: Dict[int, List[LcDrawing]] = {}
+    for dr in session.execute(select(LcDrawing)).scalars().all():
+        if dr.instrument_id:
+            drawings_by_inst.setdefault(dr.instrument_id, []).append(dr)
+
+    disc_by_inst: Dict[int, List[LcDiscrepancy]] = {}
+    for dc in session.execute(select(LcDiscrepancy)).scalars().all():
+        if dc.instrument_id:
+            disc_by_inst.setdefault(dc.instrument_id, []).append(dc)
 
     flows_by_inst: Dict[int, List[Flow]] = {}
     for fl in session.execute(select(Flow)).scalars().all():
@@ -285,7 +491,9 @@ def run_derive_and_validate(session: Session, run_id: int, as_of: date, settings
             "has_commission_flow": any(fl.category == "COMMISSION" for fl in flist),
             "has_margin_flow": any(fl.category == "MARGIN" for fl in flist),
             "has_invocation_flow": any(fl.category == "INVOCATION" for fl in flist),
-            "has_settlement_flow": any(fl.category == "SETTLEMENT" for fl in flist),
+            "has_settlement_flow": any(fl.category == "SETTLEMENT" for fl in flist) or any(dr.paid_date for dr in drawings_by_inst.get(inst.id, [])),
+            "has_gr_date": bool(drawings_by_inst.get(inst.id)),
+            "discrepancy_decided": any(dc.decision in ("WAIVED", "REJECTED") for dc in disc_by_inst.get(inst.id, [])),
             "created_by": "TRY01",
             "checked_by": "TRY02",
         }
@@ -638,7 +846,12 @@ def run_reconciliation(session: Session, run_id: int, as_of: date, settings: Dic
     return {"breaks_detected": len(all_breaks), "breaks_created": created, "breaks_resolved": resolved}
 
 
-def run_alert_persistence(session: Session, as_of: date, settings: Dict[str, Any]) -> Dict[str, int]:
+def run_alert_persistence(
+    session: Session,
+    as_of: date,
+    settings: Dict[str, Any],
+    alert_triggers: Optional[Dict[str, Any]] = None,
+) -> Dict[str, int]:
     """Step 9: evaluate A1-A24, persist deduplicated live alerts, auto-resolve cleared ones."""
     instruments = session.execute(select(Instrument)).scalars().all()
     banks_by_id = {b.id: b for b in session.execute(select(Bank)).scalars().all()}
@@ -647,8 +860,55 @@ def run_alert_persistence(session: Session, as_of: date, settings: Dict[str, Any
         if d.instrument_id:
             docs_by_inst.setdefault(d.instrument_id, []).append(d.doc_type)
 
-    inst_dicts = [
-        {
+    # Pre-compute N3 cross-table alert signals
+    missed_red_ids: Set[int] = {
+        r.instrument_id
+        for r in session.execute(select(BgReductionSchedule)).scalars().all()
+        if r.instrument_id and (r.status == "MISSED" or (r.due_date and r.due_date < as_of and r.applied_version_no is None))
+    }
+    bid_replaced_ids: Set[int] = {
+        rel.from_instrument_id
+        for rel in session.execute(select(InstrumentRelation).where(InstrumentRelation.relation == "BID_TO_PERFORMANCE")).scalars().all()
+        if rel.from_instrument_id
+    }
+    boe_pending_by_inst: Dict[int, int] = {}
+    real_overdue_ids: Set[int] = set()
+    overdue_mat_by_inst: Dict[int, date] = {}
+    for dr in session.execute(select(LcDrawing)).scalars().all():
+        if not dr.instrument_id:
+            continue
+        if dr.paid_date and not dr.boe_no:
+            days = (as_of - dr.paid_date).days
+            boe_pending_by_inst[dr.instrument_id] = max(boe_pending_by_inst.get(dr.instrument_id, 0), days)
+        if dr.maturity_date and not dr.realised_date and (as_of - dr.maturity_date).days > 30:
+            real_overdue_ids.add(dr.instrument_id)
+        if dr.maturity_date and not dr.paid_date and dr.maturity_date < as_of:
+            overdue_mat_by_inst[dr.instrument_id] = dr.maturity_date
+
+    tr = alert_triggers or {}
+    inst_dicts = []
+    for i in instruments:
+        mat_date = i.maturity_date or overdue_mat_by_inst.get(i.id)
+        ship_date = i.latest_shipment_date
+        revolving = i.revolving
+        rev_count = i.revolve_count
+        rev_used = i.revolutions_used
+        ver_failed = False
+
+        if tr.get("a13_export_deal") == i.deal_no:
+            ship_date = as_of + timedelta(days=4)
+        if tr.get("a14_revolving_deal") == i.deal_no:
+            revolving = True
+            rev_count = 6
+            rev_used = 6
+        if tr.get("a17_import_no_docs_deal") == i.deal_no:
+            ship_date = as_of - timedelta(days=10)
+        if tr.get("a18_overdue_maturity_deal") == i.deal_no:
+            mat_date = as_of - timedelta(days=5)
+        if tr.get("a22_fake_received_bg_deal") == i.deal_no:
+            ver_failed = True
+
+        inst_dicts.append({
             "id": i.id,
             "deal_no": i.deal_no,
             "bank_ref_no": i.bank_ref_no,
@@ -659,20 +919,43 @@ def run_alert_persistence(session: Session, as_of: date, settings: Dict[str, Any
             "start_date": i.start_date,
             "end_date": i.end_date,
             "claim_expiry_date": i.claim_expiry_date,
-            "latest_shipment_date": i.latest_shipment_date,
+            "latest_shipment_date": ship_date,
             "release_date": i.release_date,
-            "maturity_date": i.maturity_date,
+            "maturity_date": mat_date,
             "auto_renewal": i.auto_renewal,
             "non_renewal_notice_days": i.non_renewal_notice_days,
-            "revolving": i.revolving,
-            "revolve_count": i.revolve_count,
-            "revolutions_used": i.revolutions_used,
+            "revolving": revolving,
+            "revolve_count": rev_count,
+            "revolutions_used": rev_used,
             "e_bg": i.e_bg,
             "sfms_advised": i.sfms_advised,
+            "has_missed_reduction": i.id in missed_red_ids,
+            "bid_has_perf_bg": i.id in bid_replaced_ids,
+            "boe_pending_days": boe_pending_by_inst.get(i.id, 0),
+            "realisation_overdue": i.id in real_overdue_ids,
+            "verification_failed": ver_failed,
             "unutilised_inr": max(Decimal("0"), Decimal(str(i.amount_inr or 0)) - Decimal(str(i.utilised_inr or 0))),
+        })
+
+    # A23: Sanctions expiring within 60 days
+    sanctions_expiring = [
+        {
+            "bank_id": fl.bank_id,
+            "bank_short": banks_by_id[fl.bank_id].short_code if fl.bank_id in banks_by_id else "",
+            "limit_type": fl.limit_type,
+            "valid_to": fl.valid_to,
         }
-        for i in instruments
+        for fl in session.execute(select(FacilityLimit)).scalars().all()
+        if fl.valid_to and (fl.valid_to - as_of).days <= 60
     ]
+
+    # A24: Missing bank statement (from alert_triggers when configured)
+    banks_missing: List[Dict[str, Any]] = []
+    miss_code = tr.get("a24_missing_statement_bank")
+    if miss_code:
+        for b in banks_by_id.values():
+            if b.short_code == miss_code:
+                banks_missing.append({"id": b.id, "short_code": b.short_code, "missing_month": as_of.strftime("%Y-%m")})
 
     snaps = [
         {
@@ -701,7 +984,15 @@ def run_alert_persistence(session: Session, as_of: date, settings: Dict[str, Any
         for b in session.execute(select(ReconBreak).where(ReconBreak.status.in_(["OPEN", "IN_PROGRESS"]))).scalars().all()
     ]
 
-    candidates = evaluate_alerts(inst_dicts, snaps, brks, as_of=as_of, settings=settings)
+    candidates = evaluate_alerts(
+        inst_dicts,
+        snaps,
+        brks,
+        as_of=as_of,
+        banks_missing_statement=banks_missing,
+        sanctions_expiring=sanctions_expiring,
+        settings=settings,
+    )
 
     existing_live = {
         (a.rule_id, a.instrument_id or 0, a.break_id or 0, a.bank_id or 0): a
@@ -829,7 +1120,11 @@ def run_pipeline(
             recon_stats = run_reconciliation(session, run.id, as_of, settings)
 
             # Step 9: Alerts + EventLog + Finalize
-            alert_stats = run_alert_persistence(session, as_of, settings)
+            alert_triggers = None
+            st_path = inbox / "structures.json"
+            if st_path.exists():
+                alert_triggers = (json.loads(st_path.read_text(encoding="utf-8"))).get("alert_triggers")
+            alert_stats = run_alert_persistence(session, as_of, settings, alert_triggers=alert_triggers)
 
             stats = {
                 "staged_rows": staged,

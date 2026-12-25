@@ -1,4 +1,5 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
+import * as ExcelJS from 'exceljs';
 import { DataService, serializeJson } from './data.service';
 
 export interface ReportResult {
@@ -40,6 +41,48 @@ export function toCsv(columns: string[], rows: Record<string, any>[]): string {
   return [columns.map(esc).join(','), ...rows.map((r) => columns.map((c) => esc(r[c])).join(','))].join('\n');
 }
 
+export async function toXlsxBuffer(report: ReportResult): Promise<Buffer> {
+  const wb = new ExcelJS.Workbook();
+  const ws = wb.addWorksheet(report.id);
+  ws.addRow(report.columns);
+  const header = ws.getRow(1);
+  header.font = { bold: true };
+  for (const r of report.rows) {
+    ws.addRow(report.columns.map((c) => r[c] ?? ''));
+  }
+  const ab = await wb.xlsx.writeBuffer();
+  return Buffer.from(ab as ArrayBuffer);
+}
+
+export async function toPdfBuffer(report: ReportResult): Promise<Buffer> {
+  // Lazy-require avoids ESM fontkit parse errors in Jest unit tests
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const PDFDocument = require('pdfkit');
+  return new Promise((resolve, reject) => {
+    const doc = new PDFDocument({ margin: 36, size: 'A4', layout: 'landscape' });
+    const chunks: Buffer[] = [];
+    doc.on('data', (chunk: Buffer) => chunks.push(chunk));
+    doc.on('end', () => resolve(Buffer.concat(chunks)));
+    doc.on('error', reject);
+
+    doc.fontSize(14).text(`${report.id} — ${report.name}`);
+    doc.fontSize(9).fillColor('#555555').text(`Rows: ${report.rows.length} | Columns: ${report.columns.join(', ')}`);
+    doc.moveDown(0.75);
+    doc.fillColor('#111111').fontSize(8);
+
+    const maxRows = Math.min(report.rows.length, 60);
+    for (let i = 0; i < maxRows; i++) {
+      const line = report.columns.map((c) => `${c}: ${report.rows[i][c] ?? ''}`).join('  |  ');
+      doc.text(line.slice(0, 175));
+    }
+    if (report.rows.length > maxRows) {
+      doc.moveDown(0.5);
+      doc.fillColor('#666666').text(`… and ${report.rows.length - maxRows} more row(s). Export XLSX or CSV for the full table.`);
+    }
+    doc.end();
+  });
+}
+
 @Injectable()
 export class ReportsService {
   constructor(private readonly data: DataService) {}
@@ -48,6 +91,44 @@ export class ReportsService {
     const id = reportId.toUpperCase();
     const meta = REPORTS_CATALOG.find((r) => r.id === id);
     if (!meta) throw new NotFoundException(`Unknown report ID: ${reportId}`);
+
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const allInst: any[] = snap.instruments || [];
+      switch (id) {
+        case 'RP-01': return this.pack(meta, ['deal_no', 'bank_ref_no', 'bank_short', 'counterparty_name', 'bg_type', 'amount_inr', 'end_date', 'claim_expiry_date', 'status'], allInst.filter((i) => i.kind === 'ISSUED_BG' || i.kind === 'SBLC'));
+        case 'RP-02': return this.pack(meta, ['deal_no', 'bank_ref_no', 'bank_short', 'counterparty_name', 'bg_type', 'amount_inr', 'end_date', 'status'], allInst.filter((i) => i.kind === 'RECEIVED_BG'));
+        case 'RP-03': return this.pack(meta, ['deal_no', 'bank_ref_no', 'bank_short', 'counterparty_name', 'kind', 'currency', 'amount', 'amount_inr', 'end_date', 'status'], allInst.filter((i) => i.kind === 'IMPORT_LC' || i.kind === 'INLAND_LC'));
+        case 'RP-04': return this.pack(meta, ['deal_no', 'bank_ref_no', 'bank_short', 'counterparty_name', 'currency', 'amount', 'amount_inr', 'end_date', 'status'], allInst.filter((i) => i.kind === 'EXPORT_LC'));
+        case 'RP-05': return this.pack(meta, ['deal_no', 'kind', 'bank_short', 'counterparty_name', 'amount_inr', 'required_margin_inr', 'status'], allInst.filter((i) => i.direction === 'ISSUED' && i.status !== 'CLOSED' && i.status !== 'DATA_ISSUE'));
+        case 'RP-06': return this.pack(meta, ['bank_short', 'limit_type', 'sanctioned_inr', 'used_inr', 'headroom_inr', 'utilisation_pct'], snap.bank_limits || []);
+        case 'RP-07': return this.pack(meta, ['deal_no', 'bank_short', 'kind', 'amount_inr', 'commission_rate', 'required_margin_inr', 'commission_wasted_to_date'], allInst.filter((i) => i.direction === 'ISSUED'));
+        case 'RP-08': return this.pack(meta, ['deal_no', 'bank_short', 'counterparty_name', 'amount_inr', 'maturity_date', 'status'], allInst.filter((i) => i.maturity_date));
+        case 'RP-09': return this.pack(meta, ['deal_no', 'bank_short', 'kind', 'amount_inr', 'end_date', 'days_to_end', 'status'], allInst.filter((i) => i.status !== 'CLOSED').sort((a, b) => (a.end_date || '').localeCompare(b.end_date || '')));
+        case 'RP-10': return this.pack(meta, ['deal_no', 'bank_ref_no', 'bank_short', 'counterparty_name', 'amount_inr', 'claim_expiry_date', 'days_overdue', 'commission_wasted_to_date'], allInst.filter((i) => i.status === 'OVERDUE_FOR_CLOSURE'));
+        case 'RP-11': return this.pack(meta, ['deal_no', 'bank_short', 'closed_on', 'limit_freed_inr', 'margin_released_inr', 'yearly_commission_avoided_inr'], snap.money_released || []);
+        case 'RP-12': return this.pack(meta, ['deal_no', 'version_no', 'change_type', 'field', 'old_value', 'new_value', 'effective_date'], allInst.flatMap((i) => (i.versions || []).map((v: any) => ({ deal_no: i.deal_no, ...v }))));
+        case 'RP-13': return this.pack(meta, ['check_id', 'break_type', 'bank', 'deal_no', 'field', 'sap_value', 'bank_value', 'diff_inr', 'status'], snap.recon_breaks || []);
+        case 'RP-14': return this.pack(meta, ['period', 'open_breaks', 'signed_by', 'signed_at'], snap.signoffs || []);
+        case 'RP-15': return this.pack(meta, ['deal_no', 'sap_flow_id', 'category', 'amount', 'currency', 'due_date', 'posted'], allInst.flatMap((i) => (i.flows || []).filter((f: any) => f.category === 'COMMISSION' || f.category === 'GST').map((f: any) => ({ deal_no: i.deal_no, ...f }))));
+        case 'RP-16': return this.pack(meta, ['deal_no', 'bank_ref_no', 'bank_short', 'counterparty_name', 'amount_inr', 'status'], allInst.filter((i) => i.status === 'INVOKED'));
+        case 'RP-17': {
+          const agg: Record<string, any> = {};
+          for (const i of allInst) {
+            if (i.status === 'CLOSED' || !String(i.kind).includes('BG')) continue;
+            const k = i.counterparty_name || 'Unknown';
+            agg[k] = agg[k] || { counterparty_name: k, count: 0, exposure_inr: 0 };
+            agg[k].count += 1;
+            agg[k].exposure_inr += Number(i.amount_inr || 0);
+          }
+          return this.pack(meta, ['counterparty_name', 'count', 'exposure_inr'], Object.values(agg).sort((a: any, b: any) => b.exposure_inr - a.exposure_inr));
+        }
+        case 'RP-18': return this.pack(meta, ['deal_no', 'rule_id', 'severity', 'message'], allInst.flatMap((i) => (i.validations || []).map((v: any) => ({ deal_no: i.deal_no, ...v }))));
+        case 'RP-19': return this.pack(meta, ['deal_no', 'bank_ref_no', 'kind', 'end_date', 'status'], allInst.filter((i) => i.kind === 'IMPORT_LC' || i.kind === 'EXPORT_LC'));
+        case 'RP-20': return this.pack(meta, ['occurred_at', 'actor_type', 'actor_id', 'entity', 'entity_id', 'event_type'], snap.event_log || []);
+        case 'RP-21': return this.pack(meta, ['id', 'as_of', 'source_mode', 'status', 'started_at', 'finished_at', 'error'], snap.pipeline_runs || []);
+      }
+    }
 
     const prisma = this.data.prisma;
     const allInst = (await prisma.instrument.findMany({ include: { bank: true, counterparty: true } })).map((i) =>
@@ -100,7 +181,7 @@ export class ReportsService {
             closed_on: m.closedOn.toISOString().slice(0, 10),
             limit_freed_inr: Number(m.limitFreedInr || 0),
             margin_released_inr: Number(m.marginReleasedInr || 0),
-            yearly_commission_avoided_inr: Number(m.yearlyCommissionAvoidedInr || 0),
+            yearly_commission_avoided_inr: Number(m.yearlyCommissionAvoided || 0),
           })),
         );
       }

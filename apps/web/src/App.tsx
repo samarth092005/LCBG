@@ -4,6 +4,7 @@ import {
   CheckmarkOutline,
   Compare,
   Dashboard,
+  Link as LinkIcon,
   ListBulleted,
   Logout,
   Meter,
@@ -18,6 +19,7 @@ import { AuthView, SessionUser } from './components/AuthView';
 import { CommandPalette } from './components/CommandPalette';
 import { DetailDrawer } from './components/DetailDrawer';
 import { AlertsPage } from './pages/AlertsPage';
+import { DealsPage } from './pages/DealsPage';
 import { InstrumentDetailPage } from './pages/InstrumentDetailPage';
 import { LimitsPage } from './pages/LimitsPage';
 import { OverviewPage } from './pages/OverviewPage';
@@ -31,6 +33,7 @@ export default function App() {
   const [dark, setDark] = useState(false);
   const [user, setUser] = useState<SessionUser | null>(null);
   const [openAlerts, setOpenAlerts] = useState(0);
+  const [cmdInsts, setCmdInsts] = useState<any[]>([]);
   const [inspect, setInspect] = useState<any | null>(null);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [toast, setToast] = useState('');
@@ -55,6 +58,9 @@ export default function App() {
     apiFetch('/alerts', user.email)
       .then((d) => setOpenAlerts((d.rows || []).filter((a: any) => a.status === 'OPEN').length))
       .catch(() => {});
+    apiFetch('/instruments', user.email)
+      .then((d) => setCmdInsts(d.rows || []))
+      .catch(() => {});
   }, [user, location.pathname]);
 
   const showToast = (msg: string) => {
@@ -77,6 +83,7 @@ export default function App() {
   const navItems = [
     { label: 'Overview', path: '/', Icon: Dashboard, active: location.pathname === '/' },
     { label: 'Portfolio', path: '/portfolio', Icon: ListBulleted, active: location.pathname.startsWith('/portfolio') || location.pathname.startsWith('/instruments') },
+    { label: 'Deals', path: '/deals', Icon: LinkIcon, active: location.pathname.startsWith('/deals') },
     { label: 'Limits', path: '/limits', Icon: Meter, active: location.pathname.startsWith('/limits') },
     { label: 'Reconcile', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
     { label: 'Alerts', path: '/alerts', Icon: Notification, active: location.pathname.startsWith('/alerts'), badge: openAlerts },
@@ -85,7 +92,14 @@ export default function App() {
 
   const cmdItems = [
     ...navItems.map((n) => ({ id: n.path, label: n.label, hint: 'Tab', action: () => navigate(n.path) })),
-    { id: 'closure', label: 'Portfolio → Overdue Closure', hint: 'Recover Rs 31 cr', action: () => navigate('/portfolio?tab=closure&view=overdue') },
+    ...['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => ({ id: `bank-${b}`, label: `Bank: ${b}`, hint: 'Filter', action: () => navigate('/limits') })),
+    ...cmdInsts.slice(0, 60).map((i) => ({
+      id: `inst-${i.id}`,
+      label: `${i.bank_ref_no || i.deal_no} · ${i.counterparty_name || ''}`,
+      hint: `${i.bank_short || ''} · ${i.status}`,
+      action: () => navigate(`/instruments/${i.id}`),
+    })),
+    { id: 'closure', label: 'Portfolio → Overdue Closure', hint: 'Recover stuck money', action: () => navigate('/portfolio?tab=closure&view=overdue') },
     { id: 'theme', label: dark ? 'Switch to Light Mode' : 'Switch to Dark Mode', hint: 'Theme', action: () => setDark((d) => !d) },
     { id: 'logout', label: 'Sign out', hint: 'Session', action: () => setUser(null) },
   ];
@@ -146,6 +160,7 @@ export default function App() {
           <Routes>
             <Route path="/" element={<OverviewPage user={user} onNavigate={navigate} onToast={showToast} />} />
             <Route path="/portfolio" element={<PortfolioPage user={user} onInspect={setInspect} />} />
+            <Route path="/deals" element={<DealsPage user={user} />} />
             <Route path="/instruments/:id" element={<InstrumentDetailPage user={user} onToast={showToast} />} />
             <Route path="/limits" element={<LimitsPage user={user} onNavigate={navigate} />} />
             <Route path="/reconcile" element={<ReconcilePage user={user} onToast={showToast} />} />

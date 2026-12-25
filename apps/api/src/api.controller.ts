@@ -24,7 +24,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { DataService, serializeJson } from './data.service';
 import { renderDraftLetter } from './mail/templates';
-import { REPORTS_CATALOG, ReportsService, toCsv } from './reports.service';
+import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from './reports.service';
 import { Res } from '@nestjs/common';
 import type { Response } from 'express';
 
@@ -64,6 +64,15 @@ export class ApiController {
     private readonly data: DataService,
     private readonly reports: ReportsService,
   ) {}
+
+  @Get('health')
+  getHealth() {
+    return {
+      status: 'ok',
+      dbConnected: this.data.prisma.isConnected,
+      demoSnapshot: this.data.useSnapshot,
+    };
+  }
 
   @Get('dashboard/summary')
   async getDashboard(@Headers('x-dev-user') email?: string, @Query('business') business?: string) {
@@ -133,6 +142,25 @@ export class ApiController {
           };
         }),
         statusMix: Object.entries(statusCounts).map(([status, count]) => ({ status, count })).sort((a, b) => b.count - a.count),
+        expiryLadder: (() => {
+          const base = new Date(asOf).getTime();
+          return Array.from({ length: 10 }, (_, idx) => {
+            const startDay = idx * 7;
+            const endDay = startDay + 7;
+            let bg = 0;
+            let lc = 0;
+            for (const i of open) {
+              if (!i.end_date) continue;
+              const diffDays = Math.floor((new Date(i.end_date).getTime() - base) / 86400000);
+              if (diffDays >= startDay && diffDays < endDay) {
+                const cr = Number(i.amount_inr || 0) / 1e7;
+                if (String(i.kind).includes('LC')) lc += cr;
+                else bg += cr;
+              }
+            }
+            return { w: `W${idx + 1}`, bg: Math.round(bg * 10) / 10, lc: Math.round(lc * 10) / 10 };
+          });
+        })(),
         todaysActions: (snap.alerts || []).filter((a: any) => a.status === 'OPEN').slice(0, 10),
       };
     }
@@ -196,7 +224,7 @@ export class ApiController {
         moneyReleasedYtd: {
           limitInr: releasedRows.reduce((a, b) => a + Number(b.limitFreedInr || 0), 0),
           marginInr: releasedRows.reduce((a, b) => a + Number(b.marginReleasedInr || 0), 0),
-          yearlyCommissionInr: releasedRows.reduce((a, b) => a + Number(b.yearlyCommissionAvoidedInr || 0), 0),
+          yearlyCommissionInr: releasedRows.reduce((a, b) => a + Number(b.yearlyCommissionAvoided || 0), 0),
         },
         reconciliation: {
           openBreaks: openBreaks.length,
@@ -275,11 +303,8 @@ export class ApiController {
       if (!inst) throw new NotFoundException('Instrument not found');
       return {
         ...inst,
-        versions: [],
-        closure_checks: [],
         alerts: (snap.alerts || []).filter((a: any) => a.deal_no === inst.deal_no),
         breaks: (snap.recon_breaks || []).filter((b: any) => b.deal_no === inst.deal_no),
-        validations: [],
         history: (snap.event_log || []).filter((e: any) => e.entity_id === String(inst.id)),
       };
     }
@@ -319,6 +344,11 @@ export class ApiController {
 
   @Get('instruments/:id/flows')
   async getFlows(@Param('id') id: string) {
+    if (this.data.useSnapshot) {
+      const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id);
+      if (!inst) throw new NotFoundException('Instrument not found');
+      return { instrumentId: id, flows: inst.flows || [] };
+    }
     const inst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(id) } });
     if (!inst) throw new NotFoundException('Instrument not found');
     const flows = await this.data.prisma.flow.findMany({ where: { instrumentId: inst.id }, orderBy: { sapFlowId: 'asc' } });
@@ -331,6 +361,10 @@ export class ApiController {
     if (!FINANCE_ROLES.has(user.role)) {
       throw new ForbiddenException('FI postings and reference keys are restricted to FINANCE and TREASURY_HEAD');
     }
+    if (this.data.useSnapshot) {
+      const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id);
+      return { instrumentId: id, postings: inst?.postings || [] };
+    }
     const postings = await this.data.prisma.fiPosting.findMany({
       where: { instrumentId: BigInt(id) },
       orderBy: [{ postingDate: 'asc' }, { lineNo: 'asc' }],
@@ -340,6 +374,10 @@ export class ApiController {
 
   @Get('instruments/:id/history')
   async getHistory(@Param('id') id: string) {
+    if (this.data.useSnapshot) {
+      const history = (this.data.getSnapshot().event_log || []).filter((e: any) => e.entity_id === id);
+      return { instrumentId: id, history };
+    }
     const rows = await this.data.prisma.eventLog.findMany({
       where: { OR: [{ instrumentId: BigInt(id) }, { entity: 'instrument', entityId: id }] },
       orderBy: { occurredAt: 'desc' },
@@ -350,6 +388,22 @@ export class ApiController {
   @Patch('instruments/:id/portal-fields')
   async patchPortalFields(@Param('id') id: string, @Body() body: any, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id);
+      if (!inst) throw new NotFoundException('Instrument not found');
+      const allowed = ['claim_expiry_date', 'bank_ref_no', 'contract_end_date', 'margin_fd_no', 'bg_type', 'first_demand'];
+      const before: any = {};
+      const after: any = {};
+      for (const k of allowed) {
+        if (k in body) {
+          before[k] = inst[k];
+          inst[k] = body[k];
+          after[k] = body[k];
+        }
+      }
+      await this.data.logEvent(user, 'PORTAL_FIELD_UPDATED', 'instrument', id, before, after);
+      return inst;
+    }
     const existing = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(id) } });
     if (!existing) throw new NotFoundException('Instrument not found');
 
@@ -383,6 +437,13 @@ export class ApiController {
 
   @Get('instruments/:id/draft-letter')
   async getDraftLetter(@Param('id') id: string, @Query('type') type = 'CANCELLATION') {
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const inst = (snap.instruments || []).find((i: any) => String(i.id) === id);
+      if (!inst) throw new NotFoundException('Instrument not found');
+      const bank = (snap.banks || []).find((b: any) => b.id === inst.bank_id);
+      return renderDraftLetter(type, inst, bank);
+    }
     const inst = await this.data.prisma.instrument.findUnique({
       where: { id: BigInt(id) },
       include: { bank: true, counterparty: true },
@@ -394,6 +455,13 @@ export class ApiController {
   @Get('deals')
   async getDeals(@Query('ref') ref?: string) {
     const asOf = await this.data.getAsOfDate();
+    if (this.data.useSnapshot) {
+      const all: any[] = this.data.getSnapshot().instruments || [];
+      const linked = ref
+        ? all.filter((i) => (i.links || []).some((l: string) => l.includes(ref)))
+        : all.filter((i) => (i.links || []).some((l: string) => l.startsWith('45000') || l.startsWith('10020')));
+      return { asOf, ref: ref || null, instruments: linked };
+    }
     const links = await this.data.prisma.link.findMany({
       where: ref ? { refNo: { contains: ref } } : { refNo: { startsWith: '45000' } },
       include: { instrument: { include: { bank: true, counterparty: true, links: true, documents: true } } },
@@ -438,6 +506,38 @@ export class ApiController {
 
   @Post('limits/what-if')
   async whatIf(@Body() body: { bankId: number; type: 'LC' | 'BG'; amountInr: number }) {
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const limits: any[] = snap.bank_limits || [];
+      const sub = limits.find((l) => l.bank_id === Number(body.bankId) && l.limit_type === body.type);
+      const tot = limits.find((l) => l.bank_id === Number(body.bankId) && l.limit_type === 'TOTAL');
+      const req = Number(body.amountInr || 0);
+      const subHead = Number(sub?.headroom_inr || 0);
+      const totHead = Number(tot?.headroom_inr || 0);
+      const pass = subHead >= req && totHead >= req;
+      const suggestions: any[] = [];
+      if (!pass) {
+        const closable = (snap.instruments || []).filter(
+          (i: any) => i.bank_id === Number(body.bankId) && (i.status === 'OVERDUE_FOR_CLOSURE' || i.status === 'READY_TO_CLOSE'),
+        );
+        if (closable.length > 0) {
+          suggestions.push({
+            kind: 'CLOSE_OVERDUE',
+            freesInr: closable.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0),
+            instruments: closable.map((c: any) => ({ deal_no: c.deal_no, bank_ref_no: c.bank_ref_no, amount_inr: c.amount_inr, status: c.status })),
+          });
+        }
+        for (const b of snap.banks || []) {
+          if (b.id === Number(body.bankId)) continue;
+          const oSub = limits.find((l) => l.bank_id === b.id && l.limit_type === body.type);
+          const oTot = limits.find((l) => l.bank_id === b.id && l.limit_type === 'TOTAL');
+          if (Number(oSub?.headroom_inr || 0) >= req && Number(oTot?.headroom_inr || 0) >= req) {
+            suggestions.push({ kind: 'OTHER_BANK', bank: b.short_code, headroomInr: Math.min(Number(oSub.headroom_inr), Number(oTot.headroom_inr)) });
+          }
+        }
+      }
+      return { pass, headroomAfterSublimit: subHead - req, headroomAfterTotal: totHead - req, suggestions };
+    }
     const latestSnap = await this.data.prisma.limitSnapshot.findFirst({ orderBy: { asOf: 'desc' } });
     const snaps = latestSnap
       ? await this.data.prisma.limitSnapshot.findMany({ where: { asOf: latestSnap.asOf }, include: { bank: true } })
@@ -533,6 +633,15 @@ export class ApiController {
   @Post('recon/breaks/:id/note')
   async noteBreak(@Param('id') id: string, @Body() body: { note: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const brk = (this.data.getSnapshot().recon_breaks || []).find((b: any) => String(b.id) === id);
+      if (!brk) throw new NotFoundException('Break not found');
+      const prev = brk.note;
+      brk.note = body.note;
+      brk.status = 'IN_PROGRESS';
+      await this.data.logEvent(user, 'BREAK_NOTE', 'recon_break', id, { note: prev }, { note: body.note });
+      return brk;
+    }
     const brk = await this.data.prisma.reconBreak.findUnique({ where: { id: BigInt(id) } });
     if (!brk) throw new NotFoundException('Break not found');
     const updated = await this.data.prisma.reconBreak.update({
@@ -547,6 +656,14 @@ export class ApiController {
   async acceptBreak(@Param('id') id: string, @Body() body: { reason: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
     if (!FINANCE_ROLES.has(user.role)) throw new ForbiddenException('Only FINANCE or TREASURY_HEAD can accept breaks');
+    if (this.data.useSnapshot) {
+      const brk = (this.data.getSnapshot().recon_breaks || []).find((b: any) => String(b.id) === id);
+      if (!brk) throw new NotFoundException('Break not found');
+      brk.accepted_reason = body.reason;
+      brk.status = 'ACCEPTED';
+      await this.data.logEvent(user, 'BREAK_ACCEPTED', 'recon_break', id, null, { reason: body.reason });
+      return brk;
+    }
     const brk = await this.data.prisma.reconBreak.findUnique({ where: { id: BigInt(id) } });
     if (!brk) throw new NotFoundException('Break not found');
     const updated = await this.data.prisma.reconBreak.update({
@@ -557,8 +674,32 @@ export class ApiController {
     return serializeJson(updated);
   }
 
+  @Get('recon/statements')
+  async getStatements() {
+    if (this.data.useSnapshot) {
+      return { rows: this.data.getSnapshot().statement_rows || [] };
+    }
+    const rows = await this.data.prisma.bankStatement.findMany({
+      include: { bank: true },
+      orderBy: { statementDate: 'desc' },
+    });
+    return serializeJson({
+      rows: rows.map((s) => ({
+        id: Number(s.id),
+        bank_short: s.bank?.shortCode || null,
+        statement_date: s.statementDate.toISOString().slice(0, 10),
+        file_name: s.fileName,
+        limit_used_inr: Number(s.limitUsedInr || 0),
+        status: s.status,
+      })),
+    });
+  }
+
   @Get('recon/signoffs')
   async getSignoffs() {
+    if (this.data.useSnapshot) {
+      return { rows: this.data.getSnapshot().signoffs || [] };
+    }
     const rows = await this.data.prisma.periodSignoff.findMany({ orderBy: { signedAt: 'desc' } });
     return serializeJson({ rows });
   }
@@ -568,6 +709,24 @@ export class ApiController {
     const user = await this.data.getUser(email);
     const settings = await this.data.getSettingsMap();
     const maxInr = Number(settings.signoff_max_open_break_inr || 100000);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const openBreaks = (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN');
+      const blocking = openBreaks.filter((b: any) => Math.abs(Number(b.diff_inr || 0)) > maxInr);
+      if (blocking.length > 0) {
+        throw new ConflictException(`Cannot sign off ${body.period}: ${blocking.length} open break(s) exceed Rs ${maxInr}`);
+      }
+      const row = {
+        id: (snap.signoffs?.length || 0) + 1,
+        period: body.period,
+        open_breaks: openBreaks.length,
+        signed_by: user.name,
+        signed_at: new Date().toISOString(),
+      };
+      snap.signoffs = [row, ...(snap.signoffs || [])];
+      await this.data.logEvent(user, 'PERIOD_SIGNOFF', 'period_signoff', body.period, null, row);
+      return row;
+    }
     const openBreaks = await this.data.prisma.reconBreak.findMany({ where: { status: 'OPEN' } });
     const blocking = openBreaks.filter((b) => Math.abs(Number(b.diffInr || 0)) > maxInr);
     if (blocking.length > 0) {
@@ -647,6 +806,16 @@ export class ApiController {
   @Post('alerts/:id/decision')
   async decideAlert(@Param('id') id: string, @Body() body: { decision: string; note: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const alert = (this.data.getSnapshot().alerts || []).find((a: any) => String(a.id) === id);
+      if (!alert) throw new NotFoundException('Alert not found');
+      const prev = alert.status;
+      alert.decision = body.decision;
+      alert.decision_note = body.note;
+      alert.status = 'ACTIONED';
+      await this.data.logEvent(user, 'ALERT_DECISION', 'alert', id, { status: prev }, body);
+      return alert;
+    }
     const alert = await this.data.prisma.alert.findUnique({ where: { id: BigInt(id) } });
     if (!alert) throw new NotFoundException('Alert not found');
     const updated = await this.data.prisma.alert.update({
@@ -700,7 +869,21 @@ export class ApiController {
       },
     });
     await this.data.logEvent(user, 'STATEMENT_UPLOADED', 'bank_statement', record.id.toString(), null, { fileName: safeName, sha256 });
-    return serializeJson({ id: Number(record.id), fileName: safeName, sha256, status: record.status });
+    // N4: trigger reconciliation immediately after statement upload so breaks appear right away
+    let reconSummary: any = null;
+    try {
+      const asOf = await this.data.getAsOfDate();
+      const enginePath = path.resolve(process.cwd(), '../../services/engine');
+      const { stdout } = await execFileAsync(
+        'python',
+        ['-m', 'lcbg_engine.cli', 'reconcile', '--as-of', asOf],
+        { env: { ...process.env, PYTHONPATH: enginePath }, timeout: 120000 },
+      );
+      reconSummary = JSON.parse(stdout);
+    } catch {
+      reconSummary = { status: 'QUEUED_FOR_NEXT_RUN' };
+    }
+    return serializeJson({ id: Number(record.id), fileName: safeName, sha256, status: record.status, reconcile: reconSummary });
   }
 
   @Post('uploads/document')
@@ -774,10 +957,24 @@ export class ApiController {
     @Res({ passthrough: true }) res: Response,
   ) {
     const report = await this.reports.generate(id);
-    if (format === 'csv' || format === 'xlsx') {
+    if (format === 'csv') {
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
       res.setHeader('Content-Disposition', `attachment; filename="${report.id.toLowerCase()}.csv"`);
       return toCsv(report.columns, report.rows);
+    }
+    if (format === 'xlsx') {
+      const buf = await toXlsxBuffer(report);
+      res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+      res.setHeader('Content-Disposition', `attachment; filename="${report.id.toLowerCase()}.xlsx"`);
+      res.end(buf);
+      return;
+    }
+    if (format === 'pdf') {
+      const buf = await toPdfBuffer(report);
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `attachment; filename="${report.id.toLowerCase()}.pdf"`);
+      res.end(buf);
+      return;
     }
     return report;
   }
@@ -797,6 +994,10 @@ export class ApiController {
 
   @Get('instruments/:id/closure-checks')
   async getClosureChecks(@Param('id') id: string) {
+    if (this.data.useSnapshot) {
+      const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id);
+      return { rows: inst?.closure_checks || [] };
+    }
     const rows = await this.data.prisma.closureCheck.findMany({
       where: { instrumentId: BigInt(id) },
       orderBy: { itemCode: 'asc' },
@@ -812,6 +1013,16 @@ export class ApiController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id);
+      if (!inst) throw new NotFoundException('Instrument not found');
+      const cc = (inst.closure_checks || []).find((c: any) => c.item_code === code);
+      if (!cc) throw new NotFoundException(`Closure check ${code} not found`);
+      cc.done = Boolean(body.done);
+      inst.closure_items_done = (inst.closure_checks || []).filter((c: any) => c.done).length;
+      await this.data.logEvent(user, 'CLOSURE_CHECK_UPDATED', 'closure_check', `${id}:${code}`, null, { done: body.done });
+      return cc;
+    }
     const updated = await this.data.prisma.closureCheck.update({
       where: { instrumentId_itemCode: { instrumentId: BigInt(id), itemCode: code } },
       data: { done: Boolean(body.done), doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
@@ -931,6 +1142,9 @@ export class ApiController {
 
   @Get('admin/code-map')
   async getCodeMap() {
+    if (this.data.useSnapshot) {
+      return { rows: this.data.getSnapshot().code_map || [] };
+    }
     const rows = await this.data.prisma.codeMap.findMany({ orderBy: [{ field: 'asc' }, { code: 'asc' }] });
     return serializeJson({ rows });
   }

@@ -13,18 +13,28 @@ from sqlalchemy import func, select
 
 from lcbg_engine.db.models import (
     Alert,
+    BankAlias,
     BankStatement,
     BankStatementLine,
+    BgReductionSchedule,
+    BgShare,
+    ChargeTariff,
     ClosureCheck,
+    CustodyLog,
     EventLog,
     FiPosting,
     Flow,
+    HolidayCalendar,
     Instrument,
+    InstrumentRelation,
     InstrumentVersion,
+    LcDiscrepancy,
+    LcDrawing,
     LimitSnapshot,
     MoneyReleased,
     PipelineRun,
     ReconBreak,
+    StampDutyRule,
     StgRow,
     ValidationResult,
 )
@@ -82,6 +92,7 @@ class TestPipelineEndToEnd(unittest.TestCase):
         write_dummy_bundle(self.inbox, as_of=date(2027, 3, 24), seed=42)
 
     def tearDown(self) -> None:
+        get_engine(self.db_url).dispose()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_dummy_bundle_writes_all_sap_files(self) -> None:
@@ -129,6 +140,29 @@ class TestPipelineEndToEnd(unittest.TestCase):
             self.assertEqual(s.scalar(select(func.count()).select_from(BankStatement)), 5)
             self.assertGreater(s.scalar(select(func.count()).select_from(BankStatementLine)), 10)
             self.assertEqual(s.scalar(select(func.count()).select_from(PipelineRun)), 1)
+
+            # N1: Reference tables populated
+            self.assertGreater(s.scalar(select(func.count()).select_from(HolidayCalendar)), 0)
+            self.assertGreater(s.scalar(select(func.count()).select_from(ChargeTariff)), 0)
+            self.assertGreater(s.scalar(select(func.count()).select_from(StampDutyRule)), 0)
+            self.assertGreater(s.scalar(select(func.count()).select_from(BankAlias)), 0)
+
+            # N2: Structure tables & v2+ versions populated
+            self.assertGreater(s.scalar(select(func.count()).select_from(LcDrawing)), 0)
+            self.assertGreater(s.scalar(select(func.count()).select_from(LcDiscrepancy)), 0)
+            self.assertGreater(s.scalar(select(func.count()).select_from(BgReductionSchedule)), 0)
+            self.assertGreater(s.scalar(select(func.count()).select_from(InstrumentRelation)), 0)
+            self.assertGreater(s.scalar(select(func.count()).select_from(BgShare)), 0)
+            self.assertGreater(s.scalar(select(func.count()).select_from(CustodyLog)), 0)
+            self.assertGreater(
+                s.scalar(select(func.count()).select_from(InstrumentVersion).where(InstrumentVersion.version_no >= 2)),
+                0,
+            )
+
+            # N3: Previously-missing alert rules A13, A14, A16..A24 all fire at least once
+            fired_rules = {a.rule_id for a in s.execute(select(Alert)).scalars().all()}
+            for rule in ("A13", "A14", "A16", "A17", "A18", "A19", "A20", "A21", "A22", "A23", "A24"):
+                self.assertIn(rule, fired_rules, f"Alert rule {rule} did not fire!")
 
             # Check planted breaks include R3 FLOW_NOT_POSTED (#9) and R4 COMMISSION_UNDER (#10)
             brk_types = {b.break_type for b in s.execute(select(ReconBreak)).scalars().all()}

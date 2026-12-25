@@ -14,6 +14,7 @@ export const OverviewPage: React.FC<{
   const [data, setData] = useState<any>(null);
   const [business, setBusiness] = useState('All');
   const [decide, setDecide] = useState<any>(null);
+  const [decision, setDecision] = useState('RELEASE');
   const [note, setNote] = useState('');
 
   const load = () => {
@@ -38,18 +39,16 @@ export const OverviewPage: React.FC<{
   const t = data.tiles;
   const openTotal = t.openExposure.bgValueInr + t.openExposure.lcValueInr;
   const maxStatus = Math.max(1, ...(data.statusMix || []).map((s: any) => s.count));
-  const weeks = ['W1', 'W2', 'W3', 'W4', 'W5', 'W6', 'W7', 'W8', 'W9', 'W10'].map((w, i) => ({
-    w,
-    bg: ((i * 7 + 5) % 18) + 4,
-    lc: ((i * 5 + 3) % 12) + 2,
-  }));
+  const weeks: Array<{ w: string; bg: number; lc: number }> = data.expiryLadder || [];
+  const maxWeek = Math.max(1, ...weeks.map((wk) => wk.bg + wk.lc));
+  const syncLabel = data.lastSyncAt ? new Date(data.lastSyncAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Not synced';
 
   return (
     <div>
       <div className="page-head">
         <div>
           <h1 className="page-h1">Good afternoon, {user.name.split(' ')[0]}</h1>
-          <p className="page-sub">As of {formatDate(data.asOf)} · Synced 01:07 IST · Company {user.companyCode || '1000'}</p>
+          <p className="page-sub">As of {formatDate(data.asOf)} · Synced {syncLabel} · Company {user.companyCode || '1000'}</p>
         </div>
         <div className="subtabs" style={{ marginBottom: 0 }}>
           {['All', 'Pipes', 'Adhesives'].map((b) => (
@@ -151,9 +150,9 @@ export const OverviewPage: React.FC<{
               const tot = wk.bg + wk.lc;
               return (
                 <div key={wk.w} className="expiry-col" onClick={() => onNavigate('/portfolio')} title={`${wk.w}: BG Rs ${wk.bg} cr · LC Rs ${wk.lc} cr`}>
-                  <div className="expiry-stack" style={{ height: `${Math.min(100, (tot / 35) * 100)}%` }}>
-                    <div style={{ height: `${(wk.bg / tot) * 100}%`, background: 'var(--m-bg)' }} />
-                    <div style={{ height: `${(wk.lc / tot) * 100}%`, background: 'var(--m-lc)' }} />
+                  <div className="expiry-stack" style={{ height: `${tot > 0 ? Math.max(6, (tot / maxWeek) * 100) : 0}%` }}>
+                    <div style={{ height: `${tot > 0 ? (wk.bg / tot) * 100 : 0}%`, background: 'var(--m-bg)' }} />
+                    <div style={{ height: `${tot > 0 ? (wk.lc / tot) * 100 : 0}%`, background: 'var(--m-lc)' }} />
                   </div>
                   <div className="expiry-lbl">{wk.w}</div>
                 </div>
@@ -209,6 +208,13 @@ export const OverviewPage: React.FC<{
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <h3 style={{ margin: '0 0 0.35rem 0' }}>{decide.title}</h3>
             <p style={{ fontSize: 13, color: 'var(--m-muted)', marginBottom: '1rem' }}>{decide.recommended_action}</p>
+            <label className="m-label">Decision</label>
+            <select className="m-select" style={{ marginBottom: '0.75rem' }} value={decision} onChange={(e) => setDecision(e.target.value)}>
+              <option value="RELEASE">Release / Cancel</option>
+              <option value="EXTEND">Extend validity</option>
+              <option value="PAY">Pay / Settle</option>
+              <option value="HOLD">Hold / Escalate</option>
+            </select>
             <label className="m-label">Decision note</label>
             <textarea className="m-textarea" rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Record decision rationale…" />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
@@ -217,8 +223,9 @@ export const OverviewPage: React.FC<{
                 type="button"
                 className="m-btn m-btn-primary"
                 onClick={() => {
-                  apiFetch(`/alerts/${decide.id}/decision`, user.email, { method: 'POST', body: JSON.stringify({ decision: 'RELEASE', note: note || 'Proceeding with release' }) })
-                    .then(() => { setDecide(null); setNote(''); onToast('Decision recorded & logged.'); load(); });
+                  apiFetch(`/alerts/${decide.id}/decision`, user.email, { method: 'POST', body: JSON.stringify({ decision, note: note || `Decision: ${decision}` }) })
+                    .then(() => { setDecide(null); setNote(''); onToast(`Decision (${decision}) recorded & logged.`); load(); })
+                    .catch((e) => onToast(`Failed: ${e.message}`));
                 }}
               >
                 Save decision
