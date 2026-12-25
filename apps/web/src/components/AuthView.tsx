@@ -69,8 +69,8 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
     <div className="auth-shell">
       <section className="auth-left">
         <div className="auth-brand">
-          <span className="auth-brand-dot">L</span>
-          <span>LC &amp; BG Control Tower</span>
+          <span className="auth-brand-dot">TV</span>
+          <span>TradeVault</span>
         </div>
 
         <div className="auth-hero">
@@ -174,7 +174,7 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
             )}
 
             <button type="submit" className="m-btn m-btn-primary m-btn-lg" style={{ marginTop: '0.35rem' }}>
-              {mode === 'signin' ? 'Sign in to Control Tower' : 'Create account & enter'}
+              {mode === 'signin' ? 'Sign in to TradeVault' : 'Create account & enter'}
               <ArrowRight size={15} />
             </button>
           </form>

@@ -39,10 +39,12 @@ from lcbg_engine.db.models import (
     FxRate,
     HolidayCalendar,
     Instrument,
+    InstrumentMilestone,
     InstrumentRelation,
     InstrumentVersion,
     LcDiscrepancy,
     LcDrawing,
+    LcTransfer,
     LimitSnapshot,
     Link,
     MoneyReleased,
@@ -346,6 +348,19 @@ def _seed_reference_json(session: Session, inbox: Path) -> None:
                         note=cl.get("note"),
                     ))
 
+        if session.execute(select(LcTransfer).limit(1)).scalar_one_or_none() is None:
+            for tf in st.get("lc_transfers") or []:
+                inst = inst_by_deal.get(tf.get("deal_no", ""))
+                if not inst:
+                    continue
+                session.add(LcTransfer(
+                    instrument_id=inst.id,
+                    second_beneficiary=tf.get("second_beneficiary") or "Second Beneficiary",
+                    amount=Decimal(str(tf["amount"])) if tf.get("amount") is not None else None,
+                    transfer_date=date.fromisoformat(tf["transfer_date"]) if tf.get("transfer_date") else None,
+                    note=tf.get("note"),
+                ))
+
         existing_v2 = {
             (v.instrument_id, v.version_no)
             for v in session.execute(select(InstrumentVersion).where(InstrumentVersion.version_no >= 2)).scalars().all()
@@ -385,17 +400,27 @@ def _get_fx_map(session: Session, as_of: date) -> Dict[str, Decimal]:
     return fx
 
 
-def run_derive_and_validate(session: Session, run_id: int, as_of: date, settings: Dict[str, Any]) -> Dict[str, int]:
-    """Steps 6 & 7: validate V1-V23, derive status/milestones/closure/money_released/limits."""
+def run_derive_and_validate(
+    session: Session,
+    run_id: int,
+    as_of: date,
+    settings: Dict[str, Any],
+    alert_triggers: Optional[Dict[str, Any]] = None,
+) -> Dict[str, int]:
+    """Steps 6 & 7: validate V1-V24, derive status/milestones/closure/money_released/limits."""
     fx_map = _get_fx_map(session, as_of)
     banks = session.execute(select(Bank)).scalars().all()
     instruments = session.execute(select(Instrument)).scalars().all()
     fl_rows = session.execute(select(FacilityLimit)).scalars().all()
+    tr = alert_triggers or {}
 
     docs_by_inst: Dict[int, Set[str]] = {}
+    doc_dates_by_inst: Dict[int, Dict[str, date]] = {}
     for d in session.execute(select(Document)).scalars().all():
         if d.instrument_id:
             docs_by_inst.setdefault(d.instrument_id, set()).add(d.doc_type)
+            if d.doc_date:
+                doc_dates_by_inst.setdefault(d.instrument_id, {})[d.doc_type] = d.doc_date
 
     links_by_inst: Dict[int, List[str]] = {}
     for l in session.execute(select(Link)).scalars().all():
@@ -416,6 +441,44 @@ def run_derive_and_validate(session: Session, run_id: int, as_of: date, settings
     for fl in session.execute(select(Flow)).scalars().all():
         if fl.instrument_id:
             flows_by_inst.setdefault(fl.instrument_id, []).append(fl)
+
+    postings_by_inst: Dict[int, List[FiPosting]] = {}
+    for p in session.execute(select(FiPosting)).scalars().all():
+        if p.instrument_id:
+            postings_by_inst.setdefault(p.instrument_id, []).append(p)
+
+    versions_by_inst: Dict[int, List[InstrumentVersion]] = {}
+    for v in session.execute(select(InstrumentVersion).order_by(InstrumentVersion.version_no.desc())).scalars().all():
+        if v.instrument_id:
+            versions_by_inst.setdefault(v.instrument_id, []).append(v)
+
+    # Latest bank statement per bank for C2 ("not on latest bank statement")
+    latest_stmt_by_bank: Dict[int, int] = {}
+    for st in session.execute(select(BankStatement).order_by(BankStatement.statement_date.desc())).scalars().all():
+        if st.bank_id and st.bank_id not in latest_stmt_by_bank:
+            latest_stmt_by_bank[st.bank_id] = st.id
+    insts_on_latest_stmt: Set[int] = set()
+    if latest_stmt_by_bank:
+        latest_stmt_ids = set(latest_stmt_by_bank.values())
+        for ln in session.execute(select(BankStatementLine).where(BankStatementLine.statement_id.in_(latest_stmt_ids))).scalars().all():
+            if ln.matched_instrument_id and (ln.status or "OPEN").upper() == "OPEN":
+                insts_on_latest_stmt.add(ln.matched_instrument_id)
+
+    # Existing closure checks & milestones
+    all_existing_cc: Dict[int, Dict[str, ClosureCheck]] = {}
+    for cc in session.execute(select(ClosureCheck)).scalars().all():
+        if cc.instrument_id:
+            all_existing_cc.setdefault(cc.instrument_id, {})[cc.item_code] = cc
+
+    all_existing_ms: Dict[int, Dict[str, InstrumentMilestone]] = {}
+    for ms in session.execute(select(InstrumentMilestone)).scalars().all():
+        all_existing_ms.setdefault(ms.instrument_id, {})[ms.milestone_id] = ms
+
+    # Recent alert decisions (for A15 non-renewal notice etc.)
+    decided_by_inst: Dict[int, str] = {}
+    for al in session.execute(select(Alert).where(Alert.decision.is_not(None))).scalars().all():
+        if al.instrument_id and al.decision:
+            decided_by_inst[al.instrument_id] = al.decision
 
     # Clear previous validation results for this run_id only
     session.execute(delete(ValidationResult).where(ValidationResult.run_id == run_id))
@@ -439,9 +502,75 @@ def run_derive_and_validate(session: Session, run_id: int, as_of: date, settings
             inst.required_margin_inr = required_margin(inst.amount_inr, inst.margin_pct)
 
         dset = docs_by_inst.get(inst.id, set())
+        ddates = doc_dates_by_inst.get(inst.id, {})
         lset = links_by_inst.get(inst.id, [])
         flist = flows_by_inst.get(inst.id, [])
+        plist = postings_by_inst.get(inst.id, [])
+        drlist = drawings_by_inst.get(inst.id, [])
+        dclist = disc_by_inst.get(inst.id, [])
+        vlist = versions_by_inst.get(inst.id, [])
+        existing_cc = all_existing_cc.get(inst.id, {})
         unposted = sum(1 for fl in flist if fl.category not in ("NOMINAL", "REMAINING_CREDIT") and not fl.posted)
+
+        # Compute real payment / drawing / closure / FI facts (S1-S6, C1-C4)
+        lc_payments = [
+            Decimal(str(dr.paid_amount_inr or dr.amount_inr or 0))
+            for dr in drlist
+            if dr.paid_date is not None
+        ]
+        paid_total_inr = sum(lc_payments, Decimal("0"))
+        has_unpaid_drawing = any(dr.paid_date is None for dr in drlist)
+        fully_paid = bool(
+            (drlist and not has_unpaid_drawing)
+            or (inst.amount_inr and paid_total_inr >= Decimal(str(inst.amount_inr)))
+        )
+        # docs_pending: None if unknown (no drawings & not closed), True if unpaid/undecided drawing or shipment not yet past, False if all decided/paid
+        if any(dc.decision == "PENDING" for dc in dclist):
+            docs_pending: Optional[bool] = True
+        elif drlist and not has_unpaid_drawing:
+            docs_pending = False
+        elif inst.end_date and as_of > inst.end_date and not drlist and "DOC_ARRIVAL_ADVICE" not in dset:
+            docs_pending = False
+        else:
+            docs_pending = None
+
+        margin_flows = [fl for fl in flist if fl.category == "MARGIN"]
+        margin_released = bool(
+            margin_flows
+            and sum((Decimal(str(fl.amount or 0)) for fl in margin_flows), Decimal("0")) <= 0
+        ) or ("MARGIN_RELEASE" in dset)
+        sap_settled = str(inst.activity_status or "").upper() == "SETTLED"
+        has_bank_stmt = bool(inst.bank_id and inst.bank_id in latest_stmt_by_bank)
+        on_latest_stmt: Optional[bool] = (inst.id in insts_on_latest_stmt) if has_bank_stmt else None
+        charge_after_cancel: Optional[bool] = (
+            any(
+                fl.category == "COMMISSION" and fl.due_date and inst.cancellation_date and fl.due_date > inst.cancellation_date
+                for fl in flist
+            )
+            if inst.cancellation_date
+            else None
+        )
+        fi_cl_removed = any(
+            p.amount is not None and Decimal(str(p.amount)) == 0
+            for p in plist
+        ) if inst.cancellation_date else False
+        boe_or_realised = bool(drlist) and all(
+            (dr.boe_no is not None) if inst.kind == "IMPORT_LC" else (dr.realised_date is not None)
+            for dr in drlist
+        )
+        unused_released = bool(sap_settled and not has_unpaid_drawing)
+        verification_failed = tr.get("a22_fake_received_bg_deal") == inst.deal_no
+        non_renewal_sent = decided_by_inst.get(inst.id) == "NON_RENEWAL"
+        known_kind = inst.kind in (
+            "ISSUED_BG", "RECEIVED_BG", "SBLC", "IMPORT_LC", "EXPORT_LC", "INLAND_LC"
+        )
+
+        # Manual closure flags carried from existing user-checked ClosureCheck rows
+        manual_done = {code: bool(cc.done) for code, cc in existing_cc.items() if not cc.auto}
+
+        first_dr = drlist[0] if drlist else None
+        last_paid_dr = next((dr for dr in drlist if dr.paid_date), None)
+        decided_dc = next((dc for dc in dclist if dc.decision in ("WAIVED", "REJECTED")), None)
 
         inst_d: Dict[str, Any] = {
             "id": inst.id,
@@ -458,7 +587,7 @@ def run_derive_and_validate(session: Session, run_id: int, as_of: date, settings
             "currency": curr,
             "amount_inr": inst.amount_inr,
             "tolerance_pct": inst.tolerance_pct or Decimal("0"),
-            "paid_amount_inr": inst.paid_amount_inr or Decimal("0"),
+            "paid_amount_inr": paid_total_inr if paid_total_inr > 0 else (inst.paid_amount_inr or Decimal("0")),
             "accepted_not_paid_inr": inst.accepted_not_paid_inr or Decimal("0"),
             "invoked_paid_inr": inst.invoked_paid_inr or Decimal("0"),
             "start_date": inst.start_date,
@@ -472,38 +601,131 @@ def run_derive_and_validate(session: Session, run_id: int, as_of: date, settings
             "cancellation_date": inst.cancellation_date,
             "contract_end_date": inst.contract_end_date,
             "profit_center": inst.profit_center,
-            "commission_rate": inst.commission_rate or Decimal("0.012"),
+            "commission_rate": inst.commission_rate,
             "required_margin_inr": inst.required_margin_inr or Decimal("0"),
             "auto_renewal": inst.auto_renewal,
             "final_expiry_date": inst.final_expiry_date,
             "non_renewal_notice_days": inst.non_renewal_notice_days,
+            "non_renewal_notice_sent": non_renewal_sent,
             "bg_structure": inst.bg_structure,
             "e_bg": inst.e_bg,
+            "nesl_ebg_id": inst.nesl_ebg_id,
             "sfms_advised": inst.sfms_advised,
             "closed_reason": inst.closed_reason,
-            "b8_closed": inst.closed_reason in ("NORMAL", "EXPIRED_UNUSED", "CANCELLED_UNUSED") or ("CANCELLATION_ADVICE" in dset and inst.cancellation_date is not None),
-            "l8_closed": inst.closed_reason in ("NORMAL", "EXPIRED_UNUSED", "CANCELLED_UNUSED") or (inst.cancellation_date is not None),
+            "activity_status": inst.activity_status,
+            "created_by": inst.created_by,
+            "checked_by": inst.checked_by,
+            "requested": bool(lset) or str(inst.activity_status or "").upper() in ("ORDER", "CONTRACT", "SETTLED"),
             "version_no": inst.version_no,
+            "last_version_date": vlist[0].effective_date if vlist else None,
             "links": lset,
             "docs": dset,
+            "doc_dates": ddates,
             "doc_types": list(dset),
             "issued": bool(inst.bank_ref_no),
             "has_commission_flow": any(fl.category == "COMMISSION" for fl in flist),
             "has_margin_flow": any(fl.category == "MARGIN" for fl in flist),
             "has_invocation_flow": any(fl.category == "INVOCATION" for fl in flist),
-            "has_settlement_flow": any(fl.category == "SETTLEMENT" for fl in flist) or any(dr.paid_date for dr in drawings_by_inst.get(inst.id, [])),
-            "has_gr_date": bool(drawings_by_inst.get(inst.id)),
-            "discrepancy_decided": any(dc.decision in ("WAIVED", "REJECTED") for dc in disc_by_inst.get(inst.id, [])),
-            "created_by": "TRY01",
-            "checked_by": "TRY02",
+            "has_settlement_flow": any(fl.category == "SETTLEMENT" for fl in flist) or bool(last_paid_dr),
+            "has_gr_date": bool(drlist),
+            "first_drawing_date": first_dr.presentation_date if first_dr else None,
+            "first_bl_no": first_dr.bl_no if first_dr else None,
+            "last_paid_date": last_paid_dr.paid_date if last_paid_dr else None,
+            "discrepancy_decided": decided_dc is not None,
+            "discrepancy_date": decided_dc.notice_date if decided_dc else None,
+            "discrepancy_decision": decided_dc.decision if decided_dc else None,
+            "fully_paid": fully_paid,
+            "docs_pending": docs_pending,
+            "margin_released": margin_released,
+            "sap_settled": sap_settled,
+            "has_bank_statement": has_bank_stmt,
+            "on_latest_statement": on_latest_stmt,
+            "charge_after_cancel": charge_after_cancel,
+            "fi_cl_removed": fi_cl_removed,
+            "boe_or_realised": boe_or_realised,
+            "unused_released": unused_released,
+            "verification_failed": verification_failed,
+            "obligation_done": manual_done.get("BG_1", False) or manual_done.get("RBG_1", False),
+            "original_returned": manual_done.get("RBG_2", False) or ("ORIGINAL_RETURNED" in dset),
+            "no_default_confirmed": manual_done.get("RBG_4", False),
+            "b8_closed": inst.closed_reason in ("NORMAL", "EXPIRED_UNUSED", "CANCELLED_UNUSED", "REPLACED", "REVERSED_IN_SAP"),
+            "l8_closed": inst.closed_reason in ("NORMAL", "EXPIRED_UNUSED", "CANCELLED_UNUSED", "REPLACED", "REVERSED_IN_SAP"),
+            "closure_complete": False,
         }
 
+        # Derive closure checklist first so M8 can gate B8/L8 on checklist completion
+        items = derive_closure_checklist(inst_d, dset, as_of)
+        done_cnt = 0
+        for item in items:
+            cc = existing_cc.get(item["code"])
+            if cc is None:
+                cc = ClosureCheck(
+                    instrument_id=inst.id,
+                    item_code=item["code"],
+                    item_label=item["label"],
+                    done=bool(item["done"]),
+                    auto=bool(item["auto"]),
+                )
+                session.add(cc)
+                existing_cc[item["code"]] = cc
+            elif item["auto"]:
+                cc.done = bool(item["done"])
+            if cc.done:
+                done_cnt += 1
+        inst.closure_items_done = done_cnt
+        inst.closure_items_total = len(items)
+        inst_d["closure_complete"] = (len(items) > 0 and done_cnt == len(items))
+
+        # Two-track gated milestones (M2, M4, M8)
+        milestone, ms_rows = derive_milestones(inst_d, dset, as_of)
+        ooo_ids = [m["id"] for m in ms_rows if m.get("out_of_order")]
+        inst_d["out_of_order_milestones"] = ooo_ids
+
+        # Persist instrument_milestone rows & emit event_log on transitions (M2, M9)
+        prev_ms_map = all_existing_ms.get(inst.id, {})
+        for m in ms_rows:
+            prev_row = prev_ms_map.get(m["id"])
+            if prev_row is None:
+                session.add(InstrumentMilestone(
+                    instrument_id=inst.id,
+                    milestone_id=m["id"],
+                    label=m["label"],
+                    track=m["track"],
+                    reached=bool(m["reached"]),
+                    reached_on=m["reached_on"],
+                    evidence_type=m["evidence_type"],
+                    evidence_ref=m["evidence_ref"],
+                    source=m["source"],
+                    out_of_order=bool(m["out_of_order"]),
+                ))
+            else:
+                changed = (prev_row.reached != bool(m["reached"])) or (prev_row.out_of_order != bool(m["out_of_order"]))
+                prev_row.label = m["label"]
+                prev_row.track = m["track"]
+                prev_row.reached = bool(m["reached"])
+                prev_row.reached_on = m["reached_on"]
+                prev_row.evidence_type = m["evidence_type"]
+                prev_row.evidence_ref = m["evidence_ref"]
+                prev_row.source = m["source"]
+                prev_row.out_of_order = bool(m["out_of_order"])
+                if changed:
+                    session.add(EventLog(
+                        actor_type="ENGINE",
+                        actor_id="derive_milestones",
+                        entity="instrument_milestone",
+                        entity_id=f"{inst.id}:{m['id']}",
+                        event_type="MILESTONE_CHANGED",
+                        after={"deal_no": inst.deal_no, "milestone": m["id"], "reached": m["reached"], "out_of_order": m["out_of_order"]},
+                    ))
+
+        # Validation V1-V24 (VL1-VL5)
         findings = validate_instrument(
             inst_d,
             as_of=as_of,
             seen_deal_keys=seen_keys,
             has_fx_rate=has_fx,
-            known_kind=True,
+            known_kind=known_kind,
+            lc_payments=lc_payments,
             unposted_flows=unposted,
             settings=settings,
         )
@@ -517,12 +739,13 @@ def run_derive_and_validate(session: Session, run_id: int, as_of: date, settings
             ))
             val_count += 1
 
-        is_blocked = has_blocking_error(findings)
+        is_blocked = has_blocking_error(findings) or verification_failed
         if is_blocked:
             blocking_count += 1
         inst.data_issue = is_blocked
 
-        milestone, _ = derive_milestones(inst_d, dset, as_of)
+        old_status = inst.status
+        old_ms = inst.milestone
         status = derive_status(
             inst_d,
             as_of=as_of,
@@ -534,6 +757,17 @@ def run_derive_and_validate(session: Session, run_id: int, as_of: date, settings
         )
         inst.milestone = milestone
         inst.status = status
+        if old_status != status or old_ms != milestone:
+            session.add(EventLog(
+                actor_type="ENGINE",
+                actor_id="derive_status",
+                entity="instrument",
+                entity_id=str(inst.id),
+                event_type="STATUS_CHANGED",
+                before={"status": old_status, "milestone": old_ms},
+                after={"deal_no": inst.deal_no, "status": status, "milestone": milestone},
+            ))
+
         inst.days_to_end = (inst.end_date - as_of).days if inst.end_date else None
         inst.days_to_claim_expiry = (inst.claim_expiry_date - as_of).days if inst.claim_expiry_date else None
         inst.days_overdue = (
@@ -543,31 +777,6 @@ def run_derive_and_validate(session: Session, run_id: int, as_of: date, settings
         )
         inst.commission_wasted_to_date = compute_wasted_for_instrument(inst_d, status, as_of, gst_rate=gst_rate)
         inst.derived_at = _utcnow()
-
-        # Closure checklist persistence (Issue #8)
-        items = derive_closure_checklist(inst_d, dset, as_of)
-        existing_cc = {
-            cc.item_code: cc
-            for cc in session.execute(select(ClosureCheck).where(ClosureCheck.instrument_id == inst.id)).scalars().all()
-        }
-        done_cnt = 0
-        for item in items:
-            cc = existing_cc.get(item["code"])
-            if cc is None:
-                cc = ClosureCheck(
-                    instrument_id=inst.id,
-                    item_code=item["code"],
-                    item_label=item["label"],
-                    done=bool(item["done"]),
-                    auto=bool(item["auto"]),
-                )
-                session.add(cc)
-            elif item["auto"]:
-                cc.done = bool(item["done"])
-            if cc.done:
-                done_cnt += 1
-        inst.closure_items_done = done_cnt
-        inst.closure_items_total = len(items)
 
         # Money released (idempotent: once per instrument)
         if status == "CLOSED":
@@ -885,6 +1094,21 @@ def run_alert_persistence(
         if dr.maturity_date and not dr.paid_date and dr.maturity_date < as_of:
             overdue_mat_by_inst[dr.instrument_id] = dr.maturity_date
 
+    # Pre-compute recent alert decisions (L1/L4: suppress re-firing decided alerts)
+    decided_by_inst: Dict[int, str] = {}
+    for al in session.execute(select(Alert).where(Alert.decision.is_not(None))).scalars().all():
+        if al.instrument_id and al.decision:
+            decided_by_inst[al.instrument_id] = al.decision
+
+    # Pre-compute fully_paid / has_presentation from drawings
+    paid_inst_ids: Set[int] = set()
+    pres_inst_ids: Set[int] = set()
+    for dr in session.execute(select(LcDrawing)).scalars().all():
+        if dr.instrument_id:
+            pres_inst_ids.add(dr.instrument_id)
+            if dr.paid_date:
+                paid_inst_ids.add(dr.instrument_id)
+
     tr = alert_triggers or {}
     inst_dicts = []
     for i in instruments:
@@ -924,6 +1148,10 @@ def run_alert_persistence(
             "maturity_date": mat_date,
             "auto_renewal": i.auto_renewal,
             "non_renewal_notice_days": i.non_renewal_notice_days,
+            "non_renewal_notice_sent": decided_by_inst.get(i.id) == "NON_RENEWAL",
+            "recent_decision": decided_by_inst.get(i.id),
+            "fully_paid": i.id in paid_inst_ids and i.id not in overdue_mat_by_inst,
+            "has_presentation": i.id in pres_inst_ids,
             "revolving": revolving,
             "revolve_count": rev_count,
             "revolutions_used": rev_used,
@@ -1027,14 +1255,37 @@ def run_alert_persistence(
             ex.severity = c.severity
 
     resolved = 0
+    escalated = 0
     for key, a in existing_live.items():
         if key not in seen:
-            a.status = "RESOLVED"
-            a.resolved_at = now
-            resolved += 1
+            # L3: Escalate missed A3/A15 deadlines instead of silently resolving
+            if a.rule_id in ("A3", "A15") and a.due_date and a.due_date < as_of and not a.decision:
+                a.status = "DEADLINE_MISSED"
+                a.severity = "CRITICAL"
+                escalated += 1
+                session.add(EventLog(
+                    actor_type="ENGINE",
+                    actor_id="run_alert_persistence",
+                    entity="alert",
+                    entity_id=str(a.id),
+                    event_type="DEADLINE_MISSED",
+                    after={"rule_id": a.rule_id, "due_date": a.due_date.isoformat()},
+                ))
+            else:
+                a.status = "RESOLVED"
+                a.resolved_at = now
+                resolved += 1
+                session.add(EventLog(
+                    actor_type="ENGINE",
+                    actor_id="run_alert_persistence",
+                    entity="alert",
+                    entity_id=str(a.id),
+                    event_type="ALERT_RESOLVED",
+                    after={"rule_id": a.rule_id},
+                ))
 
     session.flush()
-    return {"alerts_opened": opened, "alerts_resolved": resolved, "alerts_active": len(candidates)}
+    return {"alerts_opened": opened, "alerts_resolved": resolved, "alerts_escalated": escalated, "alerts_active": len(candidates)}
 
 
 def run_pipeline(
@@ -1107,23 +1358,32 @@ def run_pipeline(
             # Seed optional reference files (facility_limits, users, documents_manifest)
             _seed_reference_json(session, inbox)
 
-            # Steps 6 & 7: Validate + Derive
-            derive_stats = run_derive_and_validate(session, run.id, as_of, settings)
-
-            # Step 8: Ingest bank statements & reconcile
-            stmts_ingested = 0
-            if stmt_dir.exists():
-                for sf in sorted(stmt_dir.iterdir()):
-                    if sf.is_file() and sf.suffix.lower() in (".xlsx", ".csv") and not sf.name.startswith("~$"):
-                        if ingest_bank_statement_file(session, sf):
-                            stmts_ingested += 1
-            recon_stats = run_reconciliation(session, run.id, as_of, settings)
-
-            # Step 9: Alerts + EventLog + Finalize
+            # Load optional alert triggers early so derive_and_validate & alert_persistence agree
             alert_triggers = None
             st_path = inbox / "structures.json"
             if st_path.exists():
                 alert_triggers = (json.loads(st_path.read_text(encoding="utf-8"))).get("alert_triggers")
+
+            # Steps 6 & 7: Validate + Derive
+            derive_stats = run_derive_and_validate(session, run.id, as_of, settings, alert_triggers=alert_triggers)
+
+            # Step 8: Ingest bank statements & reconcile (P3: count only newly ingested files)
+            existing_stmt_shas = {
+                s.sha256 for s in session.execute(select(BankStatement)).scalars().all() if s.sha256
+            }
+            stmts_ingested = 0
+            if stmt_dir.exists():
+                for sf in sorted(stmt_dir.iterdir()):
+                    if sf.is_file() and sf.suffix.lower() in (".xlsx", ".csv") and not sf.name.startswith("~$"):
+                        sha = _sha256_file(sf)
+                        if sha in existing_stmt_shas:
+                            continue
+                        if ingest_bank_statement_file(session, sf):
+                            existing_stmt_shas.add(sha)
+                            stmts_ingested += 1
+            recon_stats = run_reconciliation(session, run.id, as_of, settings)
+
+            # Step 9: Alerts + EventLog + Finalize
             alert_stats = run_alert_persistence(session, as_of, settings, alert_triggers=alert_triggers)
 
             stats = {

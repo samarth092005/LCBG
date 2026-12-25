@@ -6,45 +6,18 @@ import { StatusPill } from './StatusPill';
 import { formatDate, formatInrExact, formatInrShort } from '../utils/format';
 
 export function buildMilestonesForInstrument(inst: any): MilestoneNode[] {
-  if (!inst) return [];
-  // Prefer engine-computed milestones[] (single source of truth: full B1-B8 / L1-L8)
-  if (Array.isArray(inst.milestones) && inst.milestones.length > 0) {
-    return inst.milestones.map((m: any) => ({
-      id: m.id,
-      label: m.label,
-      date: m.date ? formatDate(m.date) : null,
-      evidence: m.evidence || '—',
-      state: m.state || (m.reached ? 'done' : 'pending'),
-    }));
-  }
-  const isBg = inst.kind === 'ISSUED_BG' || inst.kind === 'RECEIVED_BG' || inst.kind === 'SBLC';
-  if (isBg) {
-    const issued = Boolean(inst.bank_ref_no);
-    const released = inst.status === 'READY_TO_CLOSE' || inst.status === 'CLOSED';
-    const closed = inst.status === 'CLOSED';
-    return [
-      { id: 'B1', label: 'Requested', date: (inst.links || []).length ? formatDate(inst.start_date) : null, evidence: (inst.links || []).length ? `Linked ${inst.links.join(', ')}` : 'No link recorded', state: (inst.links || []).length ? 'done' : 'pending' },
-      { id: 'B2', label: 'Checked', date: null, evidence: 'Maker/checker status unavailable', state: inst.milestone && inst.milestone !== 'B1' ? 'done' : 'pending' },
-      { id: 'B3', label: 'Issued', date: issued ? formatDate(inst.start_date) : null, evidence: `Bank ref ${inst.bank_ref_no || 'pending'}`, state: issued ? 'done' : 'current' },
-      { id: 'B4', label: 'Extended / reduced', date: null, evidence: `Version ${inst.version_no || 1}`, state: (inst.version_no || 1) > 1 ? 'done' : 'pending' },
-      { id: 'B5', label: 'Validity passed', date: formatDate(inst.end_date), evidence: `Validity ${formatDate(inst.end_date)} · Claim ${formatDate(inst.claim_expiry_date)}`, state: (inst.days_to_end ?? 1) < 0 ? 'done' : 'pending' },
-      { id: 'B6', label: 'Invoked', date: null, evidence: inst.status === 'INVOKED' ? 'Invocation demand recorded' : 'Not invoked', state: inst.status === 'INVOKED' ? 'error' : 'pending' },
-      { id: 'B7', label: 'Released', date: formatDate(inst.release_date), evidence: released ? 'Release letter / original returned' : 'Awaiting beneficiary release', state: released ? 'done' : 'pending' },
-      { id: 'B8', label: 'Cancelled', date: formatDate(inst.cancellation_date), evidence: closed ? 'Bank cancellation advice received' : 'Upload cancellation advice to close', state: closed ? 'done' : 'pending' },
-    ];
-  }
-  const closed = inst.status === 'CLOSED';
-  const mat = Boolean(inst.maturity_date);
-  return [
-    { id: 'L1', label: 'Need raised', date: (inst.links || []).length ? formatDate(inst.start_date) : null, evidence: (inst.links || []).length ? `Linked ${inst.links.join(', ')}` : 'No PO/SO linked', state: (inst.links || []).length ? 'done' : 'pending' },
-    { id: 'L2', label: 'Checked', date: null, evidence: 'Maker/checker status unavailable', state: inst.milestone && inst.milestone !== 'L1' ? 'done' : 'pending' },
-    { id: 'L3', label: 'Issued', date: inst.bank_ref_no ? formatDate(inst.start_date) : null, evidence: `Bank ref ${inst.bank_ref_no || 'pending'}`, state: inst.bank_ref_no ? 'done' : 'current' },
-    { id: 'L4', label: 'Amended', date: null, evidence: `Version ${inst.version_no || 1}`, state: (inst.version_no || 1) > 1 ? 'done' : 'pending' },
-    { id: 'L5', label: 'Docs received', date: null, evidence: 'DOC_ARRIVAL_ADVICE status', state: (inst.docs || []).includes('DOC_ARRIVAL_ADVICE') ? 'done' : 'pending' },
-    { id: 'L6', label: 'Docs accepted', date: null, evidence: 'ACCEPTANCE_ADVICE status', state: (inst.docs || []).includes('ACCEPTANCE_ADVICE') ? 'done' : 'pending' },
-    { id: 'L7', label: 'Paid / maturity', date: formatDate(inst.maturity_date), evidence: mat ? `Due ${formatDate(inst.maturity_date)}` : 'Pending presentation', state: closed ? 'done' : mat ? 'current' : 'pending' },
-    { id: 'L8', label: 'Closed', date: formatDate(inst.cancellation_date), evidence: closed ? 'Closed' : 'Pending closure checklist', state: closed ? 'done' : 'pending' },
-  ];
+  if (!inst || !Array.isArray(inst.milestones)) return [];
+  // M3: Engine is the sole source of truth — zero JS fallback milestone logic.
+  return inst.milestones.map((m: any) => ({
+    id: m.id,
+    label: m.label,
+    track: m.track || 'MAIN',
+    date: (m.reached_on || m.date) ? formatDate(m.reached_on || m.date) : null,
+    evidence: m.evidence || [m.evidence_type, m.evidence_ref].filter(Boolean).join(' · ') || '—',
+    evidenceRef: m.evidence_ref || null,
+    outOfOrder: Boolean(m.out_of_order),
+    state: m.state || (m.reached ? 'done' : 'pending'),
+  }));
 }
 
 export const DetailDrawer: React.FC<{
@@ -52,9 +25,15 @@ export const DetailDrawer: React.FC<{
   onClose: () => void;
   onOpenFull: (id: string) => void;
 }> = ({ inst, onClose, onOpenFull }) => {
+  React.useEffect(() => {
+    if (!inst) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inst, onClose]);
   if (!inst) return null;
   return (
-    <div className="backdrop" onClick={onClose}>
+    <div className="backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label={`Instrument details for ${inst.deal_no}`}>
       <div className="drawer" onClick={(e) => e.stopPropagation()}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start' }}>
           <div>

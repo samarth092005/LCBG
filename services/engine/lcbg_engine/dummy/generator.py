@@ -401,6 +401,31 @@ def generate_dataset(as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[st
         end = as_of + timedelta(days=rng.randint(30, 480))
         add_inst(b_idx, "ISSUED_BG", "ISSUED", rng.choice([1, 2]) * CR, "INR", end - timedelta(days=365), end, claim_expiry=end + timedelta(days=90), bg_type=rng.choice(["PERFORMANCE", "BID", "ADVANCE", "RETENTION", "WARRANTY"]), cp_idx=j % 20, scenarios=[f"BG-{(j % 44) + 1:02d}"])
 
+    # --- Dedicated pre-issue & key status deals (N7, M1: real created_by / checked_by / activity_status) ---
+    add_inst(0, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of, as_of + timedelta(days=120), cp_idx=40, scenarios=["LC-01"], docs=[], extra={"created_by": "TRY01", "checked_by": None, "activity_status": "ORDER", "bank_ref_no": None})
+    add_inst(0, "ISSUED_BG", "ISSUED", 1 * CR, "INR", as_of, as_of + timedelta(days=180), claim_expiry=as_of + timedelta(days=270), bg_type="PERFORMANCE", cp_idx=1, scenarios=["BG-01"], docs=[], extra={"created_by": "TRY01", "checked_by": None, "activity_status": "ORDER", "bank_ref_no": None})
+    add_inst(1, "IMPORT_LC", "ISSUED", 3 * CR, "INR", as_of, as_of + timedelta(days=150), cp_idx=41, scenarios=["LC-02"], docs=[], extra={"created_by": "TRY01", "checked_by": "TRY02", "activity_status": "CONTRACT", "bank_ref_no": None})
+    add_inst(1, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of, as_of + timedelta(days=140), cp_idx=42, scenarios=["LC-03"], docs=[], extra={"created_by": "TRY01", "checked_by": "TRY02", "activity_status": "CONTRACT", "bank_ref_no": None})
+    # Dedicated scenario deals for N11 (zero conflicting multi-scenario sharing!)
+    add_inst(1, "EXPORT_LC", "RECEIVED", 250000, "USD", as_of - timedelta(days=20), as_of + timedelta(days=60), cp_idx=40, scenarios=["EL-03"])
+    add_inst(3, "EXPORT_LC", "RECEIVED", 300000, "USD", as_of - timedelta(days=95), as_of + timedelta(days=30), cp_idx=41, scenarios=["EL-06"])
+    add_inst(0, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=60), as_of + timedelta(days=90), cp_idx=42, scenarios=["LC-05"])
+    add_inst(1, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=120), as_of + timedelta(days=30), cp_idx=43, usance_days=90, maturity_date=as_of - timedelta(days=5), scenarios=["LC-10"])
+    add_inst(0, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=130), as_of + timedelta(days=45), cp_idx=44, scenarios=["LC-40"])
+    add_inst(0, "IMPORT_LC", "ISSUED", 3 * CR, "INR", as_of - timedelta(days=40), as_of + timedelta(days=110), cp_idx=40, tolerance_pct=0.05, scenarios=["LC-23"])
+    add_inst(0, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=45), as_of + timedelta(days=90), cp_idx=41, scenarios=["LC-24"])
+    add_inst(0, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=50), as_of + timedelta(days=90), cp_idx=42, scenarios=["LC-25"])
+    add_inst(1, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=30), as_of + timedelta(days=120), cp_idx=43, scenarios=["LC-38"])
+    add_inst(0, "IMPORT_LC", "ISSUED", 3 * CR, "INR", as_of - timedelta(days=35), as_of + timedelta(days=120), cp_idx=44, scenarios=["LC-39"], extra={"transferable": True})
+    add_inst(0, "ISSUED_BG", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=180), as_of + timedelta(days=90), claim_expiry=as_of + timedelta(days=180), bg_type="BID", cp_idx=2, scenarios=["BG-04"])
+    add_inst(1, "ISSUED_BG", "ISSUED", 3 * CR, "INR", as_of - timedelta(days=200), as_of + timedelta(days=150), claim_expiry=as_of + timedelta(days=240), bg_type="PERFORMANCE", cp_idx=3, scenarios=["BG-09"])
+    add_inst(1, "ISSUED_BG", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=150), as_of + timedelta(days=180), claim_expiry=as_of + timedelta(days=270), bg_type="ADVANCE", cp_idx=4, scenarios=["BG-16"])
+    add_inst(0, "ISSUED_BG", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=90), as_of + timedelta(days=200), claim_expiry=as_of + timedelta(days=290), bg_type="PERFORMANCE", cp_idx=5, scenarios=["BG-37"], extra={"bg_structure": "COUNTER_GUARANTEE"})
+    # Ensure >= 8 OVERDUE_FOR_CLOSURE (N7)
+    for ov_idx in range(4):
+        end = as_of - timedelta(days=120 + ov_idx * 15)
+        add_inst(3 + (ov_idx % 2), "ISSUED_BG", "ISSUED", 1 * CR, "INR", end - timedelta(days=365), end, claim_expiry=end + timedelta(days=60), bg_type="PERFORMANCE", cp_idx=ov_idx, scenarios=[f"SC-B8"])
+
     # Ensure all 177 scenario IDs are mapped deterministically
     ensure_all_177_scenarios_mapped(scenario_map, instruments)
 
@@ -668,7 +693,7 @@ def generate_dataset(as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[st
         "charge_tariffs": build_charge_tariffs(BANKS, as_of),
         "stamp_duty_rules": build_stamp_duty_rules(as_of),
         "bank_aliases": build_bank_aliases(BANKS),
-        "structures": build_structures(instruments, as_of),
+        "structures": build_structures(instruments, as_of, scenario_map=scenario_map),
         "planted_breaks": [
             {"id": 1, "bank": "HDFC", "type": "SAP_NOT_BANK", "deal_no": hdfc_overdue_bg["deal_no"]},
             {"id": 2, "bank": "HDFC", "type": "COMMISSION_OVER", "deal_no": hdfc_comm_over_bg["deal_no"]},
@@ -761,7 +786,7 @@ def write_dummy_bundle(out_dir: str | Path, as_of: date = date(2027, 3, 24), see
                 "CompanyCode", "TransactionNo", "ProductType", "TransactionType", "ExternalRef",
                 "PartnerBank", "PartnerCounterparty", "Amount", "Currency", "StartDate",
                 "EndDate", "ClaimExpiryDate", "ProfitCenter", "CostCenter", "CreatedBy", "CheckedBy",
-                "Kind", "BgType", "BgStructure", "TolerancePct", "UsanceDays", "MaturityDate",
+                "ActivityStatus", "Kind", "BgType", "BgStructure", "TolerancePct", "UsanceDays", "MaturityDate",
                 "ReleaseDate", "CancellationDate", "MarginPct", "CommissionRate", "MarginFdNo",
                 "AutoRenewal", "RenewalMonths", "NonRenewalNoticeDays", "FinalExpiryDate",
                 "Ebg", "NeslEbgId", "GoverningRules", "LcPaymentType", "Confirmed", "Revolving",
@@ -772,7 +797,7 @@ def write_dummy_bundle(out_dir: str | Path, as_of: date = date(2027, 3, 24), see
                     i["company_code"], i["deal_no"], i["product_type"], i["transaction_type"], i["bank_ref_no"],
                     bank_bp.get(i["bank_id"]), cp_bp.get(i["counterparty_id"]), i["amount"], i["currency"],
                     i["start_date"], i["end_date"], i["claim_expiry_date"], i["profit_center"], i["cost_center"],
-                    i["created_by"], i["checked_by"],
+                    i["created_by"], i["checked_by"], i.get("activity_status"),
                     i["kind"], i["bg_type"], i.get("bg_structure"), i["tolerance_pct"], i["usance_days"],
                     i["maturity_date"], i["release_date"], i["cancellation_date"], i["margin_pct"],
                     i["commission_rate"], i["margin_fd_no"],

@@ -228,6 +228,9 @@ def merge_deals(
                 nesl_ebg_id=d.get("nesl_ebg_id"),
                 sfms_advised=bool(d.get("sfms_advised")),
                 closed_reason=d.get("closed_reason"),
+                created_by=d.get("created_by"),
+                checked_by=d.get("checked_by"),
+                activity_status=d.get("activity_status"),
                 version_no=1,
                 source=source,
                 source_ref=d.get("source_ref"),
@@ -291,7 +294,7 @@ def merge_deals(
                 inst.bank_id = bank.id
             if cp:
                 inst.counterparty_id = cp.id
-            for attr in ("profit_center", "cost_center", "business", "bg_type", "closed_reason", "cancellation_date", "release_date", "maturity_date"):
+            for attr in ("profit_center", "cost_center", "business", "bg_type", "closed_reason", "cancellation_date", "release_date", "maturity_date", "created_by", "checked_by", "activity_status"):
                 if d.get(attr) is not None:
                     setattr(inst, attr, d[attr])
             inst.source_missing = False

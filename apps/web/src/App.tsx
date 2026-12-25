@@ -110,9 +110,9 @@ export default function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-brand" onClick={() => navigate('/')}>
-          <span className="auth-brand-dot">L</span>
+          <span className="auth-brand-dot">TV</span>
           <div>
-            <div style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>Control Tower</div>
+            <div style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>TradeVault</div>
             <div className="mono" style={{ fontSize: 10, color: 'var(--m-subtle)' }}>SAP TRM · CO {user.companyCode || '1000'}</div>
           </div>
         </div>

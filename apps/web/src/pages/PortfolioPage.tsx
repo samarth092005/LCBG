@@ -22,12 +22,13 @@ export const PortfolioPage: React.FC<{
   const [reloadKey, setReloadKey] = useState(0);
 
   // Import Data 2-box modal state
+  const todayIso = new Date().toISOString().slice(0, 10);
   const [importOpen, setImportOpen] = useState(false);
-  const [s21Date, setS21Date] = useState('2027-03-24');
+  const [s21Date, setS21Date] = useState(todayIso);
   const [s21Source, setS21Source] = useState<'excel' | 'odata'>('excel');
   const [uploadKind, setUploadKind] = useState<'sap' | 'statement' | 'document'>('sap');
   const [stmtBank, setStmtBank] = useState('HDFC');
-  const [stmtDate, setStmtDate] = useState('2027-03-24');
+  const [stmtDate, setStmtDate] = useState(todayIso);
   const [docInstId, setDocInstId] = useState('');
   const [docType, setDocType] = useState('CANCELLATION_ADVICE');
   const [manualFile, setManualFile] = useState<File | null>(null);
@@ -156,7 +157,7 @@ export const PortfolioPage: React.FC<{
                   <label className="m-label">Source mode</label>
                   <select className="m-select" value={s21Source} onChange={(e) => setS21Source(e.target.value as 'excel' | 'odata')}>
                     <option value="excel">S21 ALV export folder (.xlsx / .csv)</option>
-                    <option value="odata">S21 OData service (read-only GET)</option>
+                    <option value="odata" disabled>S21 OData service (Phase 2 — read-only GET)</option>
                   </select>
                 </div>
                 <div>

@@ -252,6 +252,9 @@ class Instrument(Base):
     kind_override: Mapped[Optional[str]] = mapped_column(Text)
     kind_override_reason: Mapped[Optional[str]] = mapped_column(Text)
     closed_reason: Mapped[Optional[str]] = mapped_column(Text)
+    created_by: Mapped[Optional[str]] = mapped_column(Text)
+    checked_by: Mapped[Optional[str]] = mapped_column(Text)
+    activity_status: Mapped[Optional[str]] = mapped_column(Text)
     # derived nightly
     status: Mapped[str] = mapped_column(Text, nullable=False, default="REQUESTED")
     milestone: Mapped[Optional[str]] = mapped_column(Text)
@@ -268,6 +271,23 @@ class Instrument(Base):
     source_ref: Mapped[Optional[str]] = mapped_column(Text)
     loaded_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=_utcnow)
     derived_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+
+
+class InstrumentMilestone(Base):
+    __tablename__ = "instrument_milestone"
+    __table_args__ = (UniqueConstraint("instrument_id", "milestone_id", name="uq_inst_milestone"),)
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    instrument_id: Mapped[int] = mapped_column(PKInt, ForeignKey("instrument.id"), nullable=False)
+    milestone_id: Mapped[str] = mapped_column(Text, nullable=False)
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    track: Mapped[str] = mapped_column(Text, nullable=False, default="MAIN")  # MAIN | EVENT
+    reached: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    reached_on: Mapped[Optional[date]] = mapped_column(Date)
+    evidence_type: Mapped[Optional[str]] = mapped_column(Text)
+    evidence_ref: Mapped[Optional[str]] = mapped_column(Text)
+    source: Mapped[Optional[str]] = mapped_column(Text)
+    out_of_order: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
 class InstrumentVersion(Base):

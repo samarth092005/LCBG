@@ -208,6 +208,11 @@ def validate_instrument(
         if usance_days > int(max_days):
             findings.append(ValidationFinding("V23", "WARNING", f"Usance {usance_days}d exceeds RBI trade-credit ceiling ({max_days}d)"))
 
+    # V24: Milestone evidence arrived out of order (WARNING)
+    ooo = inst.get("out_of_order_milestones") or []
+    if ooo:
+        findings.append(ValidationFinding("V24", "WARNING", f"Milestone evidence out of order for: {', '.join(ooo)}"))
+
     return findings
 
 

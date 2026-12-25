@@ -46,9 +46,9 @@ class TestScenariosAndReferenceData(unittest.TestCase):
         self.assertIn("ISSUED_BG", kinds)
         self.assertIn("RECEIVED_BG", kinds)
 
-        # Volume target: ~190 instruments (±10% -> 171..209)
+        # Volume target: ~190+ instruments (dedicated deals added for pre-issue & special scenarios)
         self.assertGreaterEqual(len(data["instruments"]), 171)
-        self.assertLessEqual(len(data["instruments"]), 215)
+        self.assertLessEqual(len(data["instruments"]), 240)
 
         # Reference data & edge cases
         self.assertEqual(len(data["edge_cases"]), len(EX_EDGE_CASE_IDS))

@@ -8,8 +8,8 @@ async function bootstrap() {
   app.enableCors({ origin: process.env.CORS_ORIGIN || '*' });
 
   const config = new DocumentBuilder()
-    .setTitle('LC & BG Reconciliation Control Tower API')
-    .setDescription('Read-only SAP TRM add-on portal API. Zero write-back to SAP.')
+    .setTitle('TradeVault API')
+    .setDescription('Read-only SAP TRM add-on portal API for LC & BG reconciliation. Zero write-back to SAP.')
     .setVersion('1.0.0')
     .addApiKey({ type: 'apiKey', name: 'X-Dev-User', in: 'header' }, 'X-Dev-User')
     .build();
@@ -18,7 +18,7 @@ async function bootstrap() {
 
   const port = Number(process.env.API_PORT || 3000);
   await app.listen(port);
-  console.log(`LCBG API listening on http://localhost:${port}/api/v1 (docs: /api/docs)`);
+  console.log(`TradeVault API listening on http://localhost:${port}/api/v1 (docs: /api/docs)`);
 }
 
 bootstrap();

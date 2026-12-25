@@ -29,9 +29,11 @@ from lcbg_engine.db.models import (
     Flow,
     HolidayCalendar,
     Instrument,
+    InstrumentMilestone,
     InstrumentVersion,
     LcDiscrepancy,
     LcDrawing,
+    LcTransfer,
     LimitSnapshot,
     Link,
     MoneyReleased,
@@ -179,96 +181,49 @@ def main() -> None:
                     "notice_date": _j(dc.notice_date),
                 })
 
+        ms_by_inst: dict[int, list[dict]] = {}
+        for ms in s.execute(select(InstrumentMilestone).order_by(InstrumentMilestone.id.asc())).scalars().all():
+            ms_by_inst.setdefault(ms.instrument_id, []).append({
+                "id": ms.milestone_id,
+                "label": ms.label,
+                "track": ms.track,
+                "reached": bool(ms.reached),
+                "reached_on": _j(ms.reached_on),
+                "evidence_type": ms.evidence_type,
+                "evidence_ref": ms.evidence_ref,
+                "source": ms.source,
+                "out_of_order": bool(ms.out_of_order),
+            })
+
         out_instruments = []
         for i in insts:
             dlist = docs_by_inst.get(i.id, [])
-            dset = set(dlist)
-            ddates = doc_dates_by_inst.get(i.id, {})
             flist = flows_by_inst.get(i.id, [])
             lrefs = links_by_inst.get(i.id, [])
-            drlist = drawings_by_inst.get(i.id, [])
-            dclist = disc_by_inst.get(i.id, [])
-            inst_d = {
-                "kind": i.kind,
-                "links": lrefs,
-                "created_by": "TRY01",
-                "checked_by": "TRY02",
-                "bank_ref_no": i.bank_ref_no,
-                "version_no": i.version_no,
-                "end_date": i.end_date,
-                "sfms_advised": i.sfms_advised,
-                "e_bg": i.e_bg,
-                "has_commission_flow": any(fl["category"] == "COMMISSION" for fl in flist),
-                "has_margin_flow": any(fl["category"] == "MARGIN" for fl in flist),
-                "has_invocation_flow": any(fl["category"] == "INVOCATION" for fl in flist),
-                "has_settlement_flow": any(fl["category"] == "SETTLEMENT" for fl in flist) or any(dr["paid_date"] for dr in drlist),
-                "has_gr_date": bool(drlist),
-                "discrepancy_decided": any(dc["decision"] in ("WAIVED", "REJECTED") for dc in dclist),
-                "maturity_date": i.maturity_date,
-                "b8_closed": i.status == "CLOSED",
-                "l8_closed": i.status == "CLOSED",
-            }
-            cur_ms, ms_list = derive_milestones(inst_d, dset, as_of)
+            raw_ms = ms_by_inst.get(i.id, [])
+            # Compute display state from persisted DB milestones (no re-derivation in snapshot exporter!)
             enriched_ms = []
-            last_reached_idx = -1
-            for idx_m, m in enumerate(ms_list):
-                mid = m["id"]
-                if m["reached"]:
-                    last_reached_idx = idx_m
-                ev = ""
-                mdate = None
-                if mid in ("B1", "L1"):
-                    ev = f"Linked: {', '.join(lrefs)}" if lrefs else "No PO/SO/contract linked yet"
-                    mdate = _j(i.start_date) if m["reached"] else None
-                elif mid in ("B2", "L2"):
-                    ev = "Maker & checker verified" if m["reached"] else "Pending maker/checker"
-                    mdate = _j(i.start_date) if m["reached"] else None
-                elif mid in ("B3", "L3"):
-                    ev = f"Bank ref: {i.bank_ref_no or 'pending'}"
-                    mdate = _j(i.start_date) if m["reached"] else None
-                elif mid == "B3V":
-                    ev = "Bank verification on file" if m["reached"] else "Verify authenticity with issuing bank"
-                    mdate = ddates.get("BANK_VERIFICATION")
-                elif mid in ("B4", "L4"):
-                    ev = f"Version {i.version_no}" if m["reached"] else "No amendments/extensions recorded"
-                    mdate = versions_by_inst.get(i.id, [{}])[0].get("effective_date") if m["reached"] else None
-                elif mid == "B5":
-                    ev = f"Validity {_j(i.end_date)} · Claim expiry {_j(i.claim_expiry_date) or '—'}"
-                    mdate = _j(i.end_date)
-                elif mid == "B6":
-                    ev = "Invocation demand / flow recorded" if m["reached"] else "Not invoked"
-                    mdate = ddates.get("DEMAND_LETTER")
-                elif mid == "B7":
-                    ev = "Release letter / original BG returned" if m["reached"] else "Awaiting beneficiary release"
-                    mdate = _j(i.release_date) or ddates.get("RELEASE_LETTER")
-                elif mid == "B8":
-                    ev = "Bank cancellation advice received & closed" if m["reached"] else "Upload cancellation advice to close"
-                    mdate = _j(i.cancellation_date) or ddates.get("CANCELLATION_ADVICE")
-                elif mid == "L5":
-                    ev = "Documents received / drawing presented" if m["reached"] else "Awaiting shipping documents"
-                    mdate = ddates.get("DOC_ARRIVAL_ADVICE") or (drlist[0]["presentation_date"] if drlist else None)
-                elif mid == "L6":
-                    ev = "Documents accepted / discrepancy decided" if m["reached"] else "Pending examination/acceptance"
-                    mdate = ddates.get("ACCEPTANCE_ADVICE") or (dclist[0]["notice_date"] if dclist else None)
-                elif mid == "L7":
-                    ev = f"Maturity {_j(i.maturity_date)}" if i.maturity_date else "Settlement flow recorded" if m["reached"] else "Pending presentation/payment"
-                    mdate = _j(i.maturity_date) or (drlist[0]["paid_date"] if drlist and drlist[0]["paid_date"] else None)
-                elif mid == "L8":
-                    ev = "Closed in TRM & bank" if m["reached"] else "Pending closure checklist"
-                    mdate = _j(i.cancellation_date)
-                # Fix B6: when invoked (reached=True), highlight as RED error state (never green checkmark!)
-                if mid == "B6" and m["reached"]:
+            current_assigned = False
+            for m in raw_ms:
+                is_main = m["track"] == "MAIN"
+                if m["out_of_order"] or (m["id"] == "B6" and m["reached"]):
                     state = "error"
                 elif m["reached"]:
                     state = "done"
+                elif is_main and not current_assigned and i.status != "CLOSED":
+                    state = "current"
+                    current_assigned = True
                 else:
                     state = "pending"
-                enriched_ms.append({"id": mid, "label": m["label"], "reached": m["reached"], "state": state, "date": mdate, "evidence": ev})
-            # Mark the next step AFTER the highest reached step as "current" (never backwards to B1/optional skipped steps!)
-            if i.status != "CLOSED":
-                next_idx = last_reached_idx + 1
-                if 0 <= next_idx < len(enriched_ms) and enriched_ms[next_idx]["state"] == "pending":
-                    enriched_ms[next_idx]["state"] = "current"
+                ev_parts = [p for p in [m["evidence_type"], m["evidence_ref"]] if p]
+                ev_str = " · ".join(ev_parts) if ev_parts else ("Out of order evidence" if m["out_of_order"] else "Pending")
+                enriched_ms.append({
+                    **m,
+                    "state": state,
+                    "date": m["reached_on"],
+                    "evidence": ev_str,
+                })
+            cur_ms = i.milestone
 
             out_instruments.append({
                 "id": i.id,

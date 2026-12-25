@@ -177,6 +177,8 @@ def normalise_deal(
         "sfms_advised": bool(raw.get("sfms_advised")),
         "closed_reason": raw.get("closed_reason"),
         "activity_status": raw.get("activity_status"),
+        "created_by": raw.get("created_by"),
+        "checked_by": raw.get("checked_by"),
         "source_ref": raw.get("_source_ref"),
     }
 
