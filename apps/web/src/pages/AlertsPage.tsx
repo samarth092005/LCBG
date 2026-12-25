@@ -5,6 +5,7 @@ import { SessionUser } from '../components/AuthView';
 export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
   const [rows, setRows] = useState<any[]>([]);
   const [sev, setSev] = useState('ALL');
+  const [scope, setScope] = useState<'ALL' | 'INSTRUMENT' | 'BANK'>('ALL');
   const [selected, setSelected] = useState<any>(null);
   const [decision, setDecision] = useState('RELEASE');
   const [note, setNote] = useState('');
@@ -12,18 +13,33 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
   const load = () => apiFetch('/alerts', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
   useEffect(() => { load(); }, [user.email]);
 
-  const shown = sev === 'ALL' ? rows : rows.filter((a) => a.severity === sev);
+  const bySev = sev === 'ALL' ? rows : rows.filter((a) => a.severity === sev);
+  const isBankAlert = (a: any) => !a.deal_no || ['A10', 'A23', 'A24'].includes(a.rule_id);
+  const shown = scope === 'ALL' ? bySev : scope === 'BANK' ? bySev.filter(isBankAlert) : bySev.filter((a) => !isBankAlert(a));
+  const bankCount = rows.filter(isBankAlert).length;
 
   return (
     <div>
       <div className="page-head">
-        <div><h1 className="page-h1">Alerts</h1><p className="page-sub">{rows.filter((a) => a.status === 'OPEN').length} open alerts across rules A1–A24</p></div>
+        <div>
+          <h1 className="page-h1">Alerts</h1>
+          <p className="page-sub">
+            {rows.filter((a) => a.status === 'OPEN').length} open alerts across rules A1–A24 · {bankCount} bank-level
+          </p>
+        </div>
       </div>
 
-      <div className="chips">
-        {['ALL', 'CRITICAL', 'HIGH', 'MEDIUM'].map((s) => (
-          <button key={s} type="button" className={`chip ${sev === s ? 'active' : ''}`} onClick={() => setSev(s)}>{s}</button>
-        ))}
+      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+        <div className="chips" style={{ marginBottom: 0 }}>
+          {['ALL', 'CRITICAL', 'HIGH', 'MEDIUM'].map((s) => (
+            <button key={s} type="button" className={`chip ${sev === s ? 'active' : ''}`} onClick={() => setSev(s)}>{s}</button>
+          ))}
+        </div>
+        <div className="chips" style={{ marginBottom: 0 }}>
+          {([['ALL', 'All scopes'], ['INSTRUMENT', 'Instrument'], ['BANK', 'Bank-level']] as const).map(([k, lbl]) => (
+            <button key={k} type="button" className={`chip ${scope === k ? 'active' : ''}`} onClick={() => setScope(k)}>{lbl}</button>
+          ))}
+        </div>
       </div>
 
       <div className="card" style={{ padding: '0.5rem 0.75rem' }}>

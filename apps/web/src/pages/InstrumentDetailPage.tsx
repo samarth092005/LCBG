@@ -16,7 +16,7 @@ export const InstrumentDetailPage: React.FC<{
   const { id } = useParams();
   const navigate = useNavigate();
   const [inst, setInst] = useState<any>(null);
-  const [tab, setTab] = useState<'overview' | 'closure' | 'postings' | 'recon' | 'history' | 'quality'>('overview');
+  const [tab, setTab] = useState<'overview' | 'closure' | 'flows' | 'structures' | 'versions' | 'postings' | 'recon' | 'history' | 'quality'>('overview');
   const [postings, setPostings] = useState<any[] | null>(null);
   const [postingsErr, setPostingsErr] = useState('');
   const [letter, setLetter] = useState<any>(null);
@@ -106,6 +106,9 @@ export const InstrumentDetailPage: React.FC<{
         {([
           ['overview', 'Overview'],
           ['closure', `Closure (${inst.closure_items_done}/${inst.closure_items_total})`],
+          ['flows', `Flows & Money (${(inst.flows || []).length})`],
+          ['structures', `Structures & Custody`],
+          ['versions', `Versions (${(inst.versions || []).length})`],
           ['postings', 'FI Postings'],
           ['recon', `Recon & Alerts (${(inst.breaks?.length || 0) + (inst.alerts?.length || 0)})`],
           ['quality', `Data Quality (${(inst.validations || []).length})`],
@@ -234,9 +237,108 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       )}
 
+      {tab === 'flows' && (
+        <div className="card">
+          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>TRM Flows &amp; Charges</h3>
+          {(inst.flows || []).length === 0 ? <p className="card-sub">No flows recorded.</p> : (
+            <div className="m-table-wrap">
+              <table className="m-table">
+                <thead><tr><th>Flow ID</th><th>Category</th><th>Type</th><th style={{ textAlign: 'right' }}>Amount</th><th>Due Date</th><th>Posted</th></tr></thead>
+                <tbody>
+                  {(inst.flows || []).map((fl: any, idx: number) => (
+                    <tr key={idx}>
+                      <td className="mono">{fl.sap_flow_id || '—'}</td>
+                      <td><span className="pill" style={{ background: 'var(--m-accent-soft)', color: 'var(--m-accent)' }}>{fl.category}</span></td>
+                      <td className="mono">{fl.flow_type || '—'}</td>
+                      <td className="num">{fl.currency} {formatInrExact(fl.amount)}</td>
+                      <td className="mono">{fl.due_date ? formatDate(fl.due_date) : '—'}</td>
+                      <td>{fl.posted ? 'Yes' : 'Pending'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
+      {tab === 'structures' && (
+        <div className="grid-2">
+          <div className="card">
+            <h3 className="card-title" style={{ marginBottom: '0.6rem' }}>Drawings &amp; Discrepancies</h3>
+            {(inst.drawings || []).length === 0 ? <p className="card-sub">No LC drawings recorded.</p> : (inst.drawings || []).map((dr: any, idx: number) => (
+              <div key={idx} style={{ padding: '0.5rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
+                <span className="mono">#{dr.presentation_no} · {dr.bl_no || '—'}</span> · {dr.currency} {dr.amount} · Paid: {dr.paid_date ? formatDate(dr.paid_date) : 'Unpaid'} · BoE: {dr.boe_no || '—'}
+              </div>
+            ))}
+            {(inst.discrepancies || []).map((dc: any, idx: number) => (
+              <div key={`d${idx}`} style={{ padding: '0.5rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5, color: 'var(--m-rose)' }}>
+                Discrepancy #{dc.presentation_no}: {dc.discrepancies} — <strong>{dc.decision}</strong>
+              </div>
+            ))}
+          </div>
+          <div className="card">
+            <h3 className="card-title" style={{ marginBottom: '0.6rem' }}>Reductions, Relations, Shares, Transfers &amp; Custody</h3>
+            {(inst.reductions || []).map((r: any, idx: number) => (
+              <div key={`r${idx}`} style={{ padding: '0.45rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
+                Reduction due {formatDate(r.due_date)}: {formatInrExact(r.new_amount)} ({r.status})
+              </div>
+            ))}
+            {(inst.relations || []).map((rel: any, idx: number) => (
+              <div key={`rl${idx}`} style={{ padding: '0.45rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
+                Relation ({rel.direction}): <span className="mono">{rel.relation}</span> → {rel.related_deal_no}
+              </div>
+            ))}
+            {(inst.shares || []).map((sh: any, idx: number) => (
+              <div key={`sh${idx}`} style={{ padding: '0.45rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
+                Consortium share: {sh.bank_short} · {sh.share_pct}% ({sh.bank_ref_no || '—'})
+              </div>
+            ))}
+            {(inst.transfers || []).map((tf: any, idx: number) => (
+              <div key={`tf${idx}`} style={{ padding: '0.45rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
+                LC transfer to {tf.second_beneficiary} · {tf.amount} ({tf.transfer_date ? formatDate(tf.transfer_date) : '—'})
+              </div>
+            ))}
+            {(inst.custody || []).map((cl: any, idx: number) => (
+              <div key={`cl${idx}`} style={{ padding: '0.45rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
+                Custody: <strong>{cl.holder}</strong> since {formatDate(cl.since)} {cl.note ? `· ${cl.note}` : ''}
+              </div>
+            ))}
+            {![inst.reductions, inst.relations, inst.shares, inst.transfers, inst.custody].some((arr) => (arr || []).length > 0) && (
+              <p className="card-sub">No additional structures or custody entries.</p>
+            )}
+          </div>
+        </div>
+      )}
+
+      {tab === 'versions' && (
+        <div className="card">
+          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Version &amp; Amendment History</h3>
+          {(inst.versions || []).length === 0 ? <p className="card-sub">No versions recorded.</p> : (
+            <div className="m-table-wrap">
+              <table className="m-table">
+                <thead><tr><th>Version</th><th>Change</th><th>Field</th><th>Old</th><th>New</th><th>Effective</th></tr></thead>
+                <tbody>
+                  {(inst.versions || []).map((v: any, idx: number) => (
+                    <tr key={idx}>
+                      <td className="mono">v{v.version_no}</td>
+                      <td>{v.change_type}</td>
+                      <td className="mono">{v.field || '—'}</td>
+                      <td className="mono">{v.old_value || '—'}</td>
+                      <td className="mono">{v.new_value || '—'}</td>
+                      <td className="mono">{v.effective_date ? formatDate(v.effective_date) : '—'}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+      )}
+
       {tab === 'quality' && (
         <div className="card">
-          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Validation Findings (V1–V23)</h3>
+          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Validation Findings (V1–V24)</h3>
           {(inst.validations || []).length === 0 ? <p className="card-sub">No validation issues found.</p> : (
             <table className="m-table">
               <thead><tr><th>Rule</th><th>Severity</th><th>Message</th></tr></thead>

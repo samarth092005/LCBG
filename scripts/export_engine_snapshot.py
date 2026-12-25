@@ -19,10 +19,13 @@ from lcbg_engine.db.models import (
     Bank,
     BankAlias,
     BankStatement,
+    BgReductionSchedule,
+    BgShare,
     ChargeTariff,
     ClosureCheck,
     CodeMap,
     Counterparty,
+    CustodyLog,
     Document,
     EventLog,
     FiPosting,
@@ -30,6 +33,7 @@ from lcbg_engine.db.models import (
     HolidayCalendar,
     Instrument,
     InstrumentMilestone,
+    InstrumentRelation,
     InstrumentVersion,
     LcDiscrepancy,
     LcDrawing,
@@ -168,17 +172,80 @@ def main() -> None:
         for dr in s.execute(select(LcDrawing)).scalars().all():
             if dr.instrument_id:
                 drawings_by_inst.setdefault(dr.instrument_id, []).append({
+                    "presentation_no": dr.presentation_no,
                     "presentation_date": _j(dr.presentation_date),
+                    "shipment_date": _j(dr.shipment_date),
+                    "bl_no": dr.bl_no,
+                    "amount": _j(dr.amount),
+                    "currency": dr.currency,
                     "paid_date": _j(dr.paid_date),
                     "boe_no": dr.boe_no,
+                    "realised_date": _j(dr.realised_date),
                 })
 
         disc_by_inst: dict[int, list[dict]] = {}
         for dc in s.execute(select(LcDiscrepancy)).scalars().all():
             if dc.instrument_id:
                 disc_by_inst.setdefault(dc.instrument_id, []).append({
+                    "presentation_no": dc.presentation_no,
                     "decision": dc.decision,
                     "notice_date": _j(dc.notice_date),
+                    "discrepancies": dc.discrepancies,
+                    "reason": dc.reason,
+                })
+
+        transfers_by_inst: dict[int, list[dict]] = {}
+        for tf in s.execute(select(LcTransfer)).scalars().all():
+            if tf.instrument_id:
+                transfers_by_inst.setdefault(tf.instrument_id, []).append({
+                    "second_beneficiary": tf.second_beneficiary,
+                    "amount": _j(tf.amount),
+                    "transfer_date": _j(tf.transfer_date),
+                    "note": tf.note,
+                })
+
+        reductions_by_inst: dict[int, list[dict]] = {}
+        for rd in s.execute(select(BgReductionSchedule)).scalars().all():
+            if rd.instrument_id:
+                reductions_by_inst.setdefault(rd.instrument_id, []).append({
+                    "due_date": _j(rd.due_date),
+                    "milestone": rd.milestone,
+                    "new_amount": _j(rd.new_amount),
+                    "status": rd.status,
+                })
+
+        relations_by_inst: dict[int, list[dict]] = {}
+        for rel in s.execute(select(InstrumentRelation)).scalars().all():
+            if rel.from_instrument_id:
+                relations_by_inst.setdefault(rel.from_instrument_id, []).append({
+                    "direction": "OUT",
+                    "related_deal_no": inst_by_id[rel.to_instrument_id].deal_no if rel.to_instrument_id in inst_by_id else None,
+                    "relation": rel.relation,
+                })
+            if rel.to_instrument_id:
+                relations_by_inst.setdefault(rel.to_instrument_id, []).append({
+                    "direction": "IN",
+                    "related_deal_no": inst_by_id[rel.from_instrument_id].deal_no if rel.from_instrument_id in inst_by_id else None,
+                    "relation": rel.relation,
+                })
+
+        shares_by_inst: dict[int, list[dict]] = {}
+        for sh in s.execute(select(BgShare)).scalars().all():
+            if sh.instrument_id:
+                shares_by_inst.setdefault(sh.instrument_id, []).append({
+                    "bank_short": banks[sh.bank_id].short_code if sh.bank_id in banks else None,
+                    "share_pct": _j(sh.share_pct),
+                    "share_amount": _j(sh.share_amount),
+                    "bank_ref_no": sh.bank_ref_no,
+                })
+
+        custody_by_inst: dict[int, list[dict]] = {}
+        for cl in s.execute(select(CustodyLog)).scalars().all():
+            if cl.instrument_id:
+                custody_by_inst.setdefault(cl.instrument_id, []).append({
+                    "holder": cl.holder,
+                    "since": _j(cl.since),
+                    "note": cl.note,
                 })
 
         ms_by_inst: dict[int, list[dict]] = {}
@@ -282,6 +349,13 @@ def main() -> None:
                 "postings": postings_by_inst.get(i.id, []),
                 "versions": versions_by_inst.get(i.id, []),
                 "validations": vals_by_inst.get(i.id, []),
+                "drawings": drawings_by_inst.get(i.id, []),
+                "discrepancies": disc_by_inst.get(i.id, []),
+                "transfers": transfers_by_inst.get(i.id, []),
+                "reductions": reductions_by_inst.get(i.id, []),
+                "relations": relations_by_inst.get(i.id, []),
+                "shares": shares_by_inst.get(i.id, []),
+                "custody": custody_by_inst.get(i.id, []),
             })
 
         stmts = [
