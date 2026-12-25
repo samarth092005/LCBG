@@ -17,7 +17,7 @@ export const InstrumentDetailPage: React.FC<{
   const { id } = useParams();
   const navigate = useNavigate();
   const [inst, setInst] = useState<any>(null);
-  const [tab, setTab] = useState<'overview' | 'closure' | 'flows' | 'structures' | 'versions' | 'postings' | 'recon' | 'history' | 'quality'>('overview');
+  const [tab, setTab] = useState<'terms' | 'closure' | 'financials' | 'audit'>('terms');
   const [postings, setPostings] = useState<any[] | null>(null);
   const [postingsErr, setPostingsErr] = useState('');
   const [letter, setLetter] = useState<any>(null);
@@ -113,21 +113,16 @@ export const InstrumentDetailPage: React.FC<{
 
       <div className="subtabs">
         {([
-          ['overview', 'Overview'],
+          ['terms', 'Terms & Links'],
           ['closure', `Closure (${inst.closure_items_done}/${inst.closure_items_total})`],
-          ['flows', `Flows & Money (${(inst.flows || []).length})`],
-          ['structures', `Structures & Custody`],
-          ['versions', `Versions (${(inst.versions || []).length})`],
-          ['postings', 'FI Postings'],
-          ['recon', `Recon & Alerts (${(inst.breaks?.length || 0) + (inst.alerts?.length || 0)})`],
-          ['quality', `Data Quality (${(inst.validations || []).length})`],
-          ['history', `History (${inst.history?.length || 0})`],
+          ['financials', `Financials & FI (${(inst.flows || []).length})`],
+          ['audit', `Risk & Audit (${(inst.breaks?.length || 0) + (inst.alerts?.length || 0) + (inst.validations?.length || 0)})`],
         ] as const).map(([k, lbl]) => (
           <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
         ))}
       </div>
 
-      {tab === 'overview' && (
+      {tab === 'terms' && (
         <div className="grid-2">
           <div className="card">
             <h3 className="card-title" style={{ marginBottom: '0.9rem' }}>Key terms</h3>
@@ -203,55 +198,8 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       )}
 
-      {tab === 'postings' && (
-        <div className="card">
-          {postingsErr ? (
-            <div style={{ fontSize: 13, color: 'var(--m-muted)' }}>{postingsErr}</div>
-          ) : (
-            <div className="m-table-wrap">
-              <table className="m-table">
-                <thead><tr><th>FI Doc</th><th>GL</th><th style={{ textAlign: 'right' }}>Amount</th><th>Date</th><th>Reference key (internal)</th></tr></thead>
-                <tbody>
-                  {(postings || []).map((p, idx) => (
-                    <tr key={idx}>
-                      <td className="mono">{p.fi_doc_no}</td>
-                      <td className="mono">{p.gl_account}</td>
-                      <td className="num">{formatInrExact(p.amount)}</td>
-                      <td className="mono">{p.posting_date}</td>
-                      <td className="mono">{p.reference_key}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      )}
-
-      {tab === 'recon' && (
-        <div className="grid-2">
-          <div className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Reconciliation breaks</h3>
-            {(inst.breaks || []).length === 0 ? <p className="card-sub">No open breaks.</p> : inst.breaks.map((b: any) => (
-              <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
-                <span className="mono">{b.check_id} · {b.break_type}</span>
-                <span className="pill" style={{ background: 'var(--m-rose-soft)', color: 'var(--m-rose)' }}>{b.status}</span>
-              </div>
-            ))}
-          </div>
-          <div className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Alerts</h3>
-            {(inst.alerts || []).length === 0 ? <p className="card-sub">No open alerts.</p> : inst.alerts.map((a: any) => (
-              <div key={a.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
-                <span>{a.title}</span>
-                <span className="pill" style={{ background: 'var(--m-amber-soft)', color: '#b45309' }}>{a.severity}</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {tab === 'flows' && (
+      {tab === 'financials' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
         <div className="card">
           <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>TRM Flows &amp; Charges</h3>
           {(inst.flows || []).length === 0 ? <p className="card-sub">No flows recorded.</p> : (
@@ -274,10 +222,34 @@ export const InstrumentDetailPage: React.FC<{
             </div>
           )}
         </div>
+        <div className="card">
+          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>FI Postings</h3>
+          {postingsErr ? (
+            <div style={{ fontSize: 13, color: 'var(--m-muted)' }}>{postingsErr}</div>
+          ) : (
+            <div className="m-table-wrap">
+              <table className="m-table">
+                <thead><tr><th>FI Doc</th><th>GL</th><th style={{ textAlign: 'right' }}>Amount</th><th>Date</th><th>Reference key (internal)</th></tr></thead>
+                <tbody>
+                  {(postings || []).map((p, idx) => (
+                    <tr key={idx}>
+                      <td className="mono">{p.fi_doc_no}</td>
+                      <td className="mono">{p.gl_account}</td>
+                      <td className="num">{formatInrExact(p.amount)}</td>
+                      <td className="mono">{p.posting_date}</td>
+                      <td className="mono">{p.reference_key}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
+        </div>
       )}
 
-      {tab === 'structures' && (
-        <div className="grid-2">
+      {tab === 'terms' && (inst.drawings?.length > 0 || inst.discrepancies?.length > 0 || inst.reductions?.length > 0 || inst.relations?.length > 0 || inst.shares?.length > 0 || inst.transfers?.length > 0 || inst.custody?.length > 0) && (
+        <div className="grid-2" style={{ marginTop: '1rem' }}>
           <div className="card">
             <h3 className="card-title" style={{ marginBottom: '0.6rem' }}>Drawings &amp; Discrepancies</h3>
             {(inst.drawings || []).length === 0 ? <p className="card-sub">No LC drawings recorded.</p> : (inst.drawings || []).map((dr: any, idx: number) => (
@@ -325,7 +297,28 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       )}
 
-      {tab === 'versions' && (
+      {tab === 'audit' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
+        <div className="grid-2">
+          <div className="card">
+            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Reconciliation breaks</h3>
+            {(inst.breaks || []).length === 0 ? <p className="card-sub">No open breaks.</p> : inst.breaks.map((b: any) => (
+              <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
+                <span className="mono">{b.check_id} · {b.break_type}</span>
+                <span className="pill" style={{ background: 'var(--m-rose-soft)', color: 'var(--m-rose)' }}>{b.status}</span>
+              </div>
+            ))}
+          </div>
+          <div className="card">
+            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Alerts</h3>
+            {(inst.alerts || []).length === 0 ? <p className="card-sub">No open alerts.</p> : inst.alerts.map((a: any) => (
+              <div key={a.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
+                <span>{a.title}</span>
+                <span className="pill" style={{ background: 'var(--m-amber-soft)', color: '#b45309' }}>{a.severity}</span>
+              </div>
+            ))}
+          </div>
+        </div>
         <div className="card">
           <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Version &amp; Amendment History</h3>
           {(inst.versions || []).length === 0 ? <p className="card-sub">No versions recorded.</p> : (
@@ -348,9 +341,7 @@ export const InstrumentDetailPage: React.FC<{
             </div>
           )}
         </div>
-      )}
 
-      {tab === 'quality' && (
         <div className="card">
           <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Validation Findings (V1–V24)</h3>
           {(inst.validations || []).length === 0 ? <p className="card-sub">No validation issues found.</p> : (
@@ -368,10 +359,9 @@ export const InstrumentDetailPage: React.FC<{
             </table>
           )}
         </div>
-      )}
 
-      {tab === 'history' && (
         <div className="card">
+          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Audit Trail</h3>
           {(inst.history || []).length === 0 ? (
             <p className="card-sub">No portal edits recorded yet. Save a field or tick a closure item to generate an audit entry.</p>
           ) : inst.history.map((h: any) => (
@@ -383,6 +373,7 @@ export const InstrumentDetailPage: React.FC<{
               <div className="mono" style={{ fontSize: 11, color: 'var(--m-muted)', marginTop: 2 }}>{JSON.stringify(h.after)}</div>
             </div>
           ))}
+        </div>
         </div>
       )}
 
