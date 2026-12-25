@@ -76,5 +76,27 @@ services:
     depends_on:
       - api
 
+  scheduler:
+    build:
+      context: ../services/engine
+    container_name: lcbg-scheduler
+    environment:
+      DATABASE_URL: postgresql://lcbg:lcbg@db:5432/lcbg
+      DATA_DIR: /data
+      SOURCE_MODE: ${SOURCE_MODE:-excel}
+      AS_OF_DATE: ${AS_OF_DATE:-2027-03-24}
+      SMTP_HOST: mailhog
+      SMTP_PORT: 1025
+    volumes:
+      - ../data:/data
+      - ../config:/app/config:ro
+    depends_on:
+      db:
+        condition: service_healthy
+    command:
+      - sh
+      - -c
+      - "while true; do python -m lcbg_engine.cli run-pipeline --as-of $${AS_OF_DATE:-2027-03-24} --source $${SOURCE_MODE:-excel} --inbox /data/inbox/sap && python -m lcbg_engine.cli send-alerts --as-of $${AS_OF_DATE:-2027-03-24} --smtp-host mailhog --smtp-port 1025; sleep 86400; done"
+
 volumes:
   pgdata:

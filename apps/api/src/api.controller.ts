@@ -1,73 +1,182 @@
-import { Body, Controller, ForbiddenException, ConflictException, Get, Headers, NotFoundException, Param, Patch, Post, Query } from '@nestjs/common';
-import { ApiTags } from '@nestjs/swagger';
-import { DataService } from './data.service';
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiConsumes, ApiTags } from '@nestjs/swagger';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import { DataService, serializeJson } from './data.service';
 import { renderDraftLetter } from './mail/templates';
+import { REPORTS_CATALOG, ReportsService, toCsv } from './reports.service';
+import { Res } from '@nestjs/common';
+import type { Response } from 'express';
 
+const execFileAsync = promisify(execFile);
 const FINANCE_ROLES = new Set(['FINANCE', 'TREASURY_HEAD']);
+const MAX_UPLOAD_BYTES = 20 * 1024 * 1024; // 20 MB
+const STMT_ALLOWED_EXT = new Set(['.xlsx', '.xlsm', '.csv']);
+const DOC_ALLOWED_EXT = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.xlsx', '.csv']);
+const SAP_ALLOWED_EXT = new Set(['.xlsx', '.xlsm', '.csv']);
 
-const REPORTS_CATALOG = [
-  { id: 'RP-01', name: 'BG register (issued)', audience: 'Treasury, CFO' },
-  { id: 'RP-02', name: 'Received BG register', audience: 'Purchase, projects, treasury' },
-  { id: 'RP-03', name: 'LC register', audience: 'Treasury, purchase' },
-  { id: 'RP-04', name: 'Export LC register', audience: 'Sales, treasury' },
-  { id: 'RP-05', name: 'Contingent liability statement', audience: 'Finance, auditors' },
-  { id: 'RP-06', name: 'Limit utilisation', audience: 'Treasury head, CFO' },
-  { id: 'RP-07', name: 'Cost of trade finance', audience: 'CFO, finance' },
-  { id: 'RP-08', name: 'Maturity ladder', audience: 'Treasury, cash management' },
-  { id: 'RP-09', name: 'Expiry ladder', audience: 'Treasury' },
-  { id: 'RP-10', name: 'Overdue for closure', audience: 'Treasury head' },
-  { id: 'RP-11', name: 'Money released', audience: 'CFO' },
-  { id: 'RP-12', name: 'Extension and amendment log', audience: 'Treasury, audit' },
-  { id: 'RP-13', name: 'Reconciliation break log', audience: 'Finance, audit' },
-  { id: 'RP-14', name: 'Period tie-out (sign-off)', audience: 'Finance controller, auditors' },
-  { id: 'RP-15', name: 'Commission audit', audience: 'Treasury head' },
-  { id: 'RP-16', name: 'Invocation and claims', audience: 'CFO, legal' },
-  { id: 'RP-17', name: 'BG by beneficiary / concentration', audience: 'CFO' },
-  { id: 'RP-18', name: 'Data quality', audience: 'Treasury, admin' },
-  { id: 'RP-19', name: 'Bill of Entry / realisation follow-up', audience: 'Treasury, compliance' },
-  { id: 'RP-20', name: 'Audit pack (zip)', audience: 'Auditors' },
-  { id: 'RP-21', name: 'Pipeline and sync log', audience: 'Admin' },
-];
+function getDataDir(): string {
+  return process.env.DATA_DIR || path.resolve(process.cwd(), '../../data');
+}
+
+function sha256Buffer(buf: Buffer): string {
+  return crypto.createHash('sha256').update(buf).digest('hex');
+}
+
+function assertFileValid(file: any, allowedExt: Set<string>): { ext: string; sha256: string } {
+  if (!file || !file.buffer) {
+    throw new BadRequestException('File is required (multipart field "file")');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw new BadRequestException('File exceeds 20 MB limit');
+  }
+  const ext = path.extname(file.originalname || '').toLowerCase();
+  if (!allowedExt.has(ext)) {
+    throw new BadRequestException(`Unsupported file type "${ext}". Allowed: ${[...allowedExt].join(', ')}`);
+  }
+  return { ext, sha256: sha256Buffer(file.buffer) };
+}
 
 @ApiTags('Control Tower')
 @Controller()
 export class ApiController {
-  constructor(private readonly data: DataService) {}
-
-  private scopeInstruments(email?: string): any[] {
-    const user = this.data.getUser(email);
-    const all: any[] = this.data.dataset.instruments || [];
-    if (user.role === 'BUSINESS' && user.profit_centers.length > 0) {
-      return all.filter((i) => user.profit_centers.includes(i.profit_center));
-    }
-    return all;
-  }
+  constructor(
+    private readonly data: DataService,
+    private readonly reports: ReportsService,
+  ) {}
 
   @Get('dashboard/summary')
-  getDashboard(@Headers('x-dev-user') email?: string, @Query('business') business?: string) {
-    let insts = this.scopeInstruments(email);
-    if (business && business !== 'All') insts = insts.filter((i) => i.business === business);
+  async getDashboard(@Headers('x-dev-user') email?: string, @Query('business') business?: string) {
+    const user = await this.data.getUser(email);
+    const asOf = await this.data.getAsOfDate();
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const insts = await this.data.getScopedInstruments(user, business);
+      const open = insts.filter((i: any) => i.status !== 'CLOSED' && i.status !== 'DATA_ISSUE' && i.direction === 'ISSUED');
+      const bgs = open.filter((i: any) => i.kind === 'ISSUED_BG' || i.kind === 'SBLC');
+      const lcs = open.filter((i: any) => i.kind.includes('LC'));
+      const overdue = open.filter((i: any) => i.status === 'OVERDUE_FOR_CLOSURE');
+      const payDue = open.filter((i: any) => i.status === 'PAYMENT_DUE');
+      const limits: any[] = snap.bank_limits || [];
+      const totals = limits.filter((l) => l.limit_type === 'TOTAL');
+      const sumSanctioned = totals.reduce((a, b) => a + Number(b.sanctioned_inr || 0), 0);
+      const sumUsed = totals.reduce((a, b) => a + Number(b.used_inr || 0), 0);
+      const topSub = limits.filter((l) => l.limit_type !== 'TOTAL').sort((a, b) => Number(b.utilisation_pct || 0) - Number(a.utilisation_pct || 0))[0];
+      const releasedRows: any[] = snap.money_released || [];
+      const openBreaks = (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN' || b.status === 'IN_PROGRESS');
+      const statusCounts: Record<string, number> = {};
+      for (const i of insts) statusCounts[i.status] = (statusCounts[i.status] || 0) + 1;
+      const latestRun = (snap.pipeline_runs || [])[0];
+      return {
+        asOf,
+        lastSyncAt: latestRun?.finished_at || null,
+        tiles: {
+          openExposure: {
+            lcCount: lcs.length,
+            lcValueInr: lcs.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0),
+            bgCount: bgs.length,
+            bgValueInr: bgs.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0),
+          },
+          limitUsed: {
+            overallPct: sumSanctioned > 0 ? Math.round((sumUsed / sumSanctioned) * 1000) / 10 : 0,
+            topSubLimit: topSub ? { bank: topSub.bank_short, type: topSub.limit_type, pct: Number(topSub.utilisation_pct || 0) } : null,
+          },
+          overdueForClosure: {
+            count: overdue.length,
+            valueInr: overdue.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0),
+            commissionWastedInr: overdue.reduce((a: number, b: any) => a + Number(b.commission_wasted_to_date || 0), 0),
+          },
+          moneyReleasedYtd: {
+            limitInr: releasedRows.reduce((a, b) => a + Number(b.limit_freed_inr || 0), 0),
+            marginInr: releasedRows.reduce((a, b) => a + Number(b.margin_released_inr || 0), 0),
+            yearlyCommissionInr: releasedRows.reduce((a, b) => a + Number(b.yearly_commission_avoided_inr || 0), 0),
+          },
+          reconciliation: {
+            openBreaks: openBreaks.length,
+            valueInr: openBreaks.reduce((a: number, b: any) => a + Math.abs(Number(b.diff_inr || 0)), 0),
+            oldestDays: 0,
+          },
+          paymentsDue30d: {
+            count: payDue.length,
+            valueInr: payDue.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0),
+          },
+        },
+        exposureByBank: (snap.banks || []).map((b: any) => {
+          const lc = limits.find((l) => l.bank_id === b.id && l.limit_type === 'LC');
+          const bg = limits.find((l) => l.bank_id === b.id && l.limit_type === 'BG');
+          return {
+            bank: b.short_code,
+            lcUsedInr: Number(lc?.used_inr || 0),
+            bgUsedInr: Number(bg?.used_inr || 0),
+            lcLimitInr: Number(lc?.sanctioned_inr || 0),
+            bgLimitInr: Number(bg?.sanctioned_inr || 0),
+          };
+        }),
+        statusMix: Object.entries(statusCounts).map(([status, count]) => ({ status, count })).sort((a, b) => b.count - a.count),
+        todaysActions: (snap.alerts || []).filter((a: any) => a.status === 'OPEN').slice(0, 10),
+      };
+    }
+    const insts = (await this.data.getScopedInstruments(user, business)).map((i) => this.data.mapInstrument(i));
     const open = insts.filter((i) => i.status !== 'CLOSED' && i.status !== 'DATA_ISSUE' && i.direction === 'ISSUED');
     const bgs = open.filter((i) => i.kind === 'ISSUED_BG' || i.kind === 'SBLC');
     const lcs = open.filter((i) => i.kind.includes('LC'));
     const overdue = open.filter((i) => i.status === 'OVERDUE_FOR_CLOSURE');
-    const closed = insts.filter((i) => i.status === 'CLOSED');
     const payDue = open.filter((i) => i.status === 'PAYMENT_DUE');
-    const limits: any[] = this.data.dataset.bank_limits || [];
-    const totals = limits.filter((l) => l.limit_type === 'TOTAL');
-    const sumSanctioned = totals.reduce((a, b) => a + Number(b.sanctioned_inr || 0), 0);
-    const sumUsed = totals.reduce((a, b) => a + Number(b.used_inr || 0), 0);
+
+    const latestRun = await this.data.prisma.pipelineRun.findFirst({
+      where: { status: 'SUCCESS' },
+      orderBy: { finishedAt: 'desc' },
+    });
+    const latestSnapDate = await this.data.prisma.limitSnapshot.findFirst({ orderBy: { asOf: 'desc' } });
+    const limits = latestSnapDate
+      ? await this.data.prisma.limitSnapshot.findMany({ where: { asOf: latestSnapDate.asOf }, include: { bank: true } })
+      : [];
+    const totals = limits.filter((l) => l.limitType === 'TOTAL');
+    const sumSanctioned = totals.reduce((a, b) => a + Number(b.sanctionedInr || 0), 0);
+    const sumUsed = totals.reduce((a, b) => a + Number(b.usedInr || 0), 0);
     const topSub = limits
-      .filter((l) => l.limit_type !== 'TOTAL')
-      .sort((a, b) => b.utilisation_pct - a.utilisation_pct)[0];
-    const openBreaks = this.data.reconBreaks.filter((b) => b.status === 'OPEN' || b.status === 'IN_PROGRESS');
+      .filter((l) => l.limitType !== 'TOTAL')
+      .sort((a, b) => Number(b.utilisationPct || 0) - Number(a.utilisationPct || 0))[0];
+
+    const releasedRows = await this.data.prisma.moneyReleased.findMany();
+    const openBreaks = await this.data.prisma.reconBreak.findMany({
+      where: { status: { in: ['OPEN', 'IN_PROGRESS'] } },
+    });
+    const nowMs = new Date(asOf).getTime();
+    const openAlerts = await this.data.prisma.alert.findMany({
+      where: { status: 'OPEN' },
+      include: { instrument: true },
+      orderBy: [{ openedAt: 'desc' }],
+      take: 10,
+    });
+    const banks = await this.data.prisma.bank.findMany({ orderBy: { id: 'asc' } });
 
     const statusCounts: Record<string, number> = {};
     for (const i of insts) statusCounts[i.status] = (statusCounts[i.status] || 0) + 1;
 
-    return {
-      asOf: this.data.dataset.as_of,
-      lastSyncAt: `${this.data.dataset.as_of}T01:07:12+05:30`,
+    return serializeJson({
+      asOf,
+      lastSyncAt: latestRun?.finishedAt?.toISOString() || null,
       tiles: {
         openExposure: {
           lcCount: lcs.length,
@@ -77,7 +186,7 @@ export class ApiController {
         },
         limitUsed: {
           overallPct: sumSanctioned > 0 ? Math.round((sumUsed / sumSanctioned) * 1000) / 10 : 0,
-          topSubLimit: topSub ? { bank: topSub.bank_short, type: topSub.limit_type, pct: topSub.utilisation_pct } : null,
+          topSubLimit: topSub ? { bank: topSub.bank?.shortCode, type: topSub.limitType, pct: Number(topSub.utilisationPct || 0) } : null,
         },
         overdueForClosure: {
           count: overdue.length,
@@ -85,40 +194,52 @@ export class ApiController {
           commissionWastedInr: overdue.reduce((a, b) => a + Number(b.commission_wasted_to_date || 0), 0),
         },
         moneyReleasedYtd: {
-          limitInr: closed.reduce((a, b) => a + Number(b.amount_inr || 0), 0),
-          marginInr: closed.reduce((a, b) => a + Number(b.required_margin_inr || 0), 0),
-          yearlyCommissionInr: closed.reduce((a, b) => a + Number(b.amount_inr || 0) * Number(b.commission_rate || 0.012) * 1.18, 0),
+          limitInr: releasedRows.reduce((a, b) => a + Number(b.limitFreedInr || 0), 0),
+          marginInr: releasedRows.reduce((a, b) => a + Number(b.marginReleasedInr || 0), 0),
+          yearlyCommissionInr: releasedRows.reduce((a, b) => a + Number(b.yearlyCommissionAvoidedInr || 0), 0),
         },
         reconciliation: {
           openBreaks: openBreaks.length,
-          valueInr: openBreaks.reduce((a, b) => a + Math.abs(Number(b.diff_inr || 0)), 0),
-          oldestDays: openBreaks.reduce((a, b) => Math.max(a, Number(b.age_days || 0)), 0),
+          valueInr: openBreaks.reduce((a, b) => a + Math.abs(Number(b.diffInr || 0)), 0),
+          oldestDays: openBreaks.reduce(
+            (a, b) => Math.max(a, b.openedAt ? Math.max(0, Math.floor((nowMs - b.openedAt.getTime()) / 86400000)) : 0),
+            0,
+          ),
         },
         paymentsDue30d: {
           count: payDue.length,
           valueInr: payDue.reduce((a, b) => a + Number(b.amount_inr || 0), 0),
         },
       },
-      exposureByBank: (this.data.dataset.banks || []).map((b: any) => {
-        const lc = limits.find((l) => l.bank_id === b.id && l.limit_type === 'LC');
-        const bg = limits.find((l) => l.bank_id === b.id && l.limit_type === 'BG');
+      exposureByBank: banks.map((b) => {
+        const lc = limits.find((l) => l.bankId === b.id && l.limitType === 'LC');
+        const bg = limits.find((l) => l.bankId === b.id && l.limitType === 'BG');
         return {
-          bank: b.short_code,
-          lcUsedInr: lc?.used_inr || 0,
-          bgUsedInr: bg?.used_inr || 0,
-          lcLimitInr: lc?.sanctioned_inr || 0,
-          bgLimitInr: bg?.sanctioned_inr || 0,
+          bank: b.shortCode,
+          lcUsedInr: Number(lc?.usedInr || 0),
+          bgUsedInr: Number(bg?.usedInr || 0),
+          lcLimitInr: Number(lc?.sanctionedInr || 0),
+          bgLimitInr: Number(bg?.sanctionedInr || 0),
         };
       }),
       statusMix: Object.entries(statusCounts)
         .map(([status, count]) => ({ status, count }))
         .sort((a, b) => b.count - a.count),
-      todaysActions: this.data.alerts.filter((a) => a.status === 'OPEN').slice(0, 10),
-    };
+      todaysActions: openAlerts.map((a) => ({
+        id: Number(a.id),
+        rule_id: a.ruleId,
+        severity: a.severity,
+        title: a.title,
+        deal_no: a.instrument?.dealNo || null,
+        bank_ref_no: a.instrument?.bankRefNo || null,
+        status: a.status,
+        recommended_action: a.recommendedAction,
+      })),
+    });
   }
 
   @Get('instruments')
-  listInstruments(
+  async listInstruments(
     @Headers('x-dev-user') email?: string,
     @Query('status') status?: string,
     @Query('kind') kind?: string,
@@ -126,7 +247,9 @@ export class ApiController {
     @Query('q') q?: string,
     @Query('dataIssue') dataIssue?: string,
   ) {
-    let rows = this.scopeInstruments(email);
+    const user = await this.data.getUser(email);
+    const asOf = await this.data.getAsOfDate();
+    let rows = (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
     if (status) rows = rows.filter((i) => status.split(',').includes(i.status));
     if (kind) rows = rows.filter((i) => kind.split(',').includes(i.kind));
     if (bank) rows = rows.filter((i) => i.bank_short === bank);
@@ -140,104 +263,215 @@ export class ApiController {
           (i.counterparty_name || '').toLowerCase().includes(ql),
       );
     }
-    return { asOf: this.data.dataset.as_of, total: rows.length, rows };
+    return { asOf, total: rows.length, rows };
   }
 
   @Get('instruments/:id')
-  getInstrument(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
-    const inst = this.scopeInstruments(email).find((i) => String(i.id) === id || i.deal_no === id);
+  async getInstrument(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const inst = (snap.instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+      if (!inst) throw new NotFoundException('Instrument not found');
+      return {
+        ...inst,
+        versions: [],
+        closure_checks: [],
+        alerts: (snap.alerts || []).filter((a: any) => a.deal_no === inst.deal_no),
+        breaks: (snap.recon_breaks || []).filter((b: any) => b.deal_no === inst.deal_no),
+        validations: [],
+        history: (snap.event_log || []).filter((e: any) => e.entity_id === String(inst.id)),
+      };
+    }
+    const isNum = /^\d+$/.test(id);
+    const inst = await this.data.prisma.instrument.findFirst({
+      where: isNum ? { OR: [{ id: BigInt(id) }, { dealNo: id }] } : { dealNo: id },
+      include: {
+        bank: true,
+        counterparty: true,
+        links: true,
+        documents: true,
+        versions: { orderBy: { versionNo: 'desc' } },
+        closureChecks: { orderBy: { itemCode: 'asc' } },
+        alerts: { orderBy: { openedAt: 'desc' } },
+        breaks: { orderBy: { openedAt: 'desc' } },
+        validations: { orderBy: { createdAt: 'desc' } },
+      },
+    });
     if (!inst) throw new NotFoundException('Instrument not found');
-    const bank = (this.data.dataset.banks || []).find((b: any) => b.id === inst.bank_id);
-    return {
-      ...inst,
-      bank_name: bank?.name,
-      bank_swift: bank?.swift_bic,
-      alerts: this.data.alerts.filter((a) => a.deal_no === inst.deal_no),
-      breaks: this.data.reconBreaks.filter((b) => b.deal_no === inst.deal_no),
-      history: this.data.eventLog.filter((e) => e.entity_id === String(inst.id)),
-    };
+    if (user.role === 'BUSINESS' && user.profit_centers.length > 0 && inst.profitCenter && !user.profit_centers.includes(inst.profitCenter)) {
+      throw new ForbiddenException('Instrument outside your profit centre scope');
+    }
+    const history = await this.data.prisma.eventLog.findMany({
+      where: { OR: [{ instrumentId: inst.id }, { entity: 'instrument', entityId: inst.id.toString() }] },
+      orderBy: { occurredAt: 'desc' },
+    });
+    return serializeJson({
+      ...this.data.mapInstrument(inst),
+      versions: inst.versions,
+      closure_checks: inst.closureChecks,
+      alerts: inst.alerts,
+      breaks: inst.breaks,
+      validations: inst.validations,
+      history,
+    });
+  }
+
+  @Get('instruments/:id/flows')
+  async getFlows(@Param('id') id: string) {
+    const inst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(id) } });
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const flows = await this.data.prisma.flow.findMany({ where: { instrumentId: inst.id }, orderBy: { sapFlowId: 'asc' } });
+    return serializeJson({ instrumentId: id, flows });
   }
 
   @Get('instruments/:id/postings')
-  getPostings(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
-    const user = this.data.getUser(email);
+  async getPostings(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
     if (!FINANCE_ROLES.has(user.role)) {
       throw new ForbiddenException('FI postings and reference keys are restricted to FINANCE and TREASURY_HEAD');
     }
-    return {
-      instrumentId: id,
-      postings: [
-        { fi_doc_no: '510001024', fiscal_year: 2026, line_no: 1, gl_account: '460210', amount: 149589.04, currency: 'INR', tax_code: 'V1', posting_date: '2026-04-01', reference_key: `INTERNAL-${id}-001` },
-        { fi_doc_no: '510001024', fiscal_year: 2026, line_no: 2, gl_account: '130510', amount: 13463.02, currency: 'INR', tax_code: 'V1', posting_date: '2026-04-01', reference_key: `INTERNAL-${id}-002` },
-      ],
-    };
+    const postings = await this.data.prisma.fiPosting.findMany({
+      where: { instrumentId: BigInt(id) },
+      orderBy: [{ postingDate: 'asc' }, { lineNo: 'asc' }],
+    });
+    return serializeJson({ instrumentId: id, postings });
+  }
+
+  @Get('instruments/:id/history')
+  async getHistory(@Param('id') id: string) {
+    const rows = await this.data.prisma.eventLog.findMany({
+      where: { OR: [{ instrumentId: BigInt(id) }, { entity: 'instrument', entityId: id }] },
+      orderBy: { occurredAt: 'desc' },
+    });
+    return serializeJson({ instrumentId: id, history: rows });
   }
 
   @Patch('instruments/:id/portal-fields')
-  patchPortalFields(@Param('id') id: string, @Body() body: any, @Headers('x-dev-user') email?: string) {
-    const user = this.data.getUser(email);
-    const inst = (this.data.dataset.instruments || []).find((i: any) => String(i.id) === id);
-    if (!inst) throw new NotFoundException('Instrument not found');
-    const allowed = ['claim_expiry_date', 'bank_ref_no', 'contract_end_date', 'margin_fd_no', 'bg_type', 'first_demand'];
+  async patchPortalFields(@Param('id') id: string, @Body() body: any, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const existing = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(id) } });
+    if (!existing) throw new NotFoundException('Instrument not found');
+
+    const updateData: any = {};
     const before: any = {};
     const after: any = {};
-    for (const k of allowed) {
-      if (k in body) {
-        before[k] = inst[k];
-        inst[k] = body[k];
-        after[k] = body[k];
+    const map: Record<string, string> = {
+      claim_expiry_date: 'claimExpiryDate',
+      bank_ref_no: 'bankRefNo',
+      contract_end_date: 'contractEndDate',
+      margin_fd_no: 'marginFdNo',
+      bg_type: 'bgType',
+      first_demand: 'firstDemand',
+    };
+    for (const [snake, camel] of Object.entries(map)) {
+      if (snake in body) {
+        before[snake] = (existing as any)[camel];
+        const val = snake.endsWith('_date') && body[snake] ? new Date(body[snake]) : body[snake];
+        updateData[camel] = val;
+        after[snake] = body[snake];
       }
     }
-    this.data.logEvent(user, 'PORTAL_FIELD_UPDATED', 'instrument', String(inst.id), before, after);
-    return inst;
+    const updated = await this.data.prisma.instrument.update({
+      where: { id: existing.id },
+      data: updateData,
+      include: { bank: true, counterparty: true, links: true, documents: true },
+    });
+    await this.data.logEvent(user, 'PORTAL_FIELD_UPDATED', 'instrument', existing.id.toString(), before, after, existing.id);
+    return this.data.mapInstrument(updated);
   }
 
   @Get('instruments/:id/draft-letter')
-  getDraftLetter(@Param('id') id: string, @Query('type') type = 'CANCELLATION') {
-    const inst = (this.data.dataset.instruments || []).find((i: any) => String(i.id) === id);
+  async getDraftLetter(@Param('id') id: string, @Query('type') type = 'CANCELLATION') {
+    const inst = await this.data.prisma.instrument.findUnique({
+      where: { id: BigInt(id) },
+      include: { bank: true, counterparty: true },
+    });
     if (!inst) throw new NotFoundException('Instrument not found');
-    const bank = (this.data.dataset.banks || []).find((b: any) => b.id === inst.bank_id);
-    return renderDraftLetter(type, inst, bank);
+    return renderDraftLetter(type, this.data.mapInstrument(inst), inst.bank);
   }
 
   @Get('deals')
-  getDeals(@Query('ref') ref?: string) {
-    const all: any[] = this.data.dataset.instruments || [];
-    const linked = ref ? all.filter((i) => (i.links || []).some((l: string) => l.includes(ref))) : all.filter((i) => (i.links || []).some((l: string) => l.startsWith('45000')));
-    return { asOf: this.data.dataset.as_of, ref: ref || null, instruments: linked };
+  async getDeals(@Query('ref') ref?: string) {
+    const asOf = await this.data.getAsOfDate();
+    const links = await this.data.prisma.link.findMany({
+      where: ref ? { refNo: { contains: ref } } : { refNo: { startsWith: '45000' } },
+      include: { instrument: { include: { bank: true, counterparty: true, links: true, documents: true } } },
+    });
+    const seen = new Set<string>();
+    const instruments: any[] = [];
+    for (const l of links) {
+      if (l.instrument && !seen.has(l.instrument.id.toString())) {
+        seen.add(l.instrument.id.toString());
+        instruments.push(this.data.mapInstrument(l.instrument));
+      }
+    }
+    return { asOf, ref: ref || null, instruments };
   }
 
   @Get('limits')
-  getLimits() {
-    return { asOf: this.data.dataset.as_of, banks: this.data.dataset.banks, limits: this.data.dataset.bank_limits };
+  async getLimits() {
+    const asOf = await this.data.getAsOfDate();
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      return { asOf, banks: snap.banks || [], limits: snap.bank_limits || [] };
+    }
+    const banks = await this.data.prisma.bank.findMany({ orderBy: { id: 'asc' } });
+    const latestSnap = await this.data.prisma.limitSnapshot.findFirst({ orderBy: { asOf: 'desc' } });
+    const snaps = latestSnap
+      ? await this.data.prisma.limitSnapshot.findMany({ where: { asOf: latestSnap.asOf }, include: { bank: true } })
+      : [];
+    return serializeJson({
+      asOf,
+      banks: banks.map((b) => ({ id: Number(b.id), short_code: b.shortCode, name: b.name })),
+      limits: snaps.map((s) => ({
+        bank_id: Number(s.bankId),
+        bank_short: s.bank?.shortCode,
+        limit_type: s.limitType,
+        sanctioned_inr: Number(s.sanctionedInr || 0),
+        used_inr: Number(s.usedInr || 0),
+        headroom_inr: Number(s.headroomInr || 0),
+        utilisation_pct: Number(s.utilisationPct || 0),
+      })),
+    });
   }
 
   @Post('limits/what-if')
-  whatIf(@Body() body: { bankId: number; type: 'LC' | 'BG'; amountInr: number }) {
-    const limits: any[] = this.data.dataset.bank_limits || [];
-    const sub = limits.find((l) => l.bank_id === Number(body.bankId) && l.limit_type === body.type);
-    const tot = limits.find((l) => l.bank_id === Number(body.bankId) && l.limit_type === 'TOTAL');
+  async whatIf(@Body() body: { bankId: number; type: 'LC' | 'BG'; amountInr: number }) {
+    const latestSnap = await this.data.prisma.limitSnapshot.findFirst({ orderBy: { asOf: 'desc' } });
+    const snaps = latestSnap
+      ? await this.data.prisma.limitSnapshot.findMany({ where: { asOf: latestSnap.asOf }, include: { bank: true } })
+      : [];
+    const bid = BigInt(body.bankId);
+    const sub = snaps.find((l) => l.bankId === bid && l.limitType === body.type);
+    const tot = snaps.find((l) => l.bankId === bid && l.limitType === 'TOTAL');
     const req = Number(body.amountInr || 0);
-    const subHead = Number(sub?.headroom_inr || 0);
-    const totHead = Number(tot?.headroom_inr || 0);
+    const subHead = Number(sub?.headroomInr || 0);
+    const totHead = Number(tot?.headroomInr || 0);
     const pass = subHead >= req && totHead >= req;
-    const closable = (this.data.dataset.instruments || []).filter(
-      (i: any) => i.bank_id === Number(body.bankId) && (i.status === 'OVERDUE_FOR_CLOSURE' || i.status === 'READY_TO_CLOSE'),
-    );
     const suggestions: any[] = [];
-    if (!pass && closable.length > 0) {
-      suggestions.push({
-        kind: 'CLOSE_OVERDUE',
-        freesInr: closable.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0),
-        instruments: closable.map((c: any) => ({ deal_no: c.deal_no, bank_ref_no: c.bank_ref_no, amount_inr: c.amount_inr, status: c.status })),
-      });
-    }
     if (!pass) {
-      for (const b of this.data.dataset.banks || []) {
-        if (b.id === Number(body.bankId)) continue;
-        const oSub = limits.find((l) => l.bank_id === b.id && l.limit_type === body.type);
-        if (Number(oSub?.headroom_inr || 0) >= req) {
-          suggestions.push({ kind: 'OTHER_BANK', bank: b.short_code, headroomInr: oSub.headroom_inr });
+      const closable = await this.data.prisma.instrument.findMany({
+        where: { bankId: bid, status: { in: ['OVERDUE_FOR_CLOSURE', 'READY_TO_CLOSE'] } },
+      });
+      if (closable.length > 0) {
+        suggestions.push({
+          kind: 'CLOSE_OVERDUE',
+          freesInr: closable.reduce((a, b) => a + Number(b.amountInr || 0), 0),
+          instruments: closable.map((c) => ({
+            deal_no: c.dealNo,
+            bank_ref_no: c.bankRefNo,
+            amount_inr: Number(c.amountInr || 0),
+            status: c.status,
+          })),
+        });
+      }
+      const otherBanks = await this.data.prisma.bank.findMany({ where: { id: { not: bid } } });
+      for (const b of otherBanks) {
+        const oSub = snaps.find((l) => l.bankId === b.id && l.limitType === body.type);
+        const oTot = snaps.find((l) => l.bankId === b.id && l.limitType === 'TOTAL');
+        if (Number(oSub?.headroomInr || 0) >= req && Number(oTot?.headroomInr || 0) >= req) {
+          suggestions.push({ kind: 'OTHER_BANK', bank: b.shortCode, headroomInr: Math.min(Number(oSub?.headroomInr || 0), Number(oTot?.headroomInr || 0)) });
         }
       }
     }
@@ -245,116 +479,548 @@ export class ApiController {
   }
 
   @Get('recon/summary')
-  getReconSummary() {
-    const open = this.data.reconBreaks.filter((b) => b.status === 'OPEN' || b.status === 'IN_PROGRESS');
-    return { asOf: this.data.dataset.as_of, totalBreaks: this.data.reconBreaks.length, openBreaks: open.length, statements: this.data.dataset.statements?.length || 0 };
+  async getReconSummary() {
+    const asOf = await this.data.getAsOfDate();
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const all = snap.recon_breaks || [];
+      return {
+        asOf,
+        totalBreaks: all.length,
+        openBreaks: all.filter((b: any) => b.status === 'OPEN' || b.status === 'IN_PROGRESS').length,
+        statements: snap.statements || 0,
+      };
+    }
+    const totalBreaks = await this.data.prisma.reconBreak.count();
+    const openBreaks = await this.data.prisma.reconBreak.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } });
+    const statements = await this.data.prisma.bankStatement.count();
+    return { asOf, totalBreaks, openBreaks, statements };
   }
 
   @Get('recon/breaks')
-  getBreaks() {
-    return { asOf: this.data.dataset.as_of, rows: this.data.reconBreaks };
+  async getBreaks() {
+    const asOf = await this.data.getAsOfDate();
+    if (this.data.useSnapshot) {
+      return { asOf, rows: this.data.getSnapshot().recon_breaks || [] };
+    }
+    const rows = await this.data.prisma.reconBreak.findMany({
+      include: { bank: true, instrument: true, owner: true },
+      orderBy: [{ openedAt: 'desc' }],
+    });
+    const nowMs = new Date(asOf).getTime();
+    return serializeJson({
+      asOf,
+      rows: rows.map((b) => ({
+        id: Number(b.id),
+        check_id: b.checkId,
+        break_type: b.breakType,
+        bank: b.bank?.shortCode || 'FI',
+        deal_no: b.instrument?.dealNo || null,
+        bank_ref_no: b.instrument?.bankRefNo || null,
+        field: b.field,
+        sap_value: b.sapValue,
+        bank_value: b.bankValue,
+        diff_inr: Number(b.diffInr || 0),
+        age_days: b.openedAt ? Math.max(0, Math.floor((nowMs - b.openedAt.getTime()) / 86400000)) : 0,
+        status: b.status,
+        owner: b.owner?.name || null,
+        note: b.note,
+        accepted_reason: b.acceptedReason,
+      })),
+    });
   }
 
   @Post('recon/breaks/:id/note')
-  noteBreak(@Param('id') id: string, @Body() body: { note: string }, @Headers('x-dev-user') email?: string) {
-    const user = this.data.getUser(email);
-    const brk = this.data.reconBreaks.find((b) => String(b.id) === id);
+  async noteBreak(@Param('id') id: string, @Body() body: { note: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const brk = await this.data.prisma.reconBreak.findUnique({ where: { id: BigInt(id) } });
     if (!brk) throw new NotFoundException('Break not found');
-    brk.note = body.note;
-    brk.status = 'IN_PROGRESS';
-    this.data.logEvent(user, 'BREAK_NOTE', 'recon_break', id, null, { note: body.note });
-    return brk;
+    const updated = await this.data.prisma.reconBreak.update({
+      where: { id: brk.id },
+      data: { note: body.note, status: 'IN_PROGRESS' },
+    });
+    await this.data.logEvent(user, 'BREAK_NOTE', 'recon_break', id, { note: brk.note }, { note: body.note }, brk.instrumentId);
+    return serializeJson(updated);
   }
 
   @Post('recon/breaks/:id/accept')
-  acceptBreak(@Param('id') id: string, @Body() body: { reason: string }, @Headers('x-dev-user') email?: string) {
-    const user = this.data.getUser(email);
+  async acceptBreak(@Param('id') id: string, @Body() body: { reason: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
     if (!FINANCE_ROLES.has(user.role)) throw new ForbiddenException('Only FINANCE or TREASURY_HEAD can accept breaks');
-    const brk = this.data.reconBreaks.find((b) => String(b.id) === id);
+    const brk = await this.data.prisma.reconBreak.findUnique({ where: { id: BigInt(id) } });
     if (!brk) throw new NotFoundException('Break not found');
-    brk.accepted_reason = body.reason;
-    brk.status = 'ACCEPTED';
-    this.data.logEvent(user, 'BREAK_ACCEPTED', 'recon_break', id, null, { reason: body.reason });
-    return brk;
+    const updated = await this.data.prisma.reconBreak.update({
+      where: { id: brk.id },
+      data: { acceptedReason: body.reason, status: 'ACCEPTED', closedAt: new Date() },
+    });
+    await this.data.logEvent(user, 'BREAK_ACCEPTED', 'recon_break', id, { status: brk.status }, { status: 'ACCEPTED', reason: body.reason }, brk.instrumentId);
+    return serializeJson(updated);
   }
 
   @Get('recon/signoffs')
-  getSignoffs() {
-    return { rows: this.data.signoffs };
+  async getSignoffs() {
+    const rows = await this.data.prisma.periodSignoff.findMany({ orderBy: { signedAt: 'desc' } });
+    return serializeJson({ rows });
   }
 
   @Post('recon/signoffs')
-  createSignoff(@Body() body: { period: string }, @Headers('x-dev-user') email?: string) {
-    const user = this.data.getUser(email);
-    const maxInr = Number(this.data.settings.signoff_max_open_break_inr || 100000);
-    const blocking = this.data.reconBreaks.filter((b) => b.status === 'OPEN' && Math.abs(Number(b.diff_inr || 0)) > maxInr);
+  async createSignoff(@Body() body: { period: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const settings = await this.data.getSettingsMap();
+    const maxInr = Number(settings.signoff_max_open_break_inr || 100000);
+    const openBreaks = await this.data.prisma.reconBreak.findMany({ where: { status: 'OPEN' } });
+    const blocking = openBreaks.filter((b) => Math.abs(Number(b.diffInr || 0)) > maxInr);
     if (blocking.length > 0) {
-      throw new ConflictException(`Cannot sign off ${body.period}: ${blocking.length} open break(s) exceed Rs 1 lakh`);
+      throw new ConflictException(`Cannot sign off ${body.period}: ${blocking.length} open break(s) exceed Rs ${maxInr}`);
     }
-    const row = { id: this.data.signoffs.length + 1, period: body.period, signed_by: user.name, signed_at: new Date().toISOString(), open_breaks: 0 };
-    this.data.signoffs.push(row);
-    this.data.logEvent(user, 'PERIOD_SIGNOFF', 'period_signoff', body.period, null, row);
-    return row;
+    const row = await this.data.prisma.periodSignoff.create({
+      data: {
+        period: body.period,
+        openBreaks: openBreaks.length,
+        signedBy: user.id ? BigInt(user.id) : null,
+      },
+    });
+    await this.data.logEvent(user, 'PERIOD_SIGNOFF', 'period_signoff', body.period, null, serializeJson(row));
+    return serializeJson(row);
   }
 
   @Get('closure')
-  getClosure(@Query('view') view = 'overdue') {
-    const all: any[] = this.data.dataset.instruments || [];
+  async getClosure(@Query('view') view = 'overdue') {
+    const asOf = await this.data.getAsOfDate();
     const filterMap: Record<string, string> = { overdue: 'OVERDUE_FOR_CLOSURE', ready: 'READY_TO_CLOSE', closed: 'CLOSED' };
     const status = filterMap[view] || 'OVERDUE_FOR_CLOSURE';
-    const rows = all.filter((i) => i.status === status).sort((a, b) => (b.commission_wasted_to_date || 0) - (a.commission_wasted_to_date || 0));
-    return { asOf: this.data.dataset.as_of, view, rows };
+    if (this.data.useSnapshot) {
+      const rows = (this.data.getSnapshot().instruments || [])
+        .filter((i: any) => i.status === status)
+        .sort((a: any, b: any) => (b.commission_wasted_to_date || 0) - (a.commission_wasted_to_date || 0));
+      return { asOf, view, rows };
+    }
+    const rows = await this.data.prisma.instrument.findMany({
+      where: { status },
+      include: { bank: true, counterparty: true, links: true, documents: true },
+      orderBy: { commissionWastedToDate: 'desc' },
+    });
+    return { asOf, view, rows: rows.map((i) => this.data.mapInstrument(i)) };
+  }
+
+  @Get('closure/money-released')
+  async getMoneyReleased() {
+    const rows = await this.data.prisma.moneyReleased.findMany({
+      include: { bank: true, instrument: true },
+      orderBy: { closedOn: 'desc' },
+    });
+    return serializeJson({ rows });
   }
 
   @Get('alerts')
-  getAlerts() {
-    return { asOf: this.data.dataset.as_of, rows: this.data.alerts };
+  async getAlerts() {
+    const asOf = await this.data.getAsOfDate();
+    if (this.data.useSnapshot) {
+      return { asOf, rows: this.data.getSnapshot().alerts || [] };
+    }
+    const rows = await this.data.prisma.alert.findMany({
+      include: { instrument: { include: { counterparty: true } }, owner: true },
+      orderBy: [{ openedAt: 'desc' }],
+    });
+    return serializeJson({
+      asOf,
+      rows: rows.map((a) => ({
+        id: Number(a.id),
+        rule_id: a.ruleId,
+        severity: a.severity,
+        title: a.title,
+        detail: a.detail,
+        deal_no: a.instrument?.dealNo || null,
+        bank_ref_no: a.instrument?.bankRefNo || null,
+        counterparty: a.instrument?.counterparty?.legalName || null,
+        amount_inr: a.instrument?.amountInr ? Number(a.instrument.amountInr) : null,
+        due_date: a.dueDate ? a.dueDate.toISOString().slice(0, 10) : null,
+        owner: a.owner?.name || null,
+        status: a.status,
+        recommended_action: a.recommendedAction,
+        decision: a.decision,
+        decision_note: a.decisionNote,
+      })),
+    });
   }
 
   @Post('alerts/:id/decision')
-  decideAlert(@Param('id') id: string, @Body() body: { decision: string; note: string }, @Headers('x-dev-user') email?: string) {
-    const user = this.data.getUser(email);
-    const alert = this.data.alerts.find((a) => String(a.id) === id);
+  async decideAlert(@Param('id') id: string, @Body() body: { decision: string; note: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const alert = await this.data.prisma.alert.findUnique({ where: { id: BigInt(id) } });
     if (!alert) throw new NotFoundException('Alert not found');
-    alert.decision = body.decision;
-    alert.decision_note = body.note;
-    alert.status = 'ACTIONED';
-    this.data.logEvent(user, 'ALERT_DECISION', 'alert', id, null, body);
-    return alert;
+    const updated = await this.data.prisma.alert.update({
+      where: { id: alert.id },
+      data: {
+        decision: body.decision,
+        decisionNote: body.note,
+        status: 'ACTIONED',
+        decidedBy: user.id ? BigInt(user.id) : null,
+        decidedAt: new Date(),
+      },
+    });
+    await this.data.logEvent(user, 'ALERT_DECISION', 'alert', id, { status: alert.status }, body, alert.instrumentId);
+    return serializeJson(updated);
+  }
+
+  // ===== Uploads (Issue #23) =====
+
+  @Post('uploads/bank-statement')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_BYTES } }))
+  async uploadBankStatement(
+    @UploadedFile() file: any,
+    @Body('bank') bankShort?: string,
+    @Body('statement_date') stmtDate?: string,
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    const { sha256 } = assertFileValid(file, STMT_ALLOWED_EXT);
+    const dup = await this.data.prisma.bankStatement.findFirst({ where: { sha256 } });
+    if (dup) throw new ConflictException('Duplicate bank statement (identical SHA-256 already uploaded)');
+
+    const dir = path.join(getDataDir(), 'inbox', 'sap', 'bank_statements');
+    fs.mkdirSync(dir, { recursive: true });
+    const safeName = path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_');
+    const targetPath = path.join(dir, safeName);
+    fs.writeFileSync(targetPath, file.buffer);
+
+    const bank = bankShort
+      ? await this.data.prisma.bank.findFirst({ where: { shortCode: bankShort.toUpperCase() } })
+      : null;
+
+    const record = await this.data.prisma.bankStatement.create({
+      data: {
+        bankId: bank?.id ?? null,
+        statementDate: stmtDate ? new Date(stmtDate) : new Date(),
+        fileName: safeName,
+        sha256,
+        uploadedBy: user.id ? BigInt(user.id) : null,
+        status: 'UPLOADED',
+      },
+    });
+    await this.data.logEvent(user, 'STATEMENT_UPLOADED', 'bank_statement', record.id.toString(), null, { fileName: safeName, sha256 });
+    return serializeJson({ id: Number(record.id), fileName: safeName, sha256, status: record.status });
+  }
+
+  @Post('uploads/document')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_BYTES } }))
+  async uploadDocument(
+    @UploadedFile() file: any,
+    @Body('instrument_id') instrumentId?: string,
+    @Body('doc_type') docType = 'OTHER',
+    @Body('doc_date') docDate?: string,
+    @Body('note') note?: string,
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    const { sha256 } = assertFileValid(file, DOC_ALLOWED_EXT);
+    if (!instrumentId) throw new BadRequestException('instrument_id is required');
+    const inst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(instrumentId) } });
+    if (!inst) throw new NotFoundException('Instrument not found');
+
+    const dup = await this.data.prisma.document.findFirst({ where: { instrumentId: inst.id, sha256 } });
+    if (dup) throw new ConflictException('Duplicate document (identical SHA-256 already attached to instrument)');
+
+    const dir = path.join(getDataDir(), 'inbox', 'sap', 'documents');
+    fs.mkdirSync(dir, { recursive: true });
+    const safeName = `${inst.dealNo}_${docType}_${path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+    const targetPath = path.join(dir, safeName);
+    fs.writeFileSync(targetPath, file.buffer);
+
+    const record = await this.data.prisma.document.create({
+      data: {
+        instrumentId: inst.id,
+        docType,
+        docDate: docDate ? new Date(docDate) : new Date(),
+        fileName: safeName,
+        filePath: targetPath,
+        sha256,
+        mimeType: file.mimetype,
+        sizeBytes: BigInt(file.size),
+        uploadedBy: user.id ? BigInt(user.id) : null,
+        note: note || null,
+      },
+    });
+    await this.data.logEvent(user, 'DOCUMENT_UPLOADED', 'document', record.id.toString(), null, { instrumentId, docType, fileName: safeName, sha256 }, inst.id);
+    return serializeJson({ id: Number(record.id), instrumentId, docType, fileName: safeName, sha256 });
+  }
+
+  @Post('uploads/sap-export')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_BYTES } }))
+  async uploadSapExport(@UploadedFile() file: any, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const { sha256 } = assertFileValid(file, SAP_ALLOWED_EXT);
+    const dir = path.join(getDataDir(), 'inbox', 'sap');
+    fs.mkdirSync(dir, { recursive: true });
+    const safeName = path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_');
+    fs.writeFileSync(path.join(dir, safeName), file.buffer);
+    await this.data.logEvent(user, 'SAP_EXPORT_UPLOADED', 'upload', safeName, null, { fileName: safeName, sha256 });
+    return { fileName: safeName, sha256, status: 'SAVED_FOR_NEXT_RUN' };
   }
 
   @Get('reports')
-  listReports() {
-    return { asOf: this.data.dataset.as_of, catalog: REPORTS_CATALOG };
+  async listReports() {
+    const asOf = await this.data.getAsOfDate();
+    return { asOf, catalog: REPORTS_CATALOG };
+  }
+
+  @Get('reports/:id')
+  async getReport(
+    @Param('id') id: string,
+    @Query('format') format = 'json',
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const report = await this.reports.generate(id);
+    if (format === 'csv' || format === 'xlsx') {
+      res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+      res.setHeader('Content-Disposition', `attachment; filename="${report.id.toLowerCase()}.csv"`);
+      return toCsv(report.columns, report.rows);
+    }
+    return report;
+  }
+
+  @Get('instruments/export.csv')
+  async exportInstrumentsCsv(
+    @Headers('x-dev-user') email: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const user = await this.data.getUser(email);
+    const rows = (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
+    const cols = ['deal_no', 'bank_ref_no', 'kind', 'bank_short', 'counterparty_name', 'currency', 'amount', 'amount_inr', 'end_date', 'claim_expiry_date', 'status'];
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="instruments.csv"');
+    return toCsv(cols, rows);
+  }
+
+  @Get('instruments/:id/closure-checks')
+  async getClosureChecks(@Param('id') id: string) {
+    const rows = await this.data.prisma.closureCheck.findMany({
+      where: { instrumentId: BigInt(id) },
+      orderBy: { itemCode: 'asc' },
+    });
+    return serializeJson({ rows });
+  }
+
+  @Post('instruments/:id/closure-checks/:code')
+  async toggleClosureCheck(
+    @Param('id') id: string,
+    @Param('code') code: string,
+    @Body() body: { done: boolean },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    const updated = await this.data.prisma.closureCheck.update({
+      where: { instrumentId_itemCode: { instrumentId: BigInt(id), itemCode: code } },
+      data: { done: Boolean(body.done), doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
+    });
+    await this.data.logEvent(user, 'CLOSURE_CHECK_UPDATED', 'closure_check', `${id}:${code}`, null, { done: body.done }, BigInt(id));
+    return serializeJson(updated);
+  }
+
+  @Get('instruments/:id/custody')
+  async getCustody(@Param('id') id: string) {
+    const rows = await this.data.prisma.custodyLog.findMany({ where: { instrumentId: BigInt(id) }, orderBy: { since: 'desc' } });
+    return serializeJson({ rows });
+  }
+
+  @Post('instruments/:id/custody')
+  async addCustody(
+    @Param('id') id: string,
+    @Body() body: { holder: string; since?: string; note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    const row = await this.data.prisma.custodyLog.create({
+      data: {
+        instrumentId: BigInt(id),
+        holder: body.holder,
+        since: body.since ? new Date(body.since) : new Date(),
+        note: body.note || null,
+        recordedBy: user.id ? BigInt(user.id) : null,
+      },
+    });
+    await this.data.logEvent(user, 'CUSTODY_RECORDED', 'custody_log', row.id.toString(), null, body, BigInt(id));
+    return serializeJson(row);
+  }
+
+  @Get('instruments/:id/drawings')
+  async getDrawings(@Param('id') id: string) {
+    const rows = await this.data.prisma.lcDrawing.findMany({ where: { instrumentId: BigInt(id) }, orderBy: { presentationNo: 'asc' } });
+    return serializeJson({ rows });
+  }
+
+  @Get('instruments/:id/relations')
+  async getRelations(@Param('id') id: string) {
+    const iid = BigInt(id);
+    const rows = await this.data.prisma.instrumentRelation.findMany({
+      where: { OR: [{ fromInstrumentId: iid }, { toInstrumentId: iid }] },
+    });
+    return serializeJson({ rows });
+  }
+
+  @Get('instruments/:id/reductions')
+  async getReductions(@Param('id') id: string) {
+    const rows = await this.data.prisma.bgReductionSchedule.findMany({ where: { instrumentId: BigInt(id) }, orderBy: { dueDate: 'asc' } });
+    return serializeJson({ rows });
+  }
+
+  @Get('instruments/:id/shares')
+  async getShares(@Param('id') id: string) {
+    const rows = await this.data.prisma.bgShare.findMany({ where: { instrumentId: BigInt(id) }, include: { bank: true } });
+    return serializeJson({ rows });
+  }
+
+  @Get('instruments/:id/transfers')
+  async getTransfers(@Param('id') id: string) {
+    const rows = await this.data.prisma.lcTransfer.findMany({ where: { instrumentId: BigInt(id) } });
+    return serializeJson({ rows });
+  }
+
+  @Post('recon/run')
+  async triggerReconcile(@Body() body: { as_of?: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const asOf = body.as_of || (await this.data.getAsOfDate());
+    const enginePath = path.resolve(process.cwd(), '../../services/engine');
+    const { stdout } = await execFileAsync(
+      'python',
+      ['-m', 'lcbg_engine.cli', 'reconcile', '--as-of', asOf],
+      { env: { ...process.env, PYTHONPATH: enginePath }, timeout: 120000 },
+    );
+    await this.data.logEvent(user, 'RECON_TRIGGERED', 'recon', asOf, null, {});
+    return JSON.parse(stdout);
+  }
+
+  @Get('facility-limits')
+  async listFacilityLimits() {
+    const rows = await this.data.prisma.facilityLimit.findMany({ include: { bank: true }, orderBy: [{ bankId: 'asc' }, { limitType: 'asc' }] });
+    return serializeJson({ rows });
+  }
+
+  @Post('facility-limits')
+  async upsertFacilityLimit(@Body() body: any, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    if (!FINANCE_ROLES.has(user.role) && user.role !== 'ADMIN') {
+      throw new ForbiddenException('Only FINANCE, TREASURY_HEAD, or ADMIN can edit facility limits');
+    }
+    const row = await this.data.prisma.facilityLimit.create({
+      data: {
+        bankId: BigInt(body.bank_id),
+        limitType: body.limit_type,
+        sanctionedInr: body.sanctioned_inr,
+        interchangeable: Boolean(body.interchangeable),
+        marginPct: body.margin_pct ?? null,
+        commissionRate: body.commission_rate ?? null,
+        validFrom: body.valid_from ? new Date(body.valid_from) : new Date(),
+        validTo: body.valid_to ? new Date(body.valid_to) : null,
+        sanctionRef: body.sanction_ref || null,
+        updatedBy: user.email,
+      },
+    });
+    await this.data.logEvent(user, 'FACILITY_LIMIT_CREATED', 'facility_limit', row.id.toString(), null, body);
+    return serializeJson(row);
+  }
+
+  @Get('metrics/trend')
+  async getMetricsTrend() {
+    const rows = await this.data.prisma.dailyExposureSnapshot.findMany({ orderBy: { asOf: 'asc' } });
+    return serializeJson({ rows });
+  }
+
+  @Get('admin/code-map')
+  async getCodeMap() {
+    const rows = await this.data.prisma.codeMap.findMany({ orderBy: [{ field: 'asc' }, { code: 'asc' }] });
+    return serializeJson({ rows });
+  }
+
+  @Get('admin/holidays')
+  async getHolidays() {
+    const rows = await this.data.prisma.holidayCalendar.findMany({ orderBy: { holidayDate: 'asc' } });
+    return serializeJson({ rows });
+  }
+
+  @Get('admin/tariffs')
+  async getTariffs() {
+    const rows = await this.data.prisma.chargeTariff.findMany({ include: { bank: true } });
+    return serializeJson({ rows });
+  }
+
+  @Get('admin/bank-aliases')
+  async getBankAliases() {
+    const rows = await this.data.prisma.bankAlias.findMany({ include: { bank: true } });
+    return serializeJson({ rows });
   }
 
   @Get('admin/users')
-  getUsers() {
-    return { rows: this.data.dataset.users || [] };
+  async getUsers() {
+    if (this.data.useSnapshot) {
+      return { rows: this.data.getSnapshot().users || [] };
+    }
+    const rows = await this.data.prisma.appUser.findMany({ orderBy: { id: 'asc' } });
+    return serializeJson({ rows });
   }
 
   @Get('admin/settings')
-  getSettings() {
-    return this.data.settings;
+  async getSettings() {
+    return this.data.getSettingsMap();
+  }
+
+  @Put('admin/settings/:key')
+  async updateSetting(@Param('key') key: string, @Body() body: { value: any }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const prev = await this.data.prisma.setting.findUnique({ where: { key } });
+    const row = await this.data.prisma.setting.upsert({
+      where: { key },
+      update: { value: body.value, updatedBy: user.email, updatedAt: new Date() },
+      create: { key, value: body.value, updatedBy: user.email },
+    });
+    await this.data.logEvent(user, 'SETTING_UPDATED', 'setting', key, prev?.value, body.value);
+    return row;
   }
 
   @Get('admin/runs')
-  getRuns() {
-    return {
-      rows: [
-        { id: 1, as_of: this.data.dataset.as_of, source_mode: 'dummy', status: 'SUCCESS', rows_loaded: (this.data.dataset.instruments || []).length, finished_at: `${this.data.dataset.as_of}T01:07:12+05:30` },
-      ],
-    };
+  async getRuns() {
+    if (this.data.useSnapshot) {
+      return { rows: this.data.getSnapshot().pipeline_runs || [] };
+    }
+    const rows = await this.data.prisma.pipelineRun.findMany({ orderBy: { startedAt: 'desc' }, take: 50 });
+    return serializeJson({
+      rows: rows.map((r) => ({
+        id: Number(r.id),
+        as_of: r.asOf.toISOString().slice(0, 10),
+        source_mode: r.sourceMode,
+        status: r.status,
+        stats: r.stats,
+        error: r.error,
+        started_at: r.startedAt.toISOString(),
+        finished_at: r.finishedAt?.toISOString() || null,
+      })),
+    });
+  }
+
+  @Post('pipeline/run')
+  async triggerPipeline(@Body() body: { as_of?: string; source?: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const asOf = body.as_of || (await this.data.getAsOfDate());
+    const source = body.source === 'odata' ? 'odata' : 'excel';
+    const enginePath = path.resolve(process.cwd(), '../../services/engine');
+    const inboxDir = path.join(getDataDir(), 'inbox', 'sap');
+    const { stdout } = await execFileAsync(
+      'python',
+      ['-m', 'lcbg_engine.cli', 'run-pipeline', '--as-of', asOf, '--source', source, '--inbox', inboxDir],
+      { env: { ...process.env, PYTHONPATH: enginePath }, timeout: 120000 },
+    );
+    await this.data.logEvent(user, 'PIPELINE_TRIGGERED', 'pipeline', asOf, null, { source });
+    return JSON.parse(stdout);
   }
 
   @Get('agents/proposals')
-  getProposals() {
-    return {
-      enabled: this.data.settings.agents_enabled,
-      rows: [
-        { id: 1, agent: 'DOCUMENT', proposal_type: 'EXTRACTED_FIELDS', instrument: 'HDFC-BG-2026-0118', confidence: 0.88, guardrail_result: { overall: 'PASS' }, status: 'PENDING' },
-      ],
-    };
+  async getProposals() {
+    const settings = await this.data.getSettingsMap();
+    const rows = await this.data.prisma.agentProposal.findMany({ orderBy: { createdAt: 'desc' }, take: 50 });
+    return serializeJson({ enabled: Boolean(settings.agents_enabled), rows });
   }
 
   @Post('agents/ask')

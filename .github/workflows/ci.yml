@@ -1,0 +1,41 @@
+name: LCBG CI
+
+on:
+  push:
+    branches: [main, test-01]
+  pull_request:
+
+jobs:
+  engine:
+    name: Engine Tests (Python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install engine dependencies
+        run: pip install -e services/engine
+      - name: Run engine, pipeline, scenario & OData tests
+        env:
+          PYTHONPATH: services/engine
+        run: python -m unittest discover -s services/engine/tests -v
+
+  api-and-web:
+    name: API & Web Build + Tests (Node)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - run: npm ci
+      - name: Generate Prisma client
+        run: npm --workspace apps/api run prisma:generate
+      - name: Build API
+        run: npm --workspace apps/api run build
+      - name: Run API tests
+        run: npm --workspace apps/api test
+      - name: Build Web
+        run: npm --workspace apps/web run build

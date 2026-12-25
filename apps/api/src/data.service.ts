@@ -1,8 +1,10 @@
 import { Injectable } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
+import { PrismaService } from './prisma.service';
 
 export interface DevUser {
+  id?: string;
   email: string;
   name: string;
   role: 'CFO' | 'TREASURY_HEAD' | 'TREASURY' | 'FINANCE' | 'BUSINESS' | 'VIEWER' | 'ADMIN';
@@ -10,157 +12,231 @@ export interface DevUser {
   profit_centers: string[];
 }
 
+export function serializeJson<T>(value: T): T {
+  return JSON.parse(
+    JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)),
+  );
+}
+
 @Injectable()
 export class DataService {
-  readonly dataset: any;
-  readonly eventLog: any[] = [];
-  readonly signoffs: any[] = [];
-  readonly reconBreaks: any[] = [];
-  readonly alerts: any[] = [];
-  readonly settings: Record<string, any> = {
-    expiring_soon_days: 30,
-    limit_warning_pct: 90,
-    signoff_max_open_break_inr: 100000,
-    sblc_limit_bucket: 'BG',
-    gst_rate: 0.18,
-    commission_billing_cycle: 'QUARTERLY_ADVANCE',
-    agents_enabled: process.env.AGENTS_ENABLED === 'true',
-  };
+  private cachedSnapshot: any = null;
 
-  constructor() {
+  constructor(readonly prisma: PrismaService) {}
+
+  getSnapshot(): any | null {
+    if (this.cachedSnapshot) return this.cachedSnapshot;
     const candidates = [
-      path.resolve(process.cwd(), '../../data/inbox/sap/dataset.json'),
-      path.resolve(process.cwd(), 'data/inbox/sap/dataset.json'),
-      '/data/inbox/sap/dataset.json',
+      path.resolve(process.cwd(), '../../data/inbox/sap/engine_snapshot.json'),
+      path.resolve(process.cwd(), 'data/inbox/sap/engine_snapshot.json'),
+      '/data/inbox/sap/engine_snapshot.json',
     ];
     const found = candidates.find((p) => fs.existsSync(p));
-    if (found) {
-      this.dataset = JSON.parse(fs.readFileSync(found, 'utf-8'));
-    } else {
-      this.dataset = { as_of: '2027-03-24', banks: [], users: [], instruments: [], bank_limits: [], statements: [], planted_breaks: [] };
-    }
-
-    // Seed live derived statuses for overdue / claim / expiring / data_issue
-    const asOf = new Date(this.dataset.as_of);
-    for (const i of this.dataset.instruments) {
-      if (i.kind === 'ISSUED_BG' && !i.claim_expiry_date) {
-        i.status = 'DATA_ISSUE';
-        i.data_issue = true;
-      } else if (i.status === 'CLOSED') {
-        i.days_to_end = 0;
-      } else if (i.claim_expiry_date && new Date(i.claim_expiry_date) < asOf) {
-        i.status = 'OVERDUE_FOR_CLOSURE';
-        i.days_overdue = Math.floor((asOf.getTime() - new Date(i.claim_expiry_date).getTime()) / 86400000);
-        i.commission_wasted_to_date = Math.round(i.amount_inr * (i.commission_rate || 0.012) * i.days_overdue / 365 * 1.18 * 100) / 100;
-      } else if (i.docs?.includes('RELEASE_LETTER') || i.docs?.includes('ORIGINAL_RETURNED')) {
-        i.status = 'READY_TO_CLOSE';
-      } else if (i.docs?.includes('DEMAND_LETTER')) {
-        i.status = 'INVOKED';
-      } else if (i.end_date && new Date(i.end_date) < asOf && i.claim_expiry_date && new Date(i.claim_expiry_date) >= asOf) {
-        i.status = 'IN_CLAIM_PERIOD';
-      } else if (i.maturity_date && Math.floor((new Date(i.maturity_date).getTime() - asOf.getTime()) / 86400000) <= 30) {
-        i.status = 'PAYMENT_DUE';
-      } else if (i.end_date && Math.floor((new Date(i.end_date).getTime() - asOf.getTime()) / 86400000) <= 30) {
-        i.status = 'EXPIRING_SOON';
-      }
-      i.days_to_end = i.end_date ? Math.floor((new Date(i.end_date).getTime() - asOf.getTime()) / 86400000) : null;
-      i.milestone = i.status === 'CLOSED' ? 'B8' : i.status === 'READY_TO_CLOSE' ? 'B7' : i.status === 'INVOKED' ? 'B6' : i.kind.includes('LC') ? 'L3' : 'B3';
-      i.closure_items_total = i.kind === 'RECEIVED_BG' ? 3 : i.kind.includes('LC') ? 7 : 9;
-      i.closure_items_done = i.status === 'CLOSED' ? i.closure_items_total : i.status === 'READY_TO_CLOSE' ? i.closure_items_total - 3 : 2;
-    }
-
-    // Seed reconciliation breaks from planted_breaks
-    let bid = 1;
-    for (const pb of this.dataset.planted_breaks || []) {
-      if (pb.type === 'CLEAN') continue;
-      this.reconBreaks.push({
-        id: bid++,
-        check_id: pb.type.startsWith('COMMISSION') || pb.type === 'CHARGE_AFTER_CANCEL' ? 'R4' : pb.type === 'MARGIN_DIFF' ? 'R5' : pb.type === 'FLOW_NOT_POSTED' ? 'R3' : pb.type === 'TERMS_DIFFER' ? 'R2' : 'R1',
-        break_type: pb.type,
-        bank: pb.bank,
-        deal_no: pb.deal_no || null,
-        bank_ref_no: pb.bank_ref_no || null,
-        field: pb.type === 'COMMISSION_OVER' ? 'charges_period_inr' : pb.type === 'TERMS_DIFFER' ? 'expiry_date / amount' : 'status',
-        sap_value: pb.type === 'BANK_NOT_SAP' ? null : 'OPEN / expected',
-        bank_value: pb.type === 'SAP_NOT_BANK' ? 'CANCELLED' : 'Mismatch',
-        diff_inr: pb.type === 'COMMISSION_OVER' ? 42000 : pb.type === 'TERMS_DIFFER' ? 500000 : 25000000,
-        age_days: 5 + bid * 2,
-        status: 'OPEN',
-        owner: pb.bank === 'FI' ? 'Vikram Rao' : 'Amit Kulkarni',
-        note: null,
-        accepted_reason: null,
-      });
-    }
-
-    // Seed alerts
-    let aid = 1;
-    for (const i of this.dataset.instruments) {
-      if (i.status === 'OVERDUE_FOR_CLOSURE' || i.status === 'INVOKED' || i.status === 'EXPIRING_SOON' || i.verification_failed) {
-        this.alerts.push({
-          id: aid++,
-          rule_id: i.verification_failed ? 'A22' : i.status === 'INVOKED' ? 'A7' : i.status === 'OVERDUE_FOR_CLOSURE' ? 'A5' : 'A2',
-          severity: i.verification_failed || i.status === 'INVOKED' ? 'CRITICAL' : i.status === 'OVERDUE_FOR_CLOSURE' ? 'HIGH' : 'MEDIUM',
-          title: `${i.status === 'OVERDUE_FOR_CLOSURE' ? 'Overdue for closure' : i.status === 'INVOKED' ? 'Extend-or-pay / invocation' : i.verification_failed ? 'Possible fake BG' : 'Expiring soon'}: ${i.bank_ref_no}`,
-          deal_no: i.deal_no,
-          bank_ref_no: i.bank_ref_no,
-          counterparty: i.counterparty_name,
-          amount_inr: i.amount_inr,
-          due_date: i.end_date,
-          owner: 'Priya Nair',
-          status: 'OPEN',
-          recommended_action: i.status === 'OVERDUE_FOR_CLOSURE' ? 'Send cancellation request to bank (draft ready)' : 'Review and record decision',
-          decision: null,
-          decision_note: null,
-        });
-      }
-    }
-    const iciciBg = (this.dataset.bank_limits || []).find((r: any) => r.bank_short === 'ICICI' && r.limit_type === 'BG');
-    if (iciciBg && iciciBg.utilisation_pct >= 90) {
-      this.alerts.unshift({
-        id: aid++,
-        rule_id: 'A10',
-        severity: 'HIGH',
-        title: `Limit near full: ICICI BG at ${iciciBg.utilisation_pct}%`,
-        deal_no: null,
-        bank_ref_no: null,
-        counterparty: 'ICICI Bank Ltd',
-        amount_inr: iciciBg.used_inr,
-        due_date: this.dataset.as_of,
-        owner: 'Priya Nair',
-        status: 'OPEN',
-        recommended_action: 'Close overdue ICICI BGs or move limit to HDFC/SBI',
-        decision: null,
-        decision_note: null,
-      });
-    }
+    if (!found) return null;
+    this.cachedSnapshot = JSON.parse(fs.readFileSync(found, 'utf-8'));
+    return this.cachedSnapshot;
   }
 
-  getUser(emailHeader?: string): DevUser {
-    const users: DevUser[] = this.dataset.users || [];
-    return (
-      users.find((u) => u.email === emailHeader) ||
-      users.find((u) => u.role === 'CFO') || {
-        email: 'cfo@demo.local',
-        name: 'Rajesh Mehta',
-        role: 'CFO',
-        is_finance_controller: false,
-        profit_centers: [],
-      }
-    );
+  get useSnapshot(): boolean {
+    return !this.prisma.isConnected && Boolean(this.getSnapshot());
   }
 
-  logEvent(actor: DevUser, eventType: string, entity: string, entityId: string, before: any, after: any) {
-    this.eventLog.unshift({
-      id: this.eventLog.length + 1,
-      occurred_at: new Date().toISOString(),
-      actor_type: 'USER',
-      actor_id: actor.email,
-      actor_role: actor.role,
-      entity,
-      entity_id: entityId,
-      event_type: eventType,
-      before,
-      after,
+  async getUser(emailHeader?: string): Promise<DevUser> {
+    const email = emailHeader?.trim();
+    if (this.useSnapshot) {
+      const users: any[] = this.getSnapshot().users || [];
+      const u = users.find((x) => x.email === email) || users.find((x) => x.role === 'CFO');
+      if (u) {
+        return {
+          id: String(u.id),
+          email: u.email,
+          name: u.name,
+          role: u.role,
+          is_finance_controller: Boolean(u.is_finance_controller),
+          profit_centers: u.profit_centers || [],
+        };
+      }
+    }
+    if (this.prisma.isConnected) {
+      if (email) {
+        const found = await this.prisma.appUser.findUnique({ where: { email } });
+        if (found) {
+          return {
+            id: found.id.toString(),
+            email: found.email,
+            name: found.name,
+            role: found.role as DevUser['role'],
+            is_finance_controller: found.isFinanceController,
+            profit_centers: found.profitCenters || [],
+          };
+        }
+      }
+      const cfo = await this.prisma.appUser.findFirst({ where: { role: 'CFO', active: true } });
+      if (cfo) {
+        return {
+          id: cfo.id.toString(),
+          email: cfo.email,
+          name: cfo.name,
+          role: cfo.role as DevUser['role'],
+          is_finance_controller: cfo.isFinanceController,
+          profit_centers: cfo.profitCenters || [],
+        };
+      }
+    }
+    return {
+      email: 'cfo@demo.local',
+      name: 'Rajesh Mehta',
+      role: 'CFO',
+      is_finance_controller: false,
+      profit_centers: [],
+    };
+  }
+
+  async getAsOfDate(): Promise<string> {
+    if (this.useSnapshot) {
+      return this.getSnapshot().as_of || process.env.AS_OF_DATE || '2027-03-24';
+    }
+    const latestRun = await this.prisma.pipelineRun.findFirst({
+      where: { status: 'SUCCESS' },
+      orderBy: { finishedAt: 'desc' },
+    });
+    if (latestRun?.asOf) {
+      return latestRun.asOf.toISOString().slice(0, 10);
+    }
+    return process.env.AS_OF_DATE || '2027-03-24';
+  }
+
+  async getSettingsMap(): Promise<Record<string, any>> {
+    if (this.useSnapshot) {
+      return { ...(this.getSnapshot().settings || {}) };
+    }
+    const rows = await this.prisma.setting.findMany();
+    const map: Record<string, any> = {};
+    for (const r of rows) {
+      map[r.key] = r.value;
+    }
+    return map;
+  }
+
+  async getScopedInstruments(user: DevUser, business?: string) {
+    if (this.useSnapshot) {
+      let rows: any[] = this.getSnapshot().instruments || [];
+      if (user.role === 'BUSINESS' && user.profit_centers.length > 0) {
+        rows = rows.filter((i) => user.profit_centers.includes(i.profit_center));
+      }
+      if (business && business !== 'All') {
+        rows = rows.filter((i) => i.business === business);
+      }
+      return rows;
+    }
+    const where: any = {};
+    if (user.role === 'BUSINESS' && user.profit_centers.length > 0) {
+      where.profitCenter = { in: user.profit_centers };
+    }
+    if (business && business !== 'All') {
+      where.business = business;
+    }
+    return this.prisma.instrument.findMany({
+      where,
+      include: { bank: true, counterparty: true, links: true, documents: true },
+      orderBy: [{ endDate: 'asc' }, { id: 'asc' }],
+    });
+  }
+
+  /** Pure row mapper — NEVER re-derives status, milestones, or limits (engine is sole source of truth). */
+  mapInstrument(i: any) {
+    if (this.useSnapshot && !i.bankId && 'bank_short' in i) {
+      return i;
+    }
+    return {
+      id: Number(i.id),
+      company_code: i.companyCode,
+      deal_no: i.dealNo,
+      kind: i.kind,
+      bg_type: i.bgType,
+      bg_structure: i.bgStructure,
+      direction: i.direction,
+      bank_id: i.bankId ? Number(i.bankId) : null,
+      bank_short: i.bank?.shortCode || null,
+      bank_name: i.bank?.name || null,
+      bank_swift: i.bank?.swiftBic || null,
+      bank_ref_no: i.bankRefNo,
+      counterparty_id: i.counterpartyId ? Number(i.counterpartyId) : null,
+      counterparty_name: i.counterparty?.legalName || null,
+      amount: Number(i.amount),
+      currency: i.currency,
+      amount_inr: Number(i.amountInr ?? i.amount),
+      tolerance_pct: Number(i.tolerancePct ?? 0),
+      start_date: i.startDate ? i.startDate.toISOString().slice(0, 10) : null,
+      end_date: i.endDate ? i.endDate.toISOString().slice(0, 10) : null,
+      claim_expiry_date: i.claimExpiryDate ? i.claimExpiryDate.toISOString().slice(0, 10) : null,
+      latest_shipment_date: i.latestShipmentDate ? i.latestShipmentDate.toISOString().slice(0, 10) : null,
+      maturity_date: i.maturityDate ? i.maturityDate.toISOString().slice(0, 10) : null,
+      release_date: i.releaseDate ? i.releaseDate.toISOString().slice(0, 10) : null,
+      cancellation_date: i.cancellationDate ? i.cancellationDate.toISOString().slice(0, 10) : null,
+      contract_end_date: i.contractEndDate ? i.contractEndDate.toISOString().slice(0, 10) : null,
+      profit_center: i.profitCenter,
+      cost_center: i.costCenter,
+      business: i.business,
+      margin_pct: i.marginPct != null ? Number(i.marginPct) : null,
+      commission_rate: i.commissionRate != null ? Number(i.commissionRate) : null,
+      margin_fd_no: i.marginFdNo,
+      required_margin_inr: Number(i.requiredMarginInr ?? 0),
+      first_demand: i.firstDemand,
+      auto_renewal: i.autoRenewal,
+      e_bg: i.eBg,
+      nesl_ebg_id: i.neslEbgId,
+      status: i.status,
+      milestone: i.milestone,
+      version_no: i.versionNo,
+      days_to_end: i.daysToEnd,
+      days_to_claim_expiry: i.daysToClaimExpiry,
+      days_overdue: i.daysOverdue,
+      commission_wasted_to_date: Number(i.commissionWastedToDate ?? 0),
+      closure_items_done: i.closureItemsDone,
+      closure_items_total: i.closureItemsTotal,
+      data_issue: i.dataIssue,
+      source_missing: i.sourceMissing,
+      links: (i.links || []).map((l: any) => l.refNo),
+      docs: (i.documents || []).map((d: any) => d.docType),
+    };
+  }
+
+  async logEvent(
+    actor: DevUser,
+    eventType: string,
+    entity: string,
+    entityId: string,
+    before: any,
+    after: any,
+    instrumentId?: bigint | null,
+  ) {
+    if (this.useSnapshot) {
+      const ev = {
+        id: (this.getSnapshot().event_log?.length || 0) + 1,
+        occurred_at: new Date().toISOString(),
+        actor_type: 'USER',
+        actor_id: actor.email,
+        entity,
+        entity_id: entityId,
+        event_type: eventType,
+        before,
+        after,
+      };
+      this.getSnapshot().event_log = [ev, ...(this.getSnapshot().event_log || [])];
+      return ev;
+    }
+    return this.prisma.eventLog.create({
+      data: {
+        actorType: 'USER',
+        actorId: actor.email,
+        instrumentId: instrumentId ?? null,
+        entity,
+        entityId,
+        eventType,
+        before: before ? serializeJson(before) : undefined,
+        after: after ? serializeJson(after) : undefined,
+      },
     });
   }
 }

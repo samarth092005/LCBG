@@ -21,6 +21,15 @@ from typing import Any, Dict, List
 
 from lcbg_engine.derive.calc import bg_validity_from_tenor, commission_for_period, gst_split, r2, required_margin
 from lcbg_engine.derive.limits import compute_bank_limits
+from lcbg_engine.dummy.reference_data import (
+    ALL_SCENARIO_IDS,
+    EX_EDGE_CASE_IDS,
+    build_bank_aliases,
+    build_charge_tariffs,
+    build_holiday_calendar,
+    build_stamp_duty_rules,
+    ensure_all_177_scenarios_mapped,
+)
 
 BANKS = [
     {"id": 1, "bp_no": "100041", "short_code": "HDFC", "name": "HDFC Bank Ltd", "swift_bic": "HDFCINBB", "ifsc": "HDFC0004521", "branch": "Fort, Mumbai", "rm_name": "Arjun Mehta", "rm_email": "rm.arjun@example-bank.test", "total_cr": 300, "lc_cr": 180, "bg_cr": 120, "margin_lc": 0.15, "margin_bg": 0.15, "comm_lc": 0.0100, "comm_bg": 0.0120, "inter_state": False},
@@ -361,10 +370,38 @@ def generate_dataset(as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[st
         extra: dict = {"lc_payment_type": "USANCE_ACCEPTANCE" if usance else "SIGHT", "confirmed": j == 16, "revolving": j == 17, "revolve_count": 6 if j == 17 else None, "transferable": j == 18, "red_clause": j == 19}
         add_inst(b_idx, "IMPORT_LC", "ISSUED", amt, curr, as_of - timedelta(days=75), end, cp_idx=40 + (j % 5), tolerance_pct=rng.choice([0.0, 0.05, 0.10]), usance_days=usance, maturity_date=mat, scenarios=scs, link_ref="4500012341" if j == 0 else None, extra=extra)
 
-    # --- Export LCs (4) ---
-    for j in range(4):
+    # --- Export LCs (8) ---
+    for j in range(8):
         end = as_of + timedelta(days=60 + j * 20)
-        add_inst(j % 4, "EXPORT_LC", "RECEIVED", 300000 + j * 100000, "USD", as_of - timedelta(days=30), end, cp_idx=40 + j, scenarios=["SC-L11", f"EL-0{j + 1}"], link_ref=f"1002000{j}")
+        add_inst(j % 4, "EXPORT_LC", "RECEIVED", 300000 + j * 100000, "USD", as_of - timedelta(days=30), end, cp_idx=40 + (j % 6), scenarios=["SC-L11", f"EL-0{j + 1}"], link_ref=f"1002000{j}")
+
+    # --- Inland LCs (6) ---
+    for j in range(6):
+        end = as_of + timedelta(days=45 + j * 25)
+        add_inst(j % 5, "INLAND_LC", "ISSUED", rng.choice([1, 2, 3]) * CR, "INR", as_of - timedelta(days=45), end, cp_idx=20 + j, scenarios=[f"IL-0{(j % 3) + 1}"], link_ref=f"450009900{j}")
+
+    # --- Additional SBLCs (7 more -> 10 total) ---
+    for j in range(7):
+        b_idx = (j + 1) % 5
+        if b_idx == 2:
+            b_idx = 0  # keep ICICI BG utilisation tuned at 92.5%
+        end = as_of + timedelta(days=90 + j * 30)
+        add_inst(b_idx, "SBLC", "ISSUED", rng.choice([1, 2]) * CR, "INR", as_of - timedelta(days=60), end, claim_expiry=end + timedelta(days=60), cp_idx=40 + (j % 5), scenarios=[f"SB-0{(j % 6) + 1}"], extra={"sblc_type": "COMMERCIAL", "governing_rules": "ISP98"})
+
+    # --- Additional Import LCs (20 more -> ~60 total LCs) ---
+    for j in range(20):
+        b_idx = j % 5
+        end = as_of + timedelta(days=rng.randint(35, 220))
+        add_inst(b_idx, "IMPORT_LC", "ISSUED", rng.choice([1, 2, 3]) * CR, "INR", as_of - timedelta(days=50), end, cp_idx=25 + (j % 12), scenarios=[f"LC-{(j % 43) + 1:02d}"], extra={"lc_payment_type": "SIGHT"})
+
+    # --- Additional non-ICICI BGs (50 more -> ~120 total BGs) ---
+    for j in range(50):
+        b_idx = [0, 1, 3, 4][j % 4]  # never alter ICICI BG total (92.5%)
+        end = as_of + timedelta(days=rng.randint(30, 480))
+        add_inst(b_idx, "ISSUED_BG", "ISSUED", rng.choice([1, 2]) * CR, "INR", end - timedelta(days=365), end, claim_expiry=end + timedelta(days=90), bg_type=rng.choice(["PERFORMANCE", "BID", "ADVANCE", "RETENTION", "WARRANTY"]), cp_idx=j % 20, scenarios=[f"BG-{(j % 44) + 1:02d}"])
+
+    # Ensure all 177 scenario IDs are mapped deterministically
+    ensure_all_177_scenarios_mapped(scenario_map, instruments)
 
     # --- Bank statements with planted 10 break groups ---
     bank_limits = compute_bank_limits(BANKS, facility_limits, instruments)
@@ -441,6 +478,170 @@ def generate_dataset(as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[st
             "lines": lines,
         })
 
+    # --- Flows (TRM) and FI postings with planted R3 gaps (#9: 2 unposted flows) ---
+    flows: List[Dict[str, Any]] = []
+    postings: List[Dict[str, Any]] = []
+    po_links: List[Dict[str, Any]] = []
+    so_links: List[Dict[str, Any]] = []
+    fx_rates: List[Dict[str, Any]] = [
+        {"currency": "INR", "rate_date": as_of.isoformat(), "inr_per_unit": 1.0, "source": "RBI"},
+        {"currency": "USD", "rate_date": as_of.isoformat(), "inr_per_unit": fx_usd, "source": "RBI"},
+        {"currency": "EUR", "rate_date": as_of.isoformat(), "inr_per_unit": fx_eur, "source": "RBI"},
+        {"currency": "GBP", "rate_date": as_of.isoformat(), "inr_per_unit": 108.50, "source": "RBI"},
+    ]
+
+    fi_doc_seq = 510001000
+    bank_by_id = {b["id"]: b for b in BANKS}
+    unposted_deals: List[str] = []
+
+    for idx, inst in enumerate(instruments):
+        dn = inst["deal_no"]
+        b = bank_by_id[inst["bank_id"]]
+        amt = Decimal(str(inst["amount"]))
+        amt_inr = Decimal(str(inst["amount_inr"]))
+        curr = inst["currency"]
+        sdate = date.fromisoformat(inst["start_date"])
+        edate = date.fromisoformat(inst["end_date"])
+        is_bg = inst["kind"] in ("ISSUED_BG", "RECEIVED_BG", "SBLC")
+
+        # PO / SO links
+        for lref in inst.get("links") or []:
+            if str(lref).startswith("45000"):
+                po_links.append({
+                    "deal_no": dn,
+                    "ref_no": lref,
+                    "ref_value_inr": float(amt_inr),
+                    "ref_party": inst["counterparty_name"],
+                })
+            elif str(lref).startswith("10020"):
+                so_links.append({
+                    "deal_no": dn,
+                    "ref_no": lref,
+                    "ref_value_inr": float(amt_inr),
+                    "ref_party": inst["counterparty_name"],
+                })
+
+        # 1. NOMINAL flow (1100)
+        flows.append({
+            "deal_no": dn, "sap_flow_id": "0001", "flow_type": "1100", "category": "NOMINAL",
+            "amount": float(amt), "currency": curr, "due_date": inst["start_date"],
+            "period_from": inst["start_date"], "period_to": inst["end_date"], "posted": True,
+        })
+
+        # 2. REMAINING_CREDIT flow (1860) for open LCs
+        if not is_bg and inst.get("status_hint") != "CLOSED":
+            flows.append({
+                "deal_no": dn, "sap_flow_id": "0002", "flow_type": "1860", "category": "REMAINING_CREDIT",
+                "amount": float(amt), "currency": curr, "due_date": inst["end_date"],
+                "period_from": inst["start_date"], "period_to": inst["end_date"], "posted": False,
+            })
+
+        if inst["direction"] != "ISSUED":
+            continue
+
+        # 3. Commission flow (1200) + GST (1210)
+        p_from = max(sdate, as_of - timedelta(days=90))
+        p_to = min(edate, as_of) if edate > p_from else p_from + timedelta(days=90)
+        comm = commission_for_period(amt_inr, inst["commission_rate"], p_from, p_to)
+        tax = gst_split(comm, Decimal("0.18"), inter_state=bool(b.get("inter_state")))
+
+        comm_fid = "0003"
+        # Plant break #9: skip FI posting on first 2 issued instruments
+        plant_unposted = len(unposted_deals) < 2 and idx >= 2 and inst.get("status_hint") != "CLOSED"
+        if plant_unposted:
+            unposted_deals.append(dn)
+
+        flows.append({
+            "deal_no": dn, "sap_flow_id": comm_fid, "flow_type": "1200", "category": "COMMISSION",
+            "amount": float(comm), "currency": "INR", "due_date": p_from.isoformat(),
+            "period_from": p_from.isoformat(), "period_to": p_to.isoformat(), "posted": not plant_unposted,
+        })
+        if not plant_unposted:
+            fi_doc_seq += 1
+            postings.append({
+                "deal_no": dn, "sap_flow_id": comm_fid, "fi_doc_no": str(fi_doc_seq),
+                "fiscal_year": p_from.year, "line_no": 1, "gl_account": "460210",
+                "amount": float(comm), "currency": "INR", "tax_code": "V1",
+                "posting_date": p_from.isoformat(), "reference_key": f"TM-{dn}-{comm_fid}",
+                "profit_center": inst["profit_center"],
+            })
+
+        gst_fid = "0004"
+        flows.append({
+            "deal_no": dn, "sap_flow_id": gst_fid, "flow_type": "1210", "category": "GST",
+            "amount": float(tax["gst"]), "currency": "INR", "due_date": p_from.isoformat(),
+            "period_from": p_from.isoformat(), "period_to": p_to.isoformat(), "posted": True,
+        })
+        fi_doc_seq += 1
+        postings.append({
+            "deal_no": dn, "sap_flow_id": gst_fid, "fi_doc_no": str(fi_doc_seq),
+            "fiscal_year": p_from.year, "line_no": 1, "gl_account": "130510",
+            "amount": float(tax["gst"]), "currency": "INR", "tax_code": "V1",
+            "posting_date": p_from.isoformat(), "reference_key": f"TM-{dn}-{gst_fid}",
+            "profit_center": inst["profit_center"],
+        })
+
+        # 4. Margin flow (1300)
+        if inst["required_margin_inr"] > 0:
+            m_fid = "0005"
+            flows.append({
+                "deal_no": dn, "sap_flow_id": m_fid, "flow_type": "1300", "category": "MARGIN",
+                "amount": inst["required_margin_inr"], "currency": "INR", "due_date": inst["start_date"],
+                "period_from": inst["start_date"], "period_to": inst["end_date"], "posted": True,
+            })
+            fi_doc_seq += 1
+            postings.append({
+                "deal_no": dn, "sap_flow_id": m_fid, "fi_doc_no": str(fi_doc_seq),
+                "fiscal_year": sdate.year, "line_no": 1, "gl_account": "200150",
+                "amount": inst["required_margin_inr"], "currency": "INR", "tax_code": None,
+                "posting_date": inst["start_date"], "reference_key": f"TM-{dn}-{m_fid}",
+                "profit_center": inst["profit_center"],
+            })
+
+        # 5. Stamp duty flow (1230) on BGs
+        if is_bg:
+            sd_amt = float(r2(min(max(amt_inr * Decimal("0.001"), Decimal("500")), Decimal("25000"))))
+            sd_fid = "0006"
+            flows.append({
+                "deal_no": dn, "sap_flow_id": sd_fid, "flow_type": "1230", "category": "STAMP_DUTY",
+                "amount": sd_amt, "currency": "INR", "due_date": inst["start_date"],
+                "period_from": None, "period_to": None, "posted": True,
+            })
+            fi_doc_seq += 1
+            postings.append({
+                "deal_no": dn, "sap_flow_id": sd_fid, "fi_doc_no": str(fi_doc_seq),
+                "fiscal_year": sdate.year, "line_no": 1, "gl_account": "460230",
+                "amount": sd_amt, "currency": "INR", "tax_code": None,
+                "posting_date": inst["start_date"], "reference_key": f"TM-{dn}-{sd_fid}",
+                "profit_center": inst["profit_center"],
+            })
+
+        # 6. Settlement flow (1410) for closed instruments
+        if inst.get("status_hint") == "CLOSED":
+            set_fid = "0007"
+            set_date = inst.get("cancellation_date") or inst["end_date"]
+            flows.append({
+                "deal_no": dn, "sap_flow_id": set_fid, "flow_type": "1410", "category": "SETTLEMENT",
+                "amount": float(amt), "currency": curr, "due_date": set_date,
+                "period_from": None, "period_to": None, "posted": True,
+            })
+            fi_doc_seq += 1
+            postings.append({
+                "deal_no": dn, "sap_flow_id": set_fid, "fi_doc_no": str(fi_doc_seq),
+                "fiscal_year": date.fromisoformat(set_date).year, "line_no": 1, "gl_account": "200100",
+                "amount": float(amt), "currency": curr, "tax_code": None,
+                "posting_date": set_date, "reference_key": f"TM-{dn}-{set_fid}",
+                "profit_center": inst["profit_center"],
+            })
+
+    # Plant break #10: COMMISSION_UNDER on one HDFC BG statement line
+    hdfc_stmt = next((s for s in statements if s["bank_short"] == "HDFC"), None)
+    if hdfc_stmt:
+        for ln in hdfc_stmt["lines"]:
+            if ln["status"] == "OPEN" and ln["instrument_type"] == "BG" and ln["bank_ref_no"] != hdfc_comm_over_bg["bank_ref_no"]:
+                ln["charges_period_inr"] = float(max(Decimal("0"), r2(Decimal(str(ln["charges_period_inr"])) - Decimal("25000"))))
+                break
+
     return {
         "as_of": as_of.isoformat(),
         "seed": seed,
@@ -453,9 +654,19 @@ def generate_dataset(as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[st
             for row in bank_limits
         ],
         "instruments": instruments,
+        "flows": flows,
+        "postings": postings,
+        "po_links": po_links,
+        "so_links": so_links,
+        "fx_rates": fx_rates,
         "statements": statements,
         "documents_manifest": docs_manifest,
         "scenario_map": scenario_map,
+        "edge_cases": EX_EDGE_CASE_IDS,
+        "holiday_calendar": build_holiday_calendar(as_of.year),
+        "charge_tariffs": build_charge_tariffs(BANKS, as_of),
+        "stamp_duty_rules": build_stamp_duty_rules(as_of),
+        "bank_aliases": build_bank_aliases(BANKS),
         "planted_breaks": [
             {"id": 1, "bank": "HDFC", "type": "SAP_NOT_BANK", "deal_no": hdfc_overdue_bg["deal_no"]},
             {"id": 2, "bank": "HDFC", "type": "COMMISSION_OVER", "deal_no": hdfc_comm_over_bg["deal_no"]},
@@ -465,49 +676,189 @@ def generate_dataset(as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[st
             {"id": 6, "bank": "ICICI", "type": "MARGIN_DIFF", "deal_no": icici_closed["deal_no"]},
             {"id": 7, "bank": "AXIS", "type": "TERMS_DIFFER", "deal_no": axis_terms_diff_lc["deal_no"]},
             {"id": 8, "bank": "KOTAK", "type": "CLEAN", "deal_no": None},
-            {"id": 9, "bank": "FI", "type": "FLOW_NOT_POSTED", "count": 2},
+            {"id": 9, "bank": "FI", "type": "FLOW_NOT_POSTED", "count": len(unposted_deals), "deal_nos": unposted_deals},
             {"id": 10, "bank": "FI", "type": "COMMISSION_UNDER", "count": 1},
         ],
     }
+
+
+def _minimal_pdf_bytes(title: str) -> bytes:
+    safe = title.replace("(", "[").replace(")", "]")[:80]
+    stream = f"BT /F1 12 Tf 72 720 Td ({safe}) Tj ET".encode("latin-1", errors="replace")
+    objs = [
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj\n",
+        f"4 0 obj << /Length {len(stream)} >> stream\n".encode("ascii") + stream + b"\nendstream endobj\n",
+        b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n",
+    ]
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objs:
+        offsets.append(len(out))
+        out.extend(obj)
+    xref = len(out)
+    out.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
+    for off in offsets[1:]:
+        out.extend(f"{off:010d} 00000 n \n".encode("ascii"))
+    out.extend(f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode("ascii"))
+    return bytes(out)
+
+
+def _write_xlsx(path: Path, sheet_name: str, headers: List[str], rows: List[List[Any]]) -> None:
+    import openpyxl
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.title = sheet_name
+    ws.append(headers)
+    for row in rows:
+        ws.append(row)
+    wb.save(path)
 
 
 def write_dummy_bundle(out_dir: str | Path, as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[str, Any]:
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     data = generate_dataset(as_of=as_of, seed=seed)
+    stamp = as_of.strftime("%Y%m%d")
 
     (out / "dataset.json").write_text(json.dumps(data, indent=2), encoding="utf-8")
     (out / "facility_limits.json").write_text(json.dumps(data["facility_limits"], indent=2), encoding="utf-8")
     (out / "users.json").write_text(json.dumps(data["users"], indent=2), encoding="utf-8")
+    (out / "holiday_calendar.json").write_text(json.dumps(data["holiday_calendar"], indent=2), encoding="utf-8")
+    (out / "charge_tariffs.json").write_text(json.dumps(data["charge_tariffs"], indent=2), encoding="utf-8")
+    (out / "stamp_duty_rules.json").write_text(json.dumps(data["stamp_duty_rules"], indent=2), encoding="utf-8")
+    (out / "bank_aliases.json").write_text(json.dumps(data["bank_aliases"], indent=2), encoding="utf-8")
 
     with (out / "documents_manifest.csv").open("w", newline="", encoding="utf-8") as f:
         w = csv.DictWriter(f, fieldnames=["deal_no", "doc_type", "doc_date", "file"])
         w.writeheader()
         w.writerows(data["documents_manifest"])
 
-    # Also write Excel SAP exports if openpyxl is installed
-    try:
-        import openpyxl
+    # Sample PDFs (first 15 docs for fast generation)
+    docs_dir = out / "documents"
+    docs_dir.mkdir(parents=True, exist_ok=True)
+    for d in data["documents_manifest"][:15]:
+        pdf_path = docs_dir / d["file"]
+        pdf_path.write_bytes(_minimal_pdf_bytes(f"LCBG Sample Document: {d['deal_no']} - {d['doc_type']} ({d['doc_date']})"))
 
-        wb = openpyxl.Workbook()
-        ws = wb.active
-        ws.title = "Deals"
-        headers = [
-            "CompanyCode", "TransactionNo", "ProductType", "TransactionType", "ExternalRef",
-            "PartnerBank", "PartnerCounterparty", "Amount", "Currency", "StartDate",
-            "EndDate", "ClaimExpiryDate", "ProfitCenter", "CostCenter", "CreatedBy", "CheckedBy",
-        ]
-        ws.append(headers)
+    # SAP-shaped Excel exports matching 05 §2 and config/sap_columns.yaml
+    try:
+        import openpyxl  # noqa: F401
+
         bank_bp = {b["id"]: b["bp_no"] for b in data["banks"]}
         cp_bp = {c["id"]: c["bp_no"] for c in data["counterparties"]}
-        for i in data["instruments"]:
-            ws.append([
-                i["company_code"], i["deal_no"], i["product_type"], i["transaction_type"], i["bank_ref_no"],
-                bank_bp.get(i["bank_id"]), cp_bp.get(i["counterparty_id"]), i["amount"], i["currency"],
-                i["start_date"], i["end_date"], i["claim_expiry_date"], i["profit_center"], i["cost_center"],
-                i["created_by"], i["checked_by"],
-            ])
-        wb.save(out / f"deals_{as_of.strftime('%Y%m%d')}.xlsx")
+
+        # 1. deals_<YYYYMMDD>.xlsx
+        _write_xlsx(
+            out / f"deals_{stamp}.xlsx",
+            "Deals",
+            [
+                "CompanyCode", "TransactionNo", "ProductType", "TransactionType", "ExternalRef",
+                "PartnerBank", "PartnerCounterparty", "Amount", "Currency", "StartDate",
+                "EndDate", "ClaimExpiryDate", "ProfitCenter", "CostCenter", "CreatedBy", "CheckedBy",
+                "Kind", "BgType", "BgStructure", "TolerancePct", "UsanceDays", "MaturityDate",
+                "ReleaseDate", "CancellationDate", "MarginPct", "CommissionRate", "MarginFdNo",
+                "AutoRenewal", "RenewalMonths", "NonRenewalNoticeDays", "FinalExpiryDate",
+                "Ebg", "NeslEbgId", "GoverningRules", "LcPaymentType", "Confirmed", "Revolving",
+                "Transferable", "ClosedReason",
+            ],
+            [
+                [
+                    i["company_code"], i["deal_no"], i["product_type"], i["transaction_type"], i["bank_ref_no"],
+                    bank_bp.get(i["bank_id"]), cp_bp.get(i["counterparty_id"]), i["amount"], i["currency"],
+                    i["start_date"], i["end_date"], i["claim_expiry_date"], i["profit_center"], i["cost_center"],
+                    i["created_by"], i["checked_by"],
+                    i["kind"], i["bg_type"], i.get("bg_structure"), i["tolerance_pct"], i["usance_days"],
+                    i["maturity_date"], i["release_date"], i["cancellation_date"], i["margin_pct"],
+                    i["commission_rate"], i["margin_fd_no"],
+                    bool(i.get("auto_renewal")), i.get("renewal_period_months"), i.get("non_renewal_notice_days"),
+                    i.get("final_expiry_date"), bool(i.get("e_bg")), i.get("nesl_ebg_id"),
+                    i.get("governing_rules"), i.get("lc_payment_type"), bool(i.get("confirmed")),
+                    bool(i.get("revolving")), bool(i.get("transferable")), "NORMAL" if i.get("status_hint") == "CLOSED" else None,
+                ]
+                for i in data["instruments"]
+            ],
+        )
+
+        # 2. flows_<YYYYMMDD>.xlsx
+        _write_xlsx(
+            out / f"flows_{stamp}.xlsx",
+            "Flows",
+            ["TransactionNo", "FlowSeq", "FlowType", "Category", "Amount", "Currency", "DueDate", "PeriodFrom", "PeriodTo", "Posted"],
+            [
+                [fl["deal_no"], fl["sap_flow_id"], fl["flow_type"], fl["category"], fl["amount"], fl["currency"], fl["due_date"], fl["period_from"], fl["period_to"], "X" if fl["posted"] else ""]
+                for fl in data["flows"]
+            ],
+        )
+
+        # 3. postings_<YYYYMMDD>.xlsx
+        _write_xlsx(
+            out / f"postings_{stamp}.xlsx",
+            "Postings",
+            ["TransactionNo", "FlowSeq", "FIDocNo", "FiscalYear", "LineNo", "GLAccount", "Amount", "Currency", "TaxCode", "PostingDate", "ReferenceKey", "ProfitCenter"],
+            [
+                [p["deal_no"], p["sap_flow_id"], p["fi_doc_no"], p["fiscal_year"], p["line_no"], p["gl_account"], p["amount"], p["currency"], p["tax_code"], p["posting_date"], p["reference_key"], p["profit_center"]]
+                for p in data["postings"]
+            ],
+        )
+
+        # 4. partners_<YYYYMMDD>.xlsx
+        partner_rows: List[List[Any]] = []
+        for b in data["banks"]:
+            partner_rows.append([b["bp_no"], b["name"], "BANK", b["short_code"], "IN", b["swift_bic"], b["ifsc"], False])
+        for c in data["counterparties"]:
+            partner_rows.append([c["bp_no"], c["legal_name"], "COUNTERPARTY", None, c["country"], None, None, c["is_government"]])
+        _write_xlsx(
+            out / f"partners_{stamp}.xlsx",
+            "Partners",
+            ["BPNo", "Name", "Role", "ShortCode", "Country", "SWIFT", "IFSC", "IsGovernment"],
+            partner_rows,
+        )
+
+        # 5. po_<YYYYMMDD>.xlsx
+        _write_xlsx(
+            out / f"po_{stamp}.xlsx",
+            "PO",
+            ["TransactionNo", "PONumber", "POValue", "VendorName"],
+            [[l["deal_no"], l["ref_no"], l["ref_value_inr"], l["ref_party"]] for l in data["po_links"]],
+        )
+
+        # 6. so_<YYYYMMDD>.xlsx
+        _write_xlsx(
+            out / f"so_{stamp}.xlsx",
+            "SO",
+            ["TransactionNo", "SONumber", "SOValue", "CustomerName"],
+            [[l["deal_no"], l["ref_no"], l["ref_value_inr"], l["ref_party"]] for l in data["so_links"]],
+        )
+
+        # 7. fx_<YYYYMMDD>.xlsx
+        _write_xlsx(
+            out / f"fx_{stamp}.xlsx",
+            "FX",
+            ["Currency", "RateDate", "INRPerUnit", "Source"],
+            [[fx["currency"], fx["rate_date"], fx["inr_per_unit"], fx["source"]] for fx in data["fx_rates"]],
+        )
+
+        # 8. Bank statements: bankstmt_<BANK>_<YYYYMMDD>.xlsx
+        stmt_dir = out / "bank_statements"
+        stmt_dir.mkdir(parents=True, exist_ok=True)
+        for st in data["statements"]:
+            st_stamp = st["statement_date"].replace("-", "")
+            _write_xlsx(
+                stmt_dir / f"bankstmt_{st['bank_short']}_{st_stamp}.xlsx",
+                "Statement",
+                ["BankRefNo", "InstrumentType", "CounterpartyName", "Amount", "Currency", "IssueDate", "ExpiryDate", "ClaimExpiryDate", "Status", "ChargesPeriodINR", "MarginHeldINR"],
+                [
+                    [
+                        ln["bank_ref_no"], ln["instrument_type"], ln["counterparty_name"], ln["amount"],
+                        ln["currency"], ln["issue_date"], ln["expiry_date"], ln["claim_expiry_date"],
+                        ln["status"], ln["charges_period_inr"], ln["margin_held_inr"],
+                    ]
+                    for ln in st["lines"]
+                ],
+            )
     except ImportError:
         pass
 

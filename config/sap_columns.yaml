@@ -37,6 +37,18 @@ deals:
   non_renewal_notice_days: [NonRenewalNoticeDays, "Non-Renewal Notice Days"]
   claim_period_months: [ClaimPeriodMonths, "Claim Period Months"]
   governing_rules: [GoverningRules, "Governing Rules"]
+  kind: [Kind, InstrumentKind]
+  maturity_date: [MaturityDate, "Maturity Date"]
+  release_date: [ReleaseDate, "Release Date"]
+  cancellation_date: [CancellationDate, "Cancellation Date"]
+  contract_end_date: [ContractEndDate, "Contract End Date"]
+  margin_pct: [MarginPct, "Margin %"]
+  commission_rate: [CommissionRate, "Commission Rate"]
+  margin_fd_no: [MarginFdNo, "Margin FD No"]
+  final_expiry_date: [FinalExpiryDate, "Final Expiry Date"]
+  e_bg: [Ebg, eBG, "e-BG"]
+  nesl_ebg_id: [NeslEbgId, "NeSL e-BG ID"]
+  closed_reason: [ClosedReason, "Closed Reason"]
 
 flows:
   deal_no: [TransactionNo, DealNo, RFHA]

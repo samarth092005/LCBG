@@ -1,0 +1,103 @@
+import React, { useEffect, useState } from 'react';
+import { apiFetch } from '../api/client';
+import { SessionUser } from '../components/AuthView';
+import { formatInrShort } from '../utils/format';
+
+export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
+  const [sub, setSub] = useState<'breaks' | 'signoff' | 'statements'>('breaks');
+  const [rows, setRows] = useState<any[]>([]);
+  const [selected, setSelected] = useState<any>(null);
+  const [note, setNote] = useState('');
+  const [signoffMsg, setSignoffMsg] = useState('');
+
+  const load = () => apiFetch('/recon/breaks', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
+  useEffect(() => { load(); }, [user.email]);
+
+  return (
+    <div>
+      <div className="page-head">
+        <div><h1 className="page-h1">Reconcile</h1><p className="page-sub">SAP TRM vs FI postings vs Bank Statements (R1–R6)</p></div>
+        <button
+          type="button"
+          className="m-btn m-btn-primary"
+          onClick={() => apiFetch('/recon/signoffs', user.email, { method: 'POST', body: JSON.stringify({ period: '2027-03' }) })
+            .then(() => { setSignoffMsg('Period 2027-03 signed off.'); onToast('Period signed off.'); })
+            .catch((e) => setSignoffMsg(e.message))}
+        >
+          Sign off 2027-03
+        </button>
+      </div>
+
+      {signoffMsg && <div className="m-error" style={{ marginBottom: '1rem' }}>{signoffMsg}</div>}
+
+      <div className="subtabs">
+        <button type="button" className={`subtab ${sub === 'breaks' ? 'active' : ''}`} onClick={() => setSub('breaks')}>Break Queue ({rows.filter((r) => r.status === 'OPEN').length} open)</button>
+        <button type="button" className={`subtab ${sub === 'signoff' ? 'active' : ''}`} onClick={() => setSub('signoff')}>Period Sign-off</button>
+        <button type="button" className={`subtab ${sub === 'statements' ? 'active' : ''}`} onClick={() => setSub('statements')}>Bank Statements</button>
+      </div>
+
+      {sub === 'breaks' && (
+        <div className="grid-2-wide">
+          <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+            <div className="m-table-wrap">
+              <table className="m-table">
+                <thead><tr><th>Check</th><th>Type</th><th>Bank</th><th style={{ textAlign: 'right' }}>Diff</th><th>Status</th></tr></thead>
+                <tbody>
+                  {rows.map((r) => (
+                    <tr key={r.id} className="clickable" onClick={() => setSelected(r)}>
+                      <td className="mono">{r.check_id}</td>
+                      <td style={{ fontWeight: 500 }}>{r.break_type}</td>
+                      <td>{r.bank}</td>
+                      <td className="num">{formatInrShort(r.diff_inr)}</td>
+                      <td><span className="pill" style={{ background: r.status === 'OPEN' ? 'var(--m-rose-soft)' : 'var(--m-surface-muted)', color: r.status === 'OPEN' ? 'var(--m-rose)' : 'var(--m-muted)' }}>{r.status}</span></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div className="card">
+            {!selected ? (
+              <p className="card-sub">Select a break to compare SAP vs Bank side by side.</p>
+            ) : (
+              <div>
+                <h3 className="card-title">{selected.check_id} · {selected.break_type}</h3>
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', margin: '1rem 0' }}>
+                  <div style={{ padding: '0.9rem', borderRadius: 10, background: 'var(--m-surface-muted)' }}>
+                    <div className="mono" style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>SAP VALUE</div>
+                    <div className="mono" style={{ fontSize: 13, marginTop: 4 }}>{selected.sap_value || 'Missing'}</div>
+                  </div>
+                  <div style={{ padding: '0.9rem', borderRadius: 10, background: 'var(--m-surface-muted)' }}>
+                    <div className="mono" style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>BANK VALUE</div>
+                    <div className="mono" style={{ fontSize: 13, marginTop: 4 }}>{selected.bank_value || 'Missing'}</div>
+                  </div>
+                </div>
+                <label className="m-label">Investigation note / acceptance reason</label>
+                <textarea className="m-textarea" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
+                <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.85rem' }}>
+                  <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => apiFetch(`/recon/breaks/${selected.id}/note`, user.email, { method: 'POST', body: JSON.stringify({ note: note || 'Investigating' }) }).then(() => { setNote(''); onToast('Note saved.'); load(); })}>Save note</button>
+                  <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => apiFetch(`/recon/breaks/${selected.id}/accept`, user.email, { method: 'POST', body: JSON.stringify({ reason: note || 'Accepted by Finance' }) }).then(() => { onToast('Break accepted.'); load(); }).catch((e) => setSignoffMsg(e.message))}>Accept break</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {sub === 'signoff' && (
+        <div className="card">
+          <h3 className="card-title">Period Sign-off Gate</h3>
+          <p className="card-sub" style={{ marginTop: 6 }}>Finance controller can sign off a period only when zero open breaks exceed Rs 1,00,000.</p>
+        </div>
+      )}
+
+      {sub === 'statements' && (
+        <div className="card">
+          <h3 className="card-title">Monthly Bank Statement Intake</h3>
+          <p className="card-sub" style={{ marginTop: 6 }}>5 bank statements loaded (HDFC, SBI, ICICI, AXIS, KOTAK). KOTAK is 100% clean; 10 break groups planted across others.</p>
+        </div>
+      )}
+    </div>
+  );
+};

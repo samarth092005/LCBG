@@ -15,3 +15,18 @@ export async function apiFetch<T = any>(path: string, userEmail: string, init?: 
   }
   return res.json();
 }
+
+export async function apiUpload<T = any>(path: string, userEmail: string, formData: FormData): Promise<T> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    method: 'POST',
+    headers: {
+      'X-Dev-User': userEmail,
+    },
+    body: formData,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ message: res.statusText }));
+    throw new Error(err.message || `HTTP ${res.status}`);
+  }
+  return res.json();
+}
