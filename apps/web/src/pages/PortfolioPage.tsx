@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Download } from '@carbon/icons-react';
-import { apiFetch } from '../api/client';
+import { Close, Download, Upload } from '@carbon/icons-react';
+import { apiFetch, apiUpload } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 import { BankBadge } from '../components/BankBadge';
 import { StatusPill } from '../components/StatusPill';
@@ -19,6 +19,21 @@ export const PortfolioPage: React.FC<{
   const [q, setQ] = useState('');
   const [bank, setBank] = useState('ALL');
   const [rows, setRows] = useState<any[]>([]);
+  const [reloadKey, setReloadKey] = useState(0);
+
+  // Import Data 2-box modal state
+  const [importOpen, setImportOpen] = useState(false);
+  const [s21Date, setS21Date] = useState('2027-03-24');
+  const [s21Source, setS21Source] = useState<'excel' | 'odata'>('excel');
+  const [uploadKind, setUploadKind] = useState<'sap' | 'statement' | 'document'>('sap');
+  const [stmtBank, setStmtBank] = useState('HDFC');
+  const [stmtDate, setStmtDate] = useState('2027-03-24');
+  const [docInstId, setDocInstId] = useState('');
+  const [docType, setDocType] = useState('CANCELLATION_ADVICE');
+  const [manualFile, setManualFile] = useState<File | null>(null);
+  const [importBusy, setImportBusy] = useState(false);
+  const [importMsg, setImportMsg] = useState('');
+  const [importErr, setImportErr] = useState('');
 
   useEffect(() => {
     if (subTab === 'deals') {
@@ -32,7 +47,54 @@ export const PortfolioPage: React.FC<{
       if (q) p.set('q', q);
       apiFetch(`/instruments?${p.toString()}`, user.email).then((d) => setRows(d.rows || [])).catch(() => {});
     }
-  }, [user.email, subTab, statusParam, closureView, bank, q]);
+  }, [user.email, subTab, statusParam, closureView, bank, q, reloadKey]);
+
+  const handleS21Sync = async () => {
+    setImportBusy(true);
+    setImportMsg('');
+    setImportErr('');
+    try {
+      await apiFetch('/pipeline/run', user.email, {
+        method: 'POST',
+        body: JSON.stringify({ as_of: s21Date, source: s21Source }),
+      });
+      setImportMsg(`SAP S21 read-only sync completed (${s21Source}, as of ${s21Date}).`);
+      setReloadKey((k) => k + 1);
+    } catch (e: any) {
+      setImportErr(e?.message || 'S21 sync failed');
+    } finally {
+      setImportBusy(false);
+    }
+  };
+
+  const handleManualUpload = async () => {
+    if (!manualFile) return;
+    setImportBusy(true);
+    setImportMsg('');
+    setImportErr('');
+    try {
+      const fd = new FormData();
+      fd.append('file', manualFile);
+      let endpoint = '/uploads/sap-export';
+      if (uploadKind === 'statement') {
+        endpoint = '/uploads/bank-statement';
+        fd.append('bank', stmtBank);
+        fd.append('statement_date', stmtDate);
+      } else if (uploadKind === 'document') {
+        endpoint = '/uploads/document';
+        fd.append('instrument_id', docInstId);
+        fd.append('doc_type', docType);
+      }
+      await apiUpload(endpoint, user.email, fd);
+      setImportMsg(`Uploaded "${manualFile.name}" successfully.`);
+      setManualFile(null);
+      setReloadKey((k) => k + 1);
+    } catch (e: any) {
+      setImportErr(e?.message || 'Upload failed');
+    } finally {
+      setImportBusy(false);
+    }
+  };
 
   const exportCsv = () => {
     const hdr = 'DealNo,BankRef,Kind,Bank,Counterparty,AmountINR,Validity,ClaimExpiry,Status\n';
@@ -50,8 +112,136 @@ export const PortfolioPage: React.FC<{
           <h1 className="page-h1">Portfolio</h1>
           <p className="page-sub">{rows.length} instruments · click any row for quick drawer &amp; circular milestones</p>
         </div>
-        <button type="button" className="m-btn m-btn-ghost" onClick={exportCsv}><Download size={15} /> Export CSV</button>
+        <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+          <button
+            type="button"
+            className="m-btn m-btn-primary"
+            onClick={() => { setImportMsg(''); setImportErr(''); setImportOpen(true); }}
+          >
+            <Upload size={15} /> Import Data
+          </button>
+          <button type="button" className="m-btn m-btn-ghost" onClick={exportCsv}><Download size={15} /> Export CSV</button>
+        </div>
       </div>
+
+      {importOpen && (
+        <div className="modal-center" onClick={() => setImportOpen(false)}>
+          <div className="modal-box" style={{ maxWidth: 820, width: '92vw' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '1rem' }}>
+              <div>
+                <h3 style={{ margin: 0, fontSize: 18, fontWeight: 600 }}>Import Portfolio Data</h3>
+                <p className="card-sub" style={{ marginTop: 4 }}>Choose read-only SAP S21 intake or manual file upload (SHA-256 verified, max 20 MB).</p>
+              </div>
+              <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => setImportOpen(false)} aria-label="Close"><Close size={16} /></button>
+            </div>
+
+            {importMsg && (
+              <div style={{ marginBottom: '0.9rem', padding: '0.65rem 0.9rem', borderRadius: 10, background: 'var(--m-emerald-soft)', color: '#047857', fontSize: 13 }}>
+                {importMsg}
+              </div>
+            )}
+            {importErr && <div className="m-error" style={{ marginBottom: '0.9rem' }}>{importErr}</div>}
+
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(290px, 1fr))', gap: '1rem' }}>
+              {/* Box 1: SAP S21 Read-Only Input */}
+              <div className="card" style={{ border: '1px solid var(--m-border)', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h4 style={{ margin: 0, fontSize: 14.5, fontWeight: 600 }}>From SAP S21</h4>
+                  <span className="pill" style={{ background: 'var(--m-accent-soft)', color: 'var(--m-accent)', fontSize: 10.5 }}>READ-ONLY</span>
+                </div>
+                <p className="card-sub" style={{ margin: 0 }}>
+                  Runs the 9-step engine pipeline on S21 exports (`deals_`, `flows_`, `postings_`, `partners_`, `po_`, `so_`, `fx_`) or read-only OData `GET`. Zero write-back to SAP.
+                </p>
+                <div>
+                  <label className="m-label">Source mode</label>
+                  <select className="m-select" value={s21Source} onChange={(e) => setS21Source(e.target.value as 'excel' | 'odata')}>
+                    <option value="excel">S21 ALV export folder (.xlsx / .csv)</option>
+                    <option value="odata">S21 OData service (read-only GET)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="m-label">As-of date</label>
+                  <input className="m-input mono" value={s21Date} onChange={(e) => setS21Date(e.target.value)} placeholder="YYYY-MM-DD" />
+                </div>
+                <button
+                  type="button"
+                  className="m-btn m-btn-primary"
+                  style={{ marginTop: 'auto' }}
+                  disabled={importBusy}
+                  onClick={handleS21Sync}
+                >
+                  {importBusy ? 'Running…' : 'Sync from SAP S21'}
+                </button>
+              </div>
+
+              {/* Box 2: Manual Upload */}
+              <div className="card" style={{ border: '1px solid var(--m-border)', display: 'flex', flexDirection: 'column', gap: '0.7rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <h4 style={{ margin: 0, fontSize: 14.5, fontWeight: 600 }}>Manual Upload</h4>
+                  <span className="pill" style={{ background: 'var(--m-surface-muted)', color: 'var(--m-muted)', fontSize: 10.5 }}>MAX 20 MB</span>
+                </div>
+                <div>
+                  <label className="m-label">File category</label>
+                  <select className="m-select" value={uploadKind} onChange={(e) => { setUploadKind(e.target.value as 'sap' | 'statement' | 'document'); setManualFile(null); }}>
+                    <option value="sap">SAP S21 Export (.xlsx / .csv)</option>
+                    <option value="statement">Bank Statement (.xlsx / .csv)</option>
+                    <option value="document">Evidence Document (.pdf / .png / .xlsx)</option>
+                  </select>
+                </div>
+
+                {uploadKind === 'statement' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.5rem' }}>
+                    <div>
+                      <label className="m-label">Bank</label>
+                      <select className="m-select" value={stmtBank} onChange={(e) => setStmtBank(e.target.value)}>
+                        {['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => <option key={b}>{b}</option>)}
+                      </select>
+                    </div>
+                    <div>
+                      <label className="m-label">Date</label>
+                      <input className="m-input mono" value={stmtDate} onChange={(e) => setStmtDate(e.target.value)} />
+                    </div>
+                  </div>
+                )}
+
+                {uploadKind === 'document' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.5fr', gap: '0.5rem' }}>
+                    <div>
+                      <label className="m-label">Instrument ID</label>
+                      <input className="m-input mono" placeholder="e.g. 12" value={docInstId} onChange={(e) => setDocInstId(e.target.value)} />
+                    </div>
+                    <div>
+                      <label className="m-label">Doc type</label>
+                      <select className="m-select" value={docType} onChange={(e) => setDocType(e.target.value)}>
+                        {['CANCELLATION_ADVICE', 'RELEASE_LETTER', 'ORIGINAL_RETURNED', 'BANK_VERIFICATION', 'BG_SCAN', 'ISSUE_ADVICE', 'DOC_ARRIVAL_ADVICE', 'ACCEPTANCE_ADVICE', 'BILL_OF_ENTRY'].map((dt) => <option key={dt}>{dt}</option>)}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                <div>
+                  <label className="m-label">Select file</label>
+                  <input
+                    type="file"
+                    accept={uploadKind === 'document' ? '.pdf,.png,.jpg,.jpeg,.xlsx,.csv' : '.xlsx,.xlsm,.csv'}
+                    onChange={(e) => setManualFile(e.target.files?.[0] || null)}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  className="m-btn m-btn-soft"
+                  style={{ marginTop: 'auto' }}
+                  disabled={importBusy || !manualFile || (uploadKind === 'document' && !docInstId)}
+                  onClick={handleManualUpload}
+                >
+                  {importBusy ? 'Uploading…' : 'Upload file'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <div className="subtabs">
         {[['register', 'Register'], ['deals', 'Linked Deals'], ['closure', 'Closure & Released']].map(([k, lbl]) => (
