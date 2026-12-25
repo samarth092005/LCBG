@@ -12,6 +12,7 @@ export const OverviewPage: React.FC<{
   onToast: (msg: string) => void;
 }> = ({ user, onNavigate, onToast }) => {
   const [data, setData] = useState<any>(null);
+  const [cfoFlow, setCfoFlow] = useState<any>(null);
   const [business, setBusiness] = useState('All');
   const [decide, setDecide] = useState<any>(null);
   const [decision, setDecision] = useState('RELEASE');
@@ -20,6 +21,7 @@ export const OverviewPage: React.FC<{
   const load = () => {
     const q = business !== 'All' ? `?business=${business}` : '';
     apiFetch(`/dashboard/summary${q}`, user.email).then(setData).catch(() => {});
+    apiFetch('/cfo/flow-summary', user.email).then(setCfoFlow).catch(() => {});
   };
 
   useEffect(() => { load(); }, [user.email, business]);
@@ -85,6 +87,29 @@ export const OverviewPage: React.FC<{
           </div>
         </div>
       </div>
+
+      {/* CFO "Where is the money stuck" 3-party tiles (Spec §8.2) */}
+      {cfoFlow?.waiting && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem', marginBottom: '1.1rem' }}>
+          {([
+            ['bank', 'Waiting on banks', '#7c3aed'],
+            ['us', 'Waiting on us (Astral)', '#2563eb'],
+            ['counterparty', 'Waiting on counterparties', '#0d9488'],
+          ] as const).map(([key, title, color]) => {
+            const g = cfoFlow.waiting[key] || { count: 0, amount_inr: 0, margin_inr: 0 };
+            return (
+              <div key={key} className="card" style={{ padding: '0.85rem 1rem', borderLeft: `4px solid ${color}` }}>
+                <div className="card-sub" style={{ fontSize: 11.5 }}>{title}</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 4 }}>
+                  <span style={{ fontSize: 20, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>{formatInrShort(g.amount_inr)}</span>
+                  <span className="pill" style={{ background: 'var(--m-surface-muted)', fontSize: 11 }}>{g.count} open</span>
+                </div>
+                <div className="card-sub" style={{ fontSize: 11, marginTop: 2 }}>Margin locked: {formatInrShort(g.margin_inr)}</div>
+              </div>
+            );
+          })}
+        </div>
+      )}
 
       {/* 4 compact secondary KPIs */}
       <div className="kpi-sub-grid">

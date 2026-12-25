@@ -27,6 +27,8 @@ deals:
   usance_base: [UsanceBase, "Usance Base"]
   confirmed: [Confirmed]
   revolving: [Revolving]
+  revolve_count: [RevolveCount, "Revolve Count"]
+  revolutions_used: [RevolutionsUsed, "Revolutions Used"]
   transferable: [Transferable]
   incoterm: [Incoterm, Incoterms]
   bg_type: [BgType, "BG Type"]

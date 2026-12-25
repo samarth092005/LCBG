@@ -8,7 +8,7 @@ import os
 from datetime import date
 
 from lcbg_engine.dummy.generator import generate_dataset, write_dummy_bundle
-from lcbg_engine.pipeline import run_pipeline, run_reconcile_only, send_alerts
+from lcbg_engine.pipeline import derive_single_instrument, run_pipeline, run_reconcile_only, send_alerts
 
 
 def cmd_generate_dummy(args: argparse.Namespace) -> None:
@@ -47,6 +47,12 @@ def cmd_run_pipeline(args: argparse.Namespace) -> None:
         database_url=args.db,
         statements_dir=args.statements,
     )
+    print(json.dumps(result, indent=2, default=str))
+
+
+def cmd_derive(args: argparse.Namespace) -> None:
+    as_of = date.fromisoformat(args.as_of)
+    result = derive_single_instrument(instrument_id=int(args.instrument), as_of=as_of, database_url=args.db)
     print(json.dumps(result, indent=2, default=str))
 
 
@@ -90,6 +96,12 @@ def main() -> None:
     p_run.add_argument("--statements", default=None)
     p_run.add_argument("--db", default=None)
     p_run.set_defaults(func=cmd_run_pipeline)
+
+    p_der = sub.add_parser("derive", help="Immediately re-derive a single instrument (party flow, status, checklist, alerts)")
+    p_der.add_argument("--instrument", required=True, type=int)
+    p_der.add_argument("--as-of", default=os.environ.get("AS_OF_DATE", "2027-03-24"))
+    p_der.add_argument("--db", default=None)
+    p_der.set_defaults(func=cmd_derive)
 
     p_rec = sub.add_parser("reconcile", help="Re-run reconciliation and alerts against existing DB data")
     p_rec.add_argument("--as-of", default=os.environ.get("AS_OF_DATE", "2027-03-24"))

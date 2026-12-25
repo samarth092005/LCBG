@@ -290,6 +290,62 @@ class InstrumentMilestone(Base):
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=_utcnow)
 
 
+class FlowStep(Base):
+    __tablename__ = "flow_step"
+    __table_args__ = (UniqueConstraint("instrument_id", "step_id", name="uq_flow_step_inst"),)
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    instrument_id: Mapped[int] = mapped_column(PKInt, ForeignKey("instrument.id"), nullable=False)
+    step_id: Mapped[str] = mapped_column(Text, nullable=False)
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    lane: Mapped[str] = mapped_column(Text, nullable=False)
+    track: Mapped[str] = mapped_column(Text, nullable=False, default="MAIN")  # MAIN | EVENT
+    step_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    step_type: Mapped[str] = mapped_column(Text, nullable=False, default="AUTO")  # AUTO | CONFIRM | AUTO_DOC
+    requires_checker: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    state: Mapped[str] = mapped_column(Text, nullable=False, default="NOT_STARTED")
+    waiting_on_party: Mapped[Optional[str]] = mapped_column(Text)
+    waiting_on_detail: Mapped[Optional[str]] = mapped_column(Text)
+    due_date: Mapped[Optional[date]] = mapped_column(Date)
+    reached_on: Mapped[Optional[date]] = mapped_column(Date)
+    evidence_ids: Mapped[Optional[Any]] = mapped_column(JSONType)
+    checks_json: Mapped[Optional[Any]] = mapped_column(JSONType)
+    override_by: Mapped[Optional[str]] = mapped_column(Text)
+    override_reason: Mapped[Optional[str]] = mapped_column(Text)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class RequiredDocument(Base):
+    __tablename__ = "required_document"
+    __table_args__ = (UniqueConstraint("instrument_id", "doc_type", name="uq_req_doc_inst_type"),)
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    instrument_id: Mapped[int] = mapped_column(PKInt, ForeignKey("instrument.id"), nullable=False)
+    doc_type: Mapped[str] = mapped_column(Text, nullable=False)
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    copies: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    due_date: Mapped[Optional[date]] = mapped_column(Date)
+    state: Mapped[str] = mapped_column(Text, nullable=False, default="REQUIRED")  # REQUIRED|DUE|RECEIVED|VERIFIED|REJECTED|WAIVED
+    document_id: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("document.id"))
+    reject_reason: Mapped[Optional[str]] = mapped_column(Text)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class PartyCheck(Base):
+    __tablename__ = "party_check"
+    __table_args__ = (UniqueConstraint("instrument_id", "step_id", "code", name="uq_party_check_inst_step_code"),)
+    id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
+    instrument_id: Mapped[int] = mapped_column(PKInt, ForeignKey("instrument.id"), nullable=False)
+    step_id: Mapped[str] = mapped_column(Text, nullable=False)
+    code: Mapped[str] = mapped_column(Text, nullable=False)
+    party: Mapped[str] = mapped_column(Text, nullable=False)  # BANK | BUYER | SELLER | APPLICANT | BENEFICIARY
+    label: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(Text, nullable=False, default="UNKNOWN")  # PASS | FAIL | WARN | UNKNOWN
+    detail: Mapped[Optional[str]] = mapped_column(Text)
+    as_of: Mapped[Optional[date]] = mapped_column(Date)
+    override_by: Mapped[Optional[str]] = mapped_column(Text)
+    override_reason: Mapped[Optional[str]] = mapped_column(Text)
+    updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class InstrumentVersion(Base):
     __tablename__ = "instrument_version"
     id: Mapped[int] = mapped_column(PKInt, primary_key=True, autoincrement=True)
@@ -372,6 +428,11 @@ class Document(Base):
     uploaded_by: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("app_user.id"))
     uploaded_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), default=_utcnow)
     note: Mapped[Optional[str]] = mapped_column(Text)
+    fields_json: Mapped[Optional[Any]] = mapped_column(JSONType)
+    state: Mapped[str] = mapped_column(Text, nullable=False, default="RECEIVED")  # RECEIVED | VERIFIED | REJECTED | WAIVED
+    verified_by: Mapped[Optional[int]] = mapped_column(PKInt, ForeignKey("app_user.id"))
+    verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    reject_reason: Mapped[Optional[str]] = mapped_column(Text)
 
 
 class CustodyLog(Base):

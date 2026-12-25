@@ -163,6 +163,8 @@ def normalise_deal(
         "usance_base": raw.get("usance_base"),
         "confirmed": bool(raw.get("confirmed")),
         "revolving": bool(raw.get("revolving")),
+        "revolve_count": int(raw["revolve_count"]) if raw.get("revolve_count") not in (None, "") else None,
+        "revolutions_used": int(raw["revolutions_used"]) if raw.get("revolutions_used") not in (None, "") else 0,
         "transferable": bool(raw.get("transferable")),
         "incoterm": raw.get("incoterm"),
         "first_demand": raw.get("first_demand"),

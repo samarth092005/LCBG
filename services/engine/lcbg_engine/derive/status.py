@@ -63,8 +63,9 @@ def derive_milestones(inst: Dict[str, Any], docs: Set[str], as_of: date) -> Tupl
         }
 
     if kind in BG_LIFECYCLE:
+        b1_inferred = has_link or bool(inst.get("requested")) or activity_status in ("ORDER", "CONTRACT", "SETTLED") or has_maker_checker or has_bank_ref
         rows = [
-            _row("B1", "Requested", "MAIN", has_link or bool(inst.get("requested")) or activity_status in ("ORDER", "CONTRACT", "SETTLED"), start_date if has_link else None, "LINK" if has_link else "ACTIVITY", links_list[0] if links_list else activity_status or None),
+            _row("B1", "Requested", "MAIN", b1_inferred, start_date if b1_inferred else None, "LINK" if has_link else ("ACTIVITY" if activity_status else "INFERRED"), links_list[0] if links_list else (activity_status or "SAP_DEAL")),
             _row("B2", "Deal created and checked", "MAIN", has_maker_checker, start_date if has_maker_checker else None, "SAP_USER" if has_checker else "ACTIVITY", f"{inst.get('created_by') or ''}/{inst.get('checked_by') or ''}".strip("/") or activity_status or None),
             _row("B3", "Issued and delivered", "MAIN", has_bank_ref and ("BG_SCAN" in docs or bool(inst.get("has_commission_flow"))), doc_dates.get("BG_SCAN") or (start_date if has_bank_ref else None), "DOC" if "BG_SCAN" in docs else "FLOW", inst.get("bank_ref_no")),
         ]
@@ -80,8 +81,9 @@ def derive_milestones(inst: Dict[str, Any], docs: Set[str], as_of: date) -> Tupl
             _row("B8", "Cancelled by bank and closed", "MAIN", bool(inst.get("b8_closed")) or ("CANCELLATION_ADVICE" in docs and bool(inst.get("closure_complete"))), inst.get("cancellation_date") or doc_dates.get("CANCELLATION_ADVICE"), "DOC" if "CANCELLATION_ADVICE" in docs else "STATUS", "CANCELLATION_ADVICE" if "CANCELLATION_ADVICE" in docs else inst.get("closed_reason")),
         ])
     else:
+        l1_inferred = has_link or bool(inst.get("requested")) or activity_status in ("ORDER", "CONTRACT", "SETTLED") or has_maker_checker or has_bank_ref
         rows = [
-            _row("L1", "Need raised", "MAIN", has_link or bool(inst.get("requested")) or activity_status in ("ORDER", "CONTRACT", "SETTLED"), start_date if has_link else None, "LINK" if has_link else "ACTIVITY", links_list[0] if links_list else activity_status or None),
+            _row("L1", "Need raised", "MAIN", l1_inferred, start_date if l1_inferred else None, "LINK" if has_link else ("ACTIVITY" if activity_status else "INFERRED"), links_list[0] if links_list else (activity_status or "SAP_DEAL")),
             _row("L2", "Deal created and checked", "MAIN", has_maker_checker, start_date if has_maker_checker else None, "SAP_USER" if has_checker else "ACTIVITY", f"{inst.get('created_by') or ''}/{inst.get('checked_by') or ''}".strip("/") or activity_status or None),
             _row("L3", "Issued", "MAIN", has_bank_ref and ("ISSUE_ADVICE" in docs or bool(inst.get("has_commission_flow")) or bool(inst.get("has_margin_flow"))), doc_dates.get("ISSUE_ADVICE") or (start_date if has_bank_ref else None), "DOC" if "ISSUE_ADVICE" in docs else "FLOW", inst.get("bank_ref_no")),
             _row("L4", "Amended", "EVENT", version_no > 1, inst.get("last_version_date"), "VERSION", f"v{version_no}" if version_no > 1 else None),

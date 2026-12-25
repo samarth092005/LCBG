@@ -36,6 +36,7 @@ from lcbg_engine.db.models import (
     FacilityLimit,
     FiPosting,
     Flow,
+    FlowStep,
     FxRate,
     HolidayCalendar,
     Instrument,
@@ -48,8 +49,10 @@ from lcbg_engine.db.models import (
     LimitSnapshot,
     Link,
     MoneyReleased,
+    PartyCheck,
     PipelineRun,
     ReconBreak,
+    RequiredDocument,
     Setting,
     StampDutyRule,
     ValidationResult,
@@ -57,6 +60,7 @@ from lcbg_engine.db.models import (
 from lcbg_engine.db.session import get_engine, init_db, session_scope
 from lcbg_engine.derive.calc import commission_for_period, inr_value, r2, required_margin
 from lcbg_engine.derive.limits import compute_bank_limits
+from lcbg_engine.derive.party_flow import derive_party_flow
 from lcbg_engine.derive.status import (
     compute_money_released,
     compute_wasted_for_instrument,
@@ -382,11 +386,6 @@ def _seed_reference_json(session: Session, inbox: Path) -> None:
             ))
             inst.version_no = max(int(inst.version_no or 1), int(ver["version_no"]))
 
-        # Apply N3 alert triggers directly onto the target instruments so rules A13, A14, A17, A18 fire cleanly
-        tr = st.get("alert_triggers") or {}
-        if tr.get("a13_export_deal") in inst_by_deal:
-            ex_i = inst_by_deal[tr["a13_export_deal"]]
-            ex_i.latest_shipment_date = date.fromisoformat((inbox.name and str(ex_i.start_date)) or "2027-03-27")
         session.flush()
 
 
@@ -405,14 +404,12 @@ def run_derive_and_validate(
     run_id: int,
     as_of: date,
     settings: Dict[str, Any],
-    alert_triggers: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, int]:
     """Steps 6 & 7: validate V1-V24, derive status/milestones/closure/money_released/limits."""
     fx_map = _get_fx_map(session, as_of)
     banks = session.execute(select(Bank)).scalars().all()
     instruments = session.execute(select(Instrument)).scalars().all()
     fl_rows = session.execute(select(FacilityLimit)).scalars().all()
-    tr = alert_triggers or {}
 
     docs_by_inst: Dict[int, Set[str]] = {}
     doc_dates_by_inst: Dict[int, Dict[str, date]] = {}
@@ -559,7 +556,7 @@ def run_derive_and_validate(
             for dr in drlist
         )
         unused_released = bool(sap_settled and not has_unpaid_drawing)
-        verification_failed = tr.get("a22_fake_received_bg_deal") == inst.deal_no
+        verification_failed = ("VERIFICATION_FAILED" in dset)
         non_renewal_sent = decided_by_inst.get(inst.id) == "NON_RENEWAL"
         known_kind = inst.kind in (
             "ISSUED_BG", "RECEIVED_BG", "SBLC", "IMPORT_LC", "EXPORT_LC", "INLAND_LC"
@@ -668,7 +665,8 @@ def run_derive_and_validate(
                 )
                 session.add(cc)
                 existing_cc[item["code"]] = cc
-            elif item["auto"]:
+            elif item["auto"] or item["code"] in ("BG_2", "RBG_2"):
+                # L-UI2: evidence-derived items refresh from live docs every run!
                 cc.done = bool(item["done"])
             if cc.done:
                 done_cnt += 1
@@ -842,6 +840,101 @@ def run_derive_and_validate(
             existing_ls.used_inr = s["used_inr"]
             existing_ls.headroom_inr = s["headroom_inr"]
             existing_ls.utilisation_pct = s["utilisation_pct"]
+
+    # Persist party-flow swimlane steps, required documents & party checks (Spec §6)
+    bank_by_id_pf = {b.id: {"swift_bic": b.swift_bic, "ifsc": b.ifsc, "short_code": b.short_code} for b in banks}
+    snap_by_key = {(s["bank_id"], s["limit_type"]): s for s in snaps}
+    fl_valid_by_key: Dict[Tuple[int, str], date] = {}
+    for fl in fl_rows:
+        if fl.bank_id and fl.valid_to:
+            fl_valid_by_key[(fl.bank_id, fl.limit_type)] = fl.valid_to
+    docs_raw_by_inst: Dict[int, List[Dict[str, Any]]] = {}
+    for d in session.execute(select(Document)).scalars().all():
+        if d.instrument_id:
+            docs_raw_by_inst.setdefault(d.instrument_id, []).append({
+                "id": d.id,
+                "doc_type": d.doc_type,
+                "doc_date": d.doc_date,
+                "state": d.state or "RECEIVED",
+                "reject_reason": d.reject_reason,
+            })
+    existing_checks_ov: Dict[Tuple[int, str], Tuple[str, str]] = {}
+    for pc in session.execute(select(PartyCheck).where(PartyCheck.override_by.is_not(None))).scalars().all():
+        if pc.override_by:
+            existing_checks_ov[(pc.instrument_id, pc.code)] = (pc.override_by, pc.override_reason or "")
+    existing_fs_map: Dict[Tuple[int, str], FlowStep] = {
+        (fs.instrument_id, fs.step_id): fs for fs in session.execute(select(FlowStep)).scalars().all()
+    }
+    existing_rd_map: Dict[Tuple[int, str], RequiredDocument] = {
+        (rd.instrument_id, rd.doc_type): rd for rd in session.execute(select(RequiredDocument)).scalars().all()
+    }
+    existing_pc_map: Dict[Tuple[int, str, str], PartyCheck] = {
+        (pc.instrument_id, pc.step_id, pc.code): pc for pc in session.execute(select(PartyCheck)).scalars().all()
+    }
+    for inst_d in inst_dicts:
+        iid = inst_d["id"]
+        bid = inst_d.get("bank_id")
+        ltype = "BG" if inst_d["kind"] in ("ISSUED_BG", "RECEIVED_BG", "SBLC") else "LC"
+        snap = snap_by_key.get((bid, ltype)) if bid else None
+        inst_ov = {code: val for (oi, code), val in existing_checks_ov.items() if oi == iid}
+        plist_pf = postings_by_inst.get(iid, [])
+        flist_pf = flows_by_inst.get(iid, [])
+        inst_d["has_margin_posting"] = any(fl.category == "MARGIN" and fl.posted for fl in flist_pf) or bool(plist_pf and any(fl.category == "MARGIN" for fl in flist_pf))
+        inst_d["has_commission_posting"] = any(fl.category == "COMMISSION" and fl.posted for fl in flist_pf)
+        inst_d["has_margin_debit"] = bool(inst_d["has_margin_posting"] and inst_d.get("has_bank_statement"))
+        inst_d["has_discrepancy"] = bool(disc_by_inst.get(iid))
+        pf = derive_party_flow(
+            inst_d,
+            docs=docs_raw_by_inst.get(iid, []),
+            as_of=as_of,
+            bank_info=bank_by_id_pf.get(bid) if bid else None,
+            sanction_valid_to=fl_valid_by_key.get((bid, ltype)) if bid else None,
+            limit_headroom_inr=snap["headroom_inr"] if snap else None,
+            limit_util_pct=snap["utilisation_pct"] if snap else None,
+            overrides=inst_ov,
+        )
+        for rd in pf["required_documents"]:
+            row = existing_rd_map.get((iid, rd["doc_type"]))
+            if row is None:
+                row = RequiredDocument(instrument_id=iid, doc_type=rd["doc_type"], label=rd["label"], copies=rd["copies"])
+                session.add(row)
+                existing_rd_map[(iid, rd["doc_type"])] = row
+            row.label = rd["label"]
+            row.copies = rd["copies"]
+            row.due_date = rd["due_date"]
+            row.state = rd["state"]
+            row.document_id = rd["document_id"]
+            row.reject_reason = rd["reject_reason"]
+        for c in pf["party_checks"]:
+            row = existing_pc_map.get((iid, c["step_id"], c["code"]))
+            if row is None:
+                row = PartyCheck(instrument_id=iid, step_id=c["step_id"], code=c["code"], party=c["party"], label=c["label"])
+                session.add(row)
+                existing_pc_map[(iid, c["step_id"], c["code"])] = row
+            row.party = c["party"]
+            row.label = c["label"]
+            row.status = c["status"]
+            row.detail = c["detail"]
+            row.as_of = c["as_of"]
+        for stp in pf["steps"]:
+            row = existing_fs_map.get((iid, stp["step_id"]))
+            if row is None:
+                row = FlowStep(instrument_id=iid, step_id=stp["step_id"], label=stp["label"], lane=stp["lane"])
+                session.add(row)
+                existing_fs_map[(iid, stp["step_id"])] = row
+            row.label = stp["label"]
+            row.lane = stp["lane"]
+            row.track = stp["track"]
+            row.step_order = stp["step_order"]
+            row.step_type = stp["step_type"]
+            row.requires_checker = stp["requires_checker"]
+            row.state = stp["state"]
+            row.waiting_on_party = stp["waiting_on_party"]
+            row.waiting_on_detail = stp["waiting_on_detail"]
+            row.due_date = stp["due_date"]
+            row.reached_on = stp["reached_on"]
+            row.evidence_ids = stp["evidence_ids"]
+            row.checks_json = stp["checks_json"]
 
     # Daily exposure snapshot
     exp_agg: Dict[Tuple[int, str], Tuple[Decimal, int]] = {}
@@ -1059,7 +1152,6 @@ def run_alert_persistence(
     session: Session,
     as_of: date,
     settings: Dict[str, Any],
-    alert_triggers: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, int]:
     """Step 9: evaluate A1-A24, persist deduplicated live alerts, auto-resolve cleared ones."""
     instruments = session.execute(select(Instrument)).scalars().all()
@@ -1109,7 +1201,6 @@ def run_alert_persistence(
             if dr.paid_date:
                 paid_inst_ids.add(dr.instrument_id)
 
-    tr = alert_triggers or {}
     inst_dicts = []
     for i in instruments:
         mat_date = i.maturity_date or overdue_mat_by_inst.get(i.id)
@@ -1117,20 +1208,7 @@ def run_alert_persistence(
         revolving = i.revolving
         rev_count = i.revolve_count
         rev_used = i.revolutions_used
-        ver_failed = False
-
-        if tr.get("a13_export_deal") == i.deal_no:
-            ship_date = as_of + timedelta(days=4)
-        if tr.get("a14_revolving_deal") == i.deal_no:
-            revolving = True
-            rev_count = 6
-            rev_used = 6
-        if tr.get("a17_import_no_docs_deal") == i.deal_no:
-            ship_date = as_of - timedelta(days=10)
-        if tr.get("a18_overdue_maturity_deal") == i.deal_no:
-            mat_date = as_of - timedelta(days=5)
-        if tr.get("a22_fake_received_bg_deal") == i.deal_no:
-            ver_failed = True
+        ver_failed = "VERIFICATION_FAILED" in set(docs_by_inst.get(i.id, []))
 
         inst_dicts.append({
             "id": i.id,
@@ -1177,13 +1255,22 @@ def run_alert_persistence(
         if fl.valid_to and (fl.valid_to - as_of).days <= 60
     ]
 
-    # A24: Missing bank statement (from alert_triggers when configured)
+    # A24: Missing bank statement for the previous completed month (computed from real DB rows!)
+    last_month_end = as_of.replace(day=1) - timedelta(days=1)
+    latest_stmt_date_by_bank: Dict[int, date] = {}
+    for st_row in session.execute(select(BankStatement)).scalars().all():
+        if st_row.bank_id and st_row.statement_date:
+            prev_dt = latest_stmt_date_by_bank.get(st_row.bank_id)
+            if prev_dt is None or st_row.statement_date > prev_dt:
+                latest_stmt_date_by_bank[st_row.bank_id] = st_row.statement_date
+    banks_with_open = {i.bank_id for i in instruments if i.bank_id and i.direction == "ISSUED" and i.status != "CLOSED"}
     banks_missing: List[Dict[str, Any]] = []
-    miss_code = tr.get("a24_missing_statement_bank")
-    if miss_code:
-        for b in banks_by_id.values():
-            if b.short_code == miss_code:
-                banks_missing.append({"id": b.id, "short_code": b.short_code, "missing_month": as_of.strftime("%Y-%m")})
+    for bid in sorted(banks_with_open):
+        latest_dt = latest_stmt_date_by_bank.get(bid)
+        if latest_dt is None or latest_dt < last_month_end.replace(day=1):
+            b = banks_by_id.get(bid)
+            if b:
+                banks_missing.append({"id": b.id, "short_code": b.short_code, "missing_month": last_month_end.strftime("%Y-%m")})
 
     snaps = [
         {
@@ -1358,14 +1445,8 @@ def run_pipeline(
             # Seed optional reference files (facility_limits, users, documents_manifest)
             _seed_reference_json(session, inbox)
 
-            # Load optional alert triggers early so derive_and_validate & alert_persistence agree
-            alert_triggers = None
-            st_path = inbox / "structures.json"
-            if st_path.exists():
-                alert_triggers = (json.loads(st_path.read_text(encoding="utf-8"))).get("alert_triggers")
-
             # Steps 6 & 7: Validate + Derive
-            derive_stats = run_derive_and_validate(session, run.id, as_of, settings, alert_triggers=alert_triggers)
+            derive_stats = run_derive_and_validate(session, run.id, as_of, settings)
 
             # Step 8: Ingest bank statements & reconcile (P3: count only newly ingested files)
             existing_stmt_shas = {
@@ -1384,7 +1465,7 @@ def run_pipeline(
             recon_stats = run_reconciliation(session, run.id, as_of, settings)
 
             # Step 9: Alerts + EventLog + Finalize
-            alert_stats = run_alert_persistence(session, as_of, settings, alert_triggers=alert_triggers)
+            alert_stats = run_alert_persistence(session, as_of, settings)
 
             stats = {
                 "staged_rows": staged,
@@ -1436,6 +1517,39 @@ def run_reconcile_only(*, as_of: date, database_url: Optional[str] = None) -> Di
         run.stats = stats
         run.finished_at = _utcnow()
         return {"run_id": run.id, "status": "SUCCESS", "stats": stats}
+
+
+def derive_single_instrument(*, instrument_id: int, as_of: date, database_url: Optional[str] = None) -> Dict[str, Any]:
+    """L-UI1: Re-derive status, milestones, checklist & party-flow immediately after a portal action."""
+    engine = get_engine(database_url)
+    init_db(engine)
+    try:
+        with session_scope(engine) as session:
+            settings = _load_settings(session)
+            run = PipelineRun(as_of=as_of, source_mode="derive-single", status="RUNNING")
+            session.add(run)
+            session.flush()
+            derive_stats = run_derive_and_validate(session, run.id, as_of, settings)
+            alert_stats = run_alert_persistence(session, as_of, settings)
+            inst = session.get(Instrument, instrument_id)
+            run.status = "SUCCESS"
+            run.stats = {"instrument_id": instrument_id, **derive_stats, **alert_stats}
+            run.finished_at = _utcnow()
+            if not inst:
+                return {"ok": False, "error": f"Instrument {instrument_id} not found"}
+            steps = session.execute(select(FlowStep).where(FlowStep.instrument_id == instrument_id).order_by(FlowStep.step_order)).scalars().all()
+            return {
+                "ok": True,
+                "instrument_id": instrument_id,
+                "status": inst.status,
+                "milestone": inst.milestone,
+                "steps": [
+                    {"step_id": s.step_id, "label": s.label, "lane": s.lane, "state": s.state, "waiting_on_party": s.waiting_on_party, "waiting_on_detail": s.waiting_on_detail}
+                    for s in steps
+                ],
+            }
+    finally:
+        engine.dispose()
 
 
 def send_alerts(

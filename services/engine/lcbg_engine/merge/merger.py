@@ -215,6 +215,8 @@ def merge_deals(
                 usance_base=d.get("usance_base"),
                 confirmed=bool(d.get("confirmed")),
                 revolving=bool(d.get("revolving")),
+                revolve_count=d.get("revolve_count"),
+                revolutions_used=int(d.get("revolutions_used") or 0),
                 transferable=bool(d.get("transferable")),
                 incoterm=d.get("incoterm"),
                 first_demand=d.get("first_demand"),

@@ -1237,6 +1237,121 @@ export class ApiController {
     return serializeJson({ enabled: Boolean(settings.agents_enabled), rows });
   }
 
+  @Get('instruments/:id/flow')
+  async getInstrumentFlow(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const inst = (snap.instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+      if (!inst) throw new NotFoundException('Instrument not found');
+      return {
+        instrument_id: inst.id,
+        deal_no: inst.deal_no,
+        kind: inst.kind,
+        status: inst.status,
+        ...(inst.flow || { lanes: [], steps: [], required_documents: [], party_checks: [], next_action: null }),
+      };
+    }
+    const inst = await this.data.prisma.instrument.findFirst({ where: { dealNo: id } });
+    if (!inst) throw new NotFoundException('Instrument not found');
+    return { instrument_id: Number(inst.id), deal_no: inst.dealNo, kind: inst.kind, status: inst.status, lanes: [], steps: [], required_documents: [], party_checks: [], next_action: null };
+  }
+
+  @Get('cfo/flow-summary')
+  async getCfoFlowSummary(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      return snap.cfo_flow_summary || {
+        waiting: { bank: { count: 0, amount_inr: 0, margin_inr: 0 }, us: { count: 0, amount_inr: 0, margin_inr: 0 }, counterparty: { count: 0, amount_inr: 0, margin_inr: 0 } },
+        by_step: [],
+        top_stuck: [],
+      };
+    }
+    return {
+      waiting: { bank: { count: 0, amount_inr: 0, margin_inr: 0 }, us: { count: 0, amount_inr: 0, margin_inr: 0 }, counterparty: { count: 0, amount_inr: 0, margin_inr: 0 } },
+      by_step: [],
+      top_stuck: [],
+    };
+  }
+
+  @Post('instruments/:id/steps/:step/confirm')
+  async confirmFlowStep(
+    @Param('id') id: string,
+    @Param('step') step: string,
+    @Body() body: { note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      throw new ForbiddenException('Writes are disabled in read-only snapshot mode (LG5). Start PostgreSQL or SQLite API mode.');
+    }
+    const enginePath = path.resolve(process.cwd(), '../../services/engine');
+    const asOf = await this.data.getAsOfDate();
+    await this.data.logEvent(user, 'STEP_CONFIRMED', 'flow_step', `${id}:${step}`, null, { note: body.note || '' });
+    const { stdout } = await execFileAsync(
+      'python',
+      ['-m', 'lcbg_engine.cli', 'derive', '--instrument', id, '--as-of', asOf],
+      { env: { ...process.env, PYTHONPATH: enginePath }, timeout: 30000 },
+    );
+    return JSON.parse(stdout);
+  }
+
+  @Post('documents/:id/verify')
+  async verifyDocument(
+    @Param('id') id: string,
+    @Body() body: { uploader_email?: string; note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    if (body.uploader_email && body.uploader_email.toLowerCase() === user.email.toLowerCase()) {
+      throw new ForbiddenException('Maker-checker violation: uploader cannot verify their own document (Spec §5.3).');
+    }
+    if (this.data.useSnapshot) {
+      throw new ForbiddenException('Writes are disabled in read-only snapshot mode (LG5).');
+    }
+    await this.data.logEvent(user, 'DOCUMENT_VERIFIED', 'document', id, null, { note: body.note || '' });
+    return { ok: true, id, state: 'VERIFIED', verified_by: user.email };
+  }
+
+  @Post('documents/:id/reject')
+  async rejectDocument(
+    @Param('id') id: string,
+    @Body() body: { reason?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      throw new ForbiddenException('Writes are disabled in read-only snapshot mode (LG5).');
+    }
+    if (!body.reason || body.reason.trim().length < 5) {
+      throw new ConflictException('Rejection reason (>= 5 characters) is required.');
+    }
+    await this.data.logEvent(user, 'DOCUMENT_REJECTED', 'document', id, null, { reason: body.reason });
+    return { ok: true, id, state: 'REJECTED', reason: body.reason };
+  }
+
+  @Post('instruments/:id/checks/:code/override')
+  async overridePartyCheck(
+    @Param('id') id: string,
+    @Param('code') code: string,
+    @Body() body: { reason?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    if (user.role !== 'TREASURY_HEAD') {
+      throw new ForbiddenException('Only TREASURY_HEAD can override a party check (Spec §4).');
+    }
+    if (!body.reason || body.reason.trim().length < 20) {
+      throw new ConflictException('Override reason must be at least 20 characters.');
+    }
+    if (this.data.useSnapshot) {
+      throw new ForbiddenException('Writes are disabled in read-only snapshot mode (LG5).');
+    }
+    await this.data.logEvent(user, 'CHECK_OVERRIDDEN', 'party_check', `${id}:${code}`, null, { reason: body.reason });
+    return { ok: true, instrument_id: id, code, override_by: user.email, override_reason: body.reason };
+  }
+
   @Post('agents/ask')
   askAgent(@Body() body: { question: string }) {
     return {

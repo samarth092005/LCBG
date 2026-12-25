@@ -6,6 +6,7 @@ import { SessionUser } from '../components/AuthView';
 import { BankBadge } from '../components/BankBadge';
 import { buildMilestonesForInstrument } from '../components/DetailDrawer';
 import { MilestoneNode, MilestoneStepper } from '../components/MilestoneStepper';
+import { PartySwimlane } from '../components/PartySwimlane';
 import { StatusPill } from '../components/StatusPill';
 import { formatDate, formatInrExact, formatInrShort } from '../utils/format';
 
@@ -93,13 +94,21 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       </div>
 
-      {/* Engine-backed Circular Connected Milestone Stepper */}
+      {/* 3-Party Swimlane Flow & Documents Strip (Spec §8.1) */}
       <div className="card" style={{ marginBottom: '1.25rem' }}>
-        <MilestoneStepper
-          steps={buildMilestonesForInstrument(inst)}
-          getActionLabel={getMilestoneActionLabel}
-          onAction={handleMilestoneAction}
-        />
+        {inst.flow?.lanes?.length > 0 && inst.flow?.steps?.length > 0 ? (
+          <PartySwimlane
+            flow={inst.flow}
+            onUploadDoc={(dt) => setUploadDocType(dt)}
+            onDraftLetter={(t) => openLetter(t)}
+          />
+        ) : (
+          <MilestoneStepper
+            steps={buildMilestonesForInstrument(inst)}
+            getActionLabel={getMilestoneActionLabel}
+            onAction={handleMilestoneAction}
+          />
+        )}
       </div>
 
       <div className="subtabs">
@@ -177,7 +186,12 @@ export const InstrumentDetailPage: React.FC<{
                 <input
                   type="checkbox"
                   checked={ci.done}
-                  onChange={(e) => apiFetch(`/instruments/${id}/closure-checks/${ci.item_code}`, user.email, { method: 'POST', body: JSON.stringify({ done: e.target.checked }) }).then(() => { onToast(`${ci.item_code} updated.`); load(); }).catch((err) => onToast(`Update failed: ${err.message}`))}
+                  disabled={ci.auto}
+                  title={ci.auto ? 'Auto-derived from SAP/bank data — read-only' : 'Manual confirmation'}
+                  onChange={(e) => {
+                    if (ci.auto) return;
+                    apiFetch(`/instruments/${id}/closure-checks/${ci.item_code}`, user.email, { method: 'POST', body: JSON.stringify({ done: e.target.checked }) }).then(() => { onToast(`${ci.item_code} updated.`); load(); }).catch((err) => onToast(`Update failed: ${err.message}`));
+                  }}
                 />
                 <span style={{ textDecoration: ci.done ? 'line-through' : 'none', color: ci.done ? 'var(--m-muted)' : 'var(--m-ink)' }}>{ci.item_label}</span>
               </span>

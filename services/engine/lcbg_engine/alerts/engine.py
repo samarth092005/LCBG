@@ -116,9 +116,9 @@ def evaluate_alerts(
             if unused > 0 and "DOC_ARRIVAL_ADVICE" not in docs:
                 alerts.append(AlertCandidate("A8", "MEDIUM", f"LC expiring in {days_to_end}d with unused balance: {ref}", f"Unused Rs {unused}", "Check shipment; amend or let expire and release", iid, bank_id=inst.get("bank_id"), due_date=end_date, days_to_due=days_to_end))
 
-        # A9 / A18: Usance payment due (<= 7d) / overdue (< 0d)
+        # A9 / A18: Usance payment due (<= 7d) / overdue (< 0d) — issued LCs only (V5-5)
         mat: Optional[date] = inst.get("maturity_date")
-        if not is_bg and mat and not inst.get("fully_paid"):
+        if kind in ("IMPORT_LC", "INLAND_LC") and mat and not inst.get("fully_paid"):
             mdays = (mat - as_of).days
             if mdays < 0:
                 alerts.append(AlertCandidate("A18", "CRITICAL", f"Usance bill overdue ({-mdays}d): {ref}", f"Maturity {mat}", "Pay immediately; check bank debit", iid, bank_id=inst.get("bank_id"), due_date=mat, days_to_due=mdays))

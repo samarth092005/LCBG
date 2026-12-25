@@ -30,6 +30,7 @@ from lcbg_engine.db.models import (
     EventLog,
     FiPosting,
     Flow,
+    FlowStep,
     HolidayCalendar,
     Instrument,
     InstrumentMilestone,
@@ -41,13 +42,16 @@ from lcbg_engine.db.models import (
     LimitSnapshot,
     Link,
     MoneyReleased,
+    PartyCheck,
     PeriodSignoff,
     PipelineRun,
     ReconBreak,
+    RequiredDocument,
     Setting,
     ValidationResult,
 )
 from lcbg_engine.db.session import get_engine, session_scope
+from lcbg_engine.derive.party_flow import get_lanes_for_kind
 from lcbg_engine.derive.status import derive_milestones
 from lcbg_engine.pipeline import run_pipeline
 
@@ -262,6 +266,52 @@ def main() -> None:
                 "out_of_order": bool(ms.out_of_order),
             })
 
+        fs_by_inst: dict[int, list[dict]] = {}
+        for fs in s.execute(select(FlowStep).order_by(FlowStep.step_order.asc())).scalars().all():
+            fs_by_inst.setdefault(fs.instrument_id, []).append({
+                "step_id": fs.step_id,
+                "label": fs.label,
+                "lane": fs.lane,
+                "track": fs.track,
+                "step_order": fs.step_order,
+                "step_type": fs.step_type,
+                "requires_checker": bool(fs.requires_checker),
+                "state": fs.state,
+                "waiting_on_party": fs.waiting_on_party,
+                "waiting_on_detail": fs.waiting_on_detail,
+                "due_date": _j(fs.due_date),
+                "reached_on": _j(fs.reached_on),
+                "evidence_ids": fs.evidence_ids or [],
+                "checks": fs.checks_json or [],
+                "override_by": fs.override_by,
+                "override_reason": fs.override_reason,
+            })
+
+        rd_by_inst: dict[int, list[dict]] = {}
+        for rd in s.execute(select(RequiredDocument).order_by(RequiredDocument.id.asc())).scalars().all():
+            rd_by_inst.setdefault(rd.instrument_id, []).append({
+                "doc_type": rd.doc_type,
+                "label": rd.label,
+                "copies": rd.copies,
+                "due_date": _j(rd.due_date),
+                "state": rd.state,
+                "document_id": rd.document_id,
+                "reject_reason": rd.reject_reason,
+            })
+
+        pc_by_inst: dict[int, list[dict]] = {}
+        for pc in s.execute(select(PartyCheck).order_by(PartyCheck.id.asc())).scalars().all():
+            pc_by_inst.setdefault(pc.instrument_id, []).append({
+                "step_id": pc.step_id,
+                "code": pc.code,
+                "party": pc.party,
+                "label": pc.label,
+                "status": pc.status,
+                "detail": pc.detail,
+                "override_by": pc.override_by,
+                "override_reason": pc.override_reason,
+            })
+
         out_instruments = []
         for i in insts:
             dlist = docs_by_inst.get(i.id, [])
@@ -356,6 +406,26 @@ def main() -> None:
                 "relations": relations_by_inst.get(i.id, []),
                 "shares": shares_by_inst.get(i.id, []),
                 "custody": custody_by_inst.get(i.id, []),
+                "flow": {
+                    "lanes": get_lanes_for_kind(i.kind),
+                    "steps": fs_by_inst.get(i.id, []),
+                    "required_documents": rd_by_inst.get(i.id, []),
+                    "party_checks": pc_by_inst.get(i.id, []),
+                    "next_action": next(
+                        (
+                            {
+                                "step_id": stp["step_id"],
+                                "label": stp["label"],
+                                "waiting_on_party": stp["waiting_on_party"],
+                                "waiting_on_detail": stp["waiting_on_detail"],
+                                "state": stp["state"],
+                            }
+                            for stp in fs_by_inst.get(i.id, [])
+                            if stp["track"] == "MAIN" and stp["state"] not in ("DONE", "SKIPPED")
+                        ),
+                        None,
+                    ),
+                },
             })
 
         stmts = [
@@ -370,9 +440,52 @@ def main() -> None:
             for st in s.execute(select(BankStatement).order_by(BankStatement.statement_date.desc())).scalars().all()
         ]
 
+        # CFO stuck-money summary (Spec §8.2)
+        waiting_groups = {"bank": {"count": 0, "amount_inr": 0.0, "margin_inr": 0.0}, "us": {"count": 0, "amount_inr": 0.0, "margin_inr": 0.0}, "counterparty": {"count": 0, "amount_inr": 0.0, "margin_inr": 0.0}}
+        by_step: dict[str, dict] = {}
+        stuck_items: list[dict] = []
+        for oi in out_instruments:
+            if oi["status"] == "CLOSED":
+                continue
+            na = (oi.get("flow") or {}).get("next_action")
+            if not na:
+                continue
+            wp = str(na.get("waiting_on_party") or "").lower()
+            bucket = "bank" if "bank" in wp else ("us" if any(k in wp for k in ("buyer", "applicant", "astral")) and oi["direction"] == "ISSUED" else "counterparty")
+            if oi["kind"] == "RECEIVED_BG" and "astral" in wp:
+                bucket = "us"
+            amt = float(oi.get("amount_inr") or 0)
+            mgn = float(oi.get("required_margin_inr") or 0)
+            waiting_groups[bucket]["count"] += 1
+            waiting_groups[bucket]["amount_inr"] += amt
+            waiting_groups[bucket]["margin_inr"] += mgn
+            sk = f"{na['step_id']} {na['label']}"
+            entry = by_step.setdefault(sk, {"step_id": na["step_id"], "label": na["label"], "count": 0, "amount_inr": 0.0})
+            entry["count"] += 1
+            entry["amount_inr"] += amt
+            stuck_items.append({
+                "id": oi["id"],
+                "deal_no": oi["deal_no"],
+                "bank_short": oi["bank_short"],
+                "kind": oi["kind"],
+                "step_id": na["step_id"],
+                "step_label": na["label"],
+                "waiting_on": na["waiting_on_party"],
+                "detail": na["waiting_on_detail"],
+                "state": na["state"],
+                "amount_inr": amt,
+                "margin_inr": mgn,
+            })
+        stuck_items.sort(key=lambda x: x["amount_inr"], reverse=True)
+
         out = {
             "as_of": as_of.isoformat(),
             "generated_from": str(db_path),
+            "cfo_flow_summary": {
+                "waiting": waiting_groups,
+                "by_step": sorted(by_step.values(), key=lambda x: x["amount_inr"], reverse=True),
+                "top_stuck": stuck_items[:10],
+            },
             "banks": [
                 {"id": b.id, "short_code": b.short_code, "name": b.name, "swift_bic": b.swift_bic}
                 for b in banks.values()

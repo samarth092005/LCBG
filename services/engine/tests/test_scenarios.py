@@ -42,8 +42,8 @@ class TestTradeVaultScenarios(unittest.TestCase):
             res = run_pipeline(as_of=as_of, source_mode="excel", inbox_dir=inbox, database_url=db_url)
             self.assertEqual(res["status"], "SUCCESS")
 
-            st = json.loads((inbox / "structures.json").read_text(encoding="utf-8"))
-            tr = st.get("alert_triggers") or {}
+            ds = json.loads((inbox / "dataset.json").read_text(encoding="utf-8"))
+            sc_map = ds.get("scenario_map") or {}
 
             engine = get_engine(db_url)
             try:
@@ -91,24 +91,25 @@ class TestTradeVaultScenarios(unittest.TestCase):
                     ]:
                         self.assertIn(rule, alert_rules, f"Missing alert rule {rule}")
 
-                    # Exact deal-level trigger checks (N11)
-                    if tr.get("a22_fake_received_bg_deal"):
-                        rb = by_deal[tr["a22_fake_received_bg_deal"]]
-                        self.assertEqual(rb.status, "DATA_ISSUE")
-                        a22 = [a for a in alerts if a.rule_id == "A22" and a.instrument_id == rb.id]
-                        self.assertEqual(len(a22), 1)
+                    # Verify alerts A13, A14, A17, A18, A22 fire naturally on the RIGHT instrument kind (zero alert_triggers!)
+                    rb_dno = sc_map.get("RB-05")
+                    self.assertIsNotNone(rb_dno)
+                    rb = by_deal[rb_dno]
+                    self.assertEqual(rb.status, "DATA_ISSUE")
+                    a22 = [a for a in alerts if a.rule_id == "A22" and a.instrument_id == rb.id]
+                    self.assertEqual(len(a22), 1)
 
-                    for trigger_key, expected_rule in [
-                        ("a13_export_deal", "A13"),
-                        ("a14_revolving_deal", "A14"),
-                        ("a17_import_no_docs_deal", "A17"),
-                        ("a18_overdue_maturity_deal", "A18"),
+                    inst_by_id = {i.id: i for i in insts}
+                    for rule_id, allowed_kinds in [
+                        ("A13", {"EXPORT_LC"}),
+                        ("A14", {"IMPORT_LC", "INLAND_LC"}),
+                        ("A17", {"IMPORT_LC"}),
+                        ("A18", {"IMPORT_LC", "INLAND_LC"}),
                     ]:
-                        dno = tr.get(trigger_key)
-                        self.assertIsNotNone(dno)
-                        target = by_deal[dno]
-                        matched = [a for a in alerts if a.rule_id == expected_rule and a.instrument_id == target.id]
-                        self.assertGreaterEqual(len(matched), 1, f"{expected_rule} did not fire on {dno}")
+                        matched = [a for a in alerts if a.rule_id == rule_id]
+                        self.assertGreaterEqual(len(matched), 1, f"{rule_id} did not fire")
+                        for al in matched:
+                            self.assertIn(inst_by_id[al.instrument_id].kind, allowed_kinds, f"{rule_id} fired on wrong kind")
 
                     # Recon checks R1..R5 active
                     checks = {b.check_id for b in s.execute(select(ReconBreak)).scalars().all()}

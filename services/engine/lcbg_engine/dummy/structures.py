@@ -209,16 +209,6 @@ def build_structures(
             "approval_ref": "APP/LC/2027/LC-17",
         })
 
-    # 9. Scenario-pinned alert triggers (zero wrong-kind or random deals!)
-    alert_triggers: Dict[str, Any] = {
-        "a13_export_deal": (_inst("EL-03") or {}).get("deal_no"),
-        "a14_revolving_deal": (_inst("LC-35") or {}).get("deal_no"),
-        "a17_import_no_docs_deal": (_inst("LC-05") or {}).get("deal_no"),
-        "a18_overdue_maturity_deal": (_inst("LC-10") or {}).get("deal_no"),
-        "a22_fake_received_bg_deal": (_inst("RB-05") or {}).get("deal_no"),
-        "a24_missing_statement_bank": "AXIS",
-    }
-
     return {
         "lc_drawings": lc_drawings,
         "lc_discrepancies": lc_discrepancies,
@@ -228,5 +218,4 @@ def build_structures(
         "bg_shares": bg_shares,
         "custody_logs": custody_logs,
         "versions": versions,
-        "alert_triggers": alert_triggers,
     }

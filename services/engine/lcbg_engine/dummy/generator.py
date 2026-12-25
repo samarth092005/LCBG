@@ -332,6 +332,7 @@ def generate_dataset(as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[st
             scs = ["SC-B15", "RB-04"]  # unverified > 5 working days
         elif j == 5:
             scs = ["RB-05"]
+            docs.append("VERIFICATION_FAILED")
             extra["verification_failed"] = True
         elif j in (6, 7):
             scs = ["SC-B16", "RB-06"]
@@ -368,7 +369,7 @@ def generate_dataset(as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[st
             scs.extend(["SC-L10", "LC-15"])
         if j == 17:
             scs.extend(["LC-35"])
-        extra: dict = {"lc_payment_type": "USANCE_ACCEPTANCE" if usance else "SIGHT", "confirmed": j == 16, "revolving": j == 17, "revolve_count": 6 if j == 17 else None, "transferable": j == 18, "red_clause": j == 19}
+        extra: dict = {"lc_payment_type": "USANCE_ACCEPTANCE" if usance else "SIGHT", "confirmed": j == 16, "revolving": j == 17, "revolve_count": 6 if j == 17 else None, "revolutions_used": 6 if j == 17 else 0, "transferable": j == 18, "red_clause": j == 19}
         add_inst(b_idx, "IMPORT_LC", "ISSUED", amt, curr, as_of - timedelta(days=75), end, cp_idx=40 + (j % 5), tolerance_pct=rng.choice([0.0, 0.05, 0.10]), usance_days=usance, maturity_date=mat, scenarios=scs, link_ref="4500012341" if j == 0 else None, extra=extra)
 
     # --- Export LCs (8) ---
@@ -406,10 +407,10 @@ def generate_dataset(as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[st
     add_inst(0, "ISSUED_BG", "ISSUED", 1 * CR, "INR", as_of, as_of + timedelta(days=180), claim_expiry=as_of + timedelta(days=270), bg_type="PERFORMANCE", cp_idx=1, scenarios=["BG-01"], docs=[], extra={"created_by": "TRY01", "checked_by": None, "activity_status": "ORDER", "bank_ref_no": None})
     add_inst(1, "IMPORT_LC", "ISSUED", 3 * CR, "INR", as_of, as_of + timedelta(days=150), cp_idx=41, scenarios=["LC-02"], docs=[], extra={"created_by": "TRY01", "checked_by": "TRY02", "activity_status": "CONTRACT", "bank_ref_no": None})
     add_inst(1, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of, as_of + timedelta(days=140), cp_idx=42, scenarios=["LC-03"], docs=[], extra={"created_by": "TRY01", "checked_by": "TRY02", "activity_status": "CONTRACT", "bank_ref_no": None})
-    # Dedicated scenario deals for N11 (zero conflicting multi-scenario sharing!)
-    add_inst(1, "EXPORT_LC", "RECEIVED", 250000, "USD", as_of - timedelta(days=20), as_of + timedelta(days=60), cp_idx=40, scenarios=["EL-03"])
+    # Dedicated scenario deals for N11 (real SAP dates/docs — zero alert_triggers overrides!)
+    add_inst(1, "EXPORT_LC", "RECEIVED", 250000, "USD", as_of - timedelta(days=20), as_of + timedelta(days=60), cp_idx=40, scenarios=["EL-03"], extra={"latest_shipment_date": _iso(as_of + timedelta(days=4))})
     add_inst(3, "EXPORT_LC", "RECEIVED", 300000, "USD", as_of - timedelta(days=95), as_of + timedelta(days=30), cp_idx=41, scenarios=["EL-06"])
-    add_inst(0, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=60), as_of + timedelta(days=90), cp_idx=42, scenarios=["LC-05"])
+    add_inst(0, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=60), as_of + timedelta(days=90), cp_idx=42, scenarios=["LC-05"], extra={"latest_shipment_date": _iso(as_of - timedelta(days=10))})
     add_inst(1, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=120), as_of + timedelta(days=30), cp_idx=43, usance_days=90, maturity_date=as_of - timedelta(days=5), scenarios=["LC-10"])
     add_inst(0, "IMPORT_LC", "ISSUED", 2 * CR, "INR", as_of - timedelta(days=130), as_of + timedelta(days=45), cp_idx=44, scenarios=["LC-40"])
     add_inst(0, "IMPORT_LC", "ISSUED", 3 * CR, "INR", as_of - timedelta(days=40), as_of + timedelta(days=110), cp_idx=40, tolerance_pct=0.05, scenarios=["LC-23"])
@@ -494,11 +495,12 @@ def generate_dataset(as_of: date = date(2027, 3, 24), seed: int = 42) -> Dict[st
                 "margin_held_inr": 2500000.00,
             })
 
+        bank_stmt_date = (as_of.replace(day=1) - timedelta(days=32)).isoformat() if b["short_code"] == "AXIS" else stmt_date
         open_sum = sum(l["amount"] for l in lines if l["status"] == "OPEN")
         statements.append({
             "bank_id": b["id"],
             "bank_short": b["short_code"],
-            "statement_date": stmt_date,
+            "statement_date": bank_stmt_date,
             "limit_sanctioned_inr": b["total_cr"] * CR,
             "limit_used_inr": open_sum,
             "lines": lines,
@@ -790,6 +792,7 @@ def write_dummy_bundle(out_dir: str | Path, as_of: date = date(2027, 3, 24), see
                 "ReleaseDate", "CancellationDate", "MarginPct", "CommissionRate", "MarginFdNo",
                 "AutoRenewal", "RenewalMonths", "NonRenewalNoticeDays", "FinalExpiryDate",
                 "Ebg", "NeslEbgId", "GoverningRules", "LcPaymentType", "Confirmed", "Revolving",
+                "RevolveCount", "RevolutionsUsed", "LatestShipmentDate",
                 "Transferable", "ClosedReason",
             ],
             [
@@ -804,7 +807,9 @@ def write_dummy_bundle(out_dir: str | Path, as_of: date = date(2027, 3, 24), see
                     bool(i.get("auto_renewal")), i.get("renewal_period_months"), i.get("non_renewal_notice_days"),
                     i.get("final_expiry_date"), bool(i.get("e_bg")), i.get("nesl_ebg_id"),
                     i.get("governing_rules"), i.get("lc_payment_type"), bool(i.get("confirmed")),
-                    bool(i.get("revolving")), bool(i.get("transferable")), "NORMAL" if i.get("status_hint") == "CLOSED" else None,
+                    bool(i.get("revolving")), i.get("revolve_count"), i.get("revolutions_used", 0),
+                    i.get("latest_shipment_date"),
+                    bool(i.get("transferable")), "NORMAL" if i.get("status_hint") == "CLOSED" else None,
                 ]
                 for i in data["instruments"]
             ],
