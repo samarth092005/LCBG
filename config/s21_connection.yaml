@@ -1,0 +1,182 @@
+# SAP S21 read-only connection — datasets, services and field mapping.
+#
+# STATUS: prepared, NOT active. The connector only runs when BOTH
+#   S21_ENABLED=true  and  S21_READ_ONLY_ACK=true
+# are set in .env (see .env.example). Credentials live ONLY in .env, never here.
+#
+# How it works:
+#   1. `lcbg s21-check`  -> validates config, calls $metadata of each service (no business data).
+#   2. `lcbg s21-pull`   -> GET-only reads each dataset, maps SAP fields to our columns and writes
+#                           deals_s21_<date>.csv, flows_s21_<date>.csv, ... into the inbox.
+#   3. `lcbg run-pipeline --source-mode s21` -> pull + the normal pipeline (same code as Excel files).
+#
+# Service/entity names below are PLACEHOLDERS until the ABAP team publishes the services.
+# Agree the names with them (suggested CDS names are in docs/S21_CONNECTION.md) and update here.
+
+system:
+  sid: S21
+  sap_client: "100"            # sap-client URL parameter — confirm with Basis
+  company_codes: ["1000"]      # only these company codes are read
+  odata_version: v2            # v2 (SAP Gateway / SEGW / CDS @OData.publish) or v4 (RAP)
+  page_size: 1000              # $top per request; paging via $skip / __next / @odata.nextLink
+  timeout_seconds: 60
+  max_retries: 2
+
+# Product types in S21 (under SAP product categories 850 = LC, 860 = BG).
+product_types:
+  letter_of_credit: ["311"]
+  bank_guarantee: ["86A"]
+  standby_lc: []               # fill if S21 has a separate SBLC product type
+
+datasets:
+  deals:
+    service: ZLCBG_TRADEFIN_SRV      # placeholder
+    entity_set: DealSet              # placeholder (header + Trade Finance structure fields)
+    delta_field: ChangedOn
+    company_code_field: CompanyCode
+    product_type_field: ProductType
+    output_prefix: deals
+    fields:                          # SAP/OData field  ->  our column
+      CompanyCode: company_code
+      TransactionNo: deal_no
+      ProductType: product_type
+      TransactionType: transaction_type
+      ExternalRef: bank_ref_no
+      PartnerBank: partner_bank
+      PartnerCounterparty: partner_counterparty
+      NominalAmount: amount
+      Currency: currency
+      StartDate: start_date
+      EndDate: end_date
+      ClaimExpiryDate: claim_expiry_date
+      LatestShipmentDate: latest_shipment_date
+      TolerancePct: tolerance_pct
+      PlaceOfExpiry: place_of_expiry
+      AdditionalText: conditions_text
+      ProfitCenter: profit_center
+      CostCenter: cost_center
+      ActivityStatus: activity_status
+      CreatedBy: created_by
+      CheckedBy: checked_by
+      ChangedOn: changed_on
+
+  flows:
+    service: ZLCBG_TRADEFIN_SRV
+    entity_set: FlowSet              # from VTBFHAPO (TPM13 view)
+    delta_field: ChangedOn
+    company_code_field: CompanyCode
+    output_prefix: flows
+    fields:
+      TransactionNo: deal_no
+      FlowSeq: sap_flow_id
+      FlowType: flow_type
+      UpdateType: update_type
+      Amount: amount
+      Currency: currency
+      DueDate: due_date
+      PeriodFrom: period_from
+      PeriodTo: period_to
+      Posted: posted
+
+  postings:
+    service: ZLCBG_TRADEFIN_SRV
+    entity_set: PostingSet           # FI documents for TRM flows (TPM20 view); FINANCE-only in the UI
+    delta_field: PostingDate
+    company_code_field: CompanyCode
+    output_prefix: postings
+    fields:
+      TransactionNo: deal_no
+      FlowSeq: sap_flow_id
+      DocumentNumber: fi_doc_no
+      FiscalYear: fiscal_year
+      LineItem: line_no
+      GLAccount: gl_account
+      AmountInCompanyCodeCurrency: amount
+      Currency: currency
+      TaxCode: tax_code
+      PostingDate: posting_date
+      ReferenceKey: reference_key
+      ProfitCenter: profit_center
+
+  partners:
+    service: ZLCBG_TRADEFIN_SRV
+    entity_set: PartnerSet           # BP with treasury roles (banks TR0151, counterparties TR0150)
+    output_prefix: partners
+    fields:
+      BusinessPartner: bp_no
+      OrganizationName: name
+      Role: role
+      Street: address
+      City: city
+      Country: country
+      SwiftCode: swift_bic
+      BankKey: ifsc
+      Supplier: vendor_no
+      Customer: customer_no
+
+  activities:                       # maker / checker / settle history (VTBFHAZU, I_FINTRANSACTIVITY)
+    service: ZLCBG_TRADEFIN_SRV
+    entity_set: ActivitySet
+    delta_field: ChangedOn
+    company_code_field: CompanyCode
+    output_prefix: activities
+    optional: true                  # pipeline does not read this file yet; stored for the next build step
+    fields:
+      TransactionNo: deal_no
+      ActivityNo: activity_no
+      ActivityCategory: activity_category
+      ActivityStatus: activity_status
+      CreatedBy: user_id
+      CreatedOn: created_on
+      ChangedOn: changed_on
+
+  po_links:
+    service: ZLCBG_TRADEFIN_SRV
+    entity_set: PurchaseOrderLinkSet # agreed PO<->LC/BG link field
+    output_prefix: po
+    optional: true
+    fields:
+      TransactionNo: deal_no
+      PurchaseOrder: ref_no
+      NetValue: ref_value_inr
+      SupplierName: ref_party
+
+  so_links:
+    service: ZLCBG_TRADEFIN_SRV
+    entity_set: SalesOrderLinkSet
+    output_prefix: so
+    optional: true
+    fields:
+      TransactionNo: deal_no
+      SalesOrder: ref_no
+      NetValue: ref_value_inr
+      CustomerName: ref_party
+
+  fx_rates:
+    service: ZLCBG_TRADEFIN_SRV
+    entity_set: ExchangeRateSet      # TCURR, rate type M
+    output_prefix: fx
+    optional: true
+    fields:
+      FromCurrency: currency
+      ValidFrom: rate_date
+      ExchangeRate: inr_per_unit
+      RateType: source
+
+  bank_statements:                  # FEBKO/FEBEP — only if statements are imported into SAP (FF_5 / camt.053)
+    service: ZLCBG_TRADEFIN_SRV
+    entity_set: BankStatementItemSet
+    delta_field: ValueDate
+    company_code_field: CompanyCode
+    output_prefix: bankstmt_items
+    optional: true
+    fields:
+      HouseBank: house_bank
+      StatementNo: statement_no
+      StatementDate: statement_date
+      ValueDate: value_date
+      Amount: amount
+      Currency: currency
+      DebitCredit: dr_cr
+      NoteToPayee: narration
+      BankReference: bank_ref_no

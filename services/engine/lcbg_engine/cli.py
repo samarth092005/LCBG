@@ -40,9 +40,17 @@ def cmd_dummy_report(args: argparse.Namespace) -> None:
 
 def cmd_run_pipeline(args: argparse.Namespace) -> None:
     as_of = date.fromisoformat(args.as_of)
+    source = args.source
+    if source == "s21":
+        # Pull from S21 (GET only) into the inbox as CSV, then run the normal file pipeline.
+        from lcbg_engine.connectors.s21 import load_settings, pull_all
+
+        summary = pull_all(load_settings(), args.inbox, since=getattr(args, "since", None))
+        print(json.dumps({"s21_pull": summary}, indent=2, default=str))
+        source = "excel"
     result = run_pipeline(
         as_of=as_of,
-        source_mode=args.source,
+        source_mode=source,
         inbox_dir=args.inbox,
         database_url=args.db,
         statements_dir=args.statements,
@@ -54,6 +62,38 @@ def cmd_derive(args: argparse.Namespace) -> None:
     as_of = date.fromisoformat(args.as_of)
     result = derive_single_instrument(instrument_id=int(args.instrument), as_of=as_of, database_url=args.db)
     print(json.dumps(result, indent=2, default=str))
+
+
+def cmd_s21_check(args: argparse.Namespace) -> None:
+    """Validate S21 config and call $metadata of each service (no business data is read)."""
+    from lcbg_engine.connectors.s21 import S21ReadOnlyClient, load_settings
+
+    st = load_settings(args.config)
+    print(json.dumps({"settings": st.redacted()}, indent=2))
+    st.require_enabled()
+    cli = S21ReadOnlyClient(st)
+    seen = set()
+    results = {}
+    for ds in st.datasets.values():
+        if ds.service in seen:
+            continue
+        seen.add(ds.service)
+        try:
+            cli.check_metadata(ds)
+            results[ds.service] = "OK"
+        except Exception as e:  # noqa: BLE001
+            results[ds.service] = f"FAILED: {e}"
+    print(json.dumps({"metadata": results}, indent=2))
+
+
+def cmd_s21_pull(args: argparse.Namespace) -> None:
+    """Read S21 datasets (GET only) and write CSV files into the inbox."""
+    from lcbg_engine.connectors.s21 import load_settings, pull_all
+
+    st = load_settings(args.config)
+    only = [x.strip() for x in args.only.split(",")] if args.only else None
+    summary = pull_all(st, args.out, since=args.since, only=only, max_rows=args.max_rows, dry_run=args.dry_run)
+    print(json.dumps(summary, indent=2, default=str))
 
 
 def cmd_reconcile(args: argparse.Namespace) -> None:
@@ -91,7 +131,9 @@ def main() -> None:
 
     p_run = sub.add_parser("run-pipeline", help="Run the 9-step LCBG processing pipeline into the database")
     p_run.add_argument("--as-of", default=os.environ.get("AS_OF_DATE", "2027-03-24"))
-    p_run.add_argument("--source", choices=["excel", "odata"], default="excel")
+    p_run.add_argument("--source", choices=["excel", "s21"], default="excel",
+                       help="excel = files in inbox; s21 = pull from SAP S21 (read-only) first, then process")
+    p_run.add_argument("--since", default=None, help="S21 delta: only rows changed on/after YYYY-MM-DD")
     p_run.add_argument("--inbox", default="./data/inbox/sap")
     p_run.add_argument("--statements", default=None)
     p_run.add_argument("--db", default=None)
@@ -102,6 +144,19 @@ def main() -> None:
     p_der.add_argument("--as-of", default=os.environ.get("AS_OF_DATE", "2027-03-24"))
     p_der.add_argument("--db", default=None)
     p_der.set_defaults(func=cmd_derive)
+
+    p_chk = sub.add_parser("s21-check", help="Check S21 connection settings and service metadata (no business data)")
+    p_chk.add_argument("--config", default=None, help="Path to s21_connection.yaml")
+    p_chk.set_defaults(func=cmd_s21_check)
+
+    p_pull = sub.add_parser("s21-pull", help="Read S21 datasets (GET only) into CSV files in the inbox")
+    p_pull.add_argument("--config", default=None)
+    p_pull.add_argument("--out", default="./data/inbox/s21", help="Keep S21 files apart from dummy files")
+    p_pull.add_argument("--since", default=None, help="Delta: rows changed on/after YYYY-MM-DD")
+    p_pull.add_argument("--only", default=None, help="Comma-separated dataset names, e.g. deals,flows")
+    p_pull.add_argument("--max-rows", type=int, default=None, help="Limit rows per dataset (first test: 5)")
+    p_pull.add_argument("--dry-run", action="store_true", help="Show what would be requested; no network call")
+    p_pull.set_defaults(func=cmd_s21_pull)
 
     p_rec = sub.add_parser("reconcile", help="Re-run reconciliation and alerts against existing DB data")
     p_rec.add_argument("--as-of", default=os.environ.get("AS_OF_DATE", "2027-03-24"))

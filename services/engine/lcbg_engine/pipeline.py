@@ -1398,7 +1398,7 @@ def run_pipeline(
 
         try:
             if source_mode == "odata":
-                raise NotImplementedError("SOURCE_MODE=odata requires SAP S21 OData endpoint configuration.")
+                raise ValueError("Use `lcbg run-pipeline --source s21` (pulls S21 read-only into the inbox, then processes files).")
 
             loader = ExcelSapLoader(inbox)
             raw_partners = loader.load_partners()
