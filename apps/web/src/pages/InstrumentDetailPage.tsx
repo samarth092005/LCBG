@@ -17,7 +17,7 @@ export const InstrumentDetailPage: React.FC<{
   const { id } = useParams();
   const navigate = useNavigate();
   const [inst, setInst] = useState<any>(null);
-  const [tab, setTab] = useState<'closure' | 'financials' | 'audit'>('closure');
+  const [tab, setTab] = useState<'docs' | 'financials' | 'audit'>('docs');
   const [postings, setPostings] = useState<any[] | null>(null);
   const [postingsErr, setPostingsErr] = useState('');
   const [letter, setLetter] = useState<any>(null);
@@ -94,12 +94,22 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       </div>
 
-      {/* 2-Column Enterprise Lifecycle Timeline + Sticky Summary Sidebar */}
+      {/* Clean 6-Stage Flow Bar + Split Auto/Manual Check Clearing */}
       <div style={{ marginBottom: '1.25rem' }}>
         {inst.flow?.lanes?.length > 0 && inst.flow?.steps?.length > 0 ? (
           <PartySwimlane
             flow={inst.flow}
             inst={inst}
+            closureChecks={closureChecks}
+            onRecheckAuto={() => { load(); onToast('Auto checks refreshed from latest engine state.'); }}
+            onToggleManualCheck={(code, nextDone, note) => {
+              apiFetch(`/instruments/${id}/closure-checks/${code}`, user.email, {
+                method: 'POST',
+                body: JSON.stringify({ done: nextDone, note: note || '' }),
+              })
+                .then(() => { onToast(`${code} ${nextDone ? 'cleared' : 're-opened'}.`); load(); })
+                .catch((err) => onToast(`Update failed: ${err.message}`));
+            }}
             onUploadDoc={(dt) => setUploadDocType(dt)}
             onDraftLetter={(t) => openLetter(t)}
           />
@@ -116,16 +126,33 @@ export const InstrumentDetailPage: React.FC<{
 
       <div className="subtabs">
         {([
-          ['closure', `Closure & Edits (${inst.closure_items_done}/${inst.closure_items_total})`],
-          ['financials', `Flows & FI (${(inst.flows || []).length})`],
+          ['docs', `Documents & Edits (${(inst.flow?.required_documents || []).length})`],
+          ['financials', `Money & FI (${(inst.flows || []).length})`],
           ['audit', `Audit & Issues (${(inst.breaks?.length || 0) + (inst.alerts?.length || 0) + (inst.validations?.length || 0)})`],
         ] as const).map(([k, lbl]) => (
           <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
         ))}
       </div>
 
-      {tab === 'closure' && (
+      {tab === 'docs' && (
         <div className="grid-2" style={{ alignItems: 'start' }}>
+          <div className="card">
+            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Required Documents</h3>
+            {(inst.flow?.required_documents || []).length === 0 ? (
+              <p className="card-sub">No required documents configured for this instrument.</p>
+            ) : (inst.flow?.required_documents || []).map((doc: any) => (
+              <div key={doc.doc_type} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.6rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13, gap: 8 }}>
+                <span>{doc.label}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <span className="pill" style={{ background: doc.state === 'VERIFIED' ? 'var(--m-emerald-soft)' : doc.state === 'DUE' || doc.state === 'REJECTED' ? 'var(--m-rose-soft)' : 'var(--m-surface-muted)', color: doc.state === 'VERIFIED' ? '#047857' : doc.state === 'DUE' || doc.state === 'REJECTED' ? 'var(--m-rose)' : 'var(--m-muted)', fontSize: 10.5 }}>
+                    {doc.state === 'DUE' ? 'MISSING' : doc.state}
+                  </span>
+                  <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType(doc.doc_type)}>Upload</button>
+                </div>
+              </div>
+            ))}
+          </div>
+
           <div className="card">
             <h3 className="card-title" style={{ marginBottom: '0.35rem' }}>Portal-entered fields</h3>
             <p className="card-sub" style={{ marginBottom: '1rem' }}>Editable when not stored in SAP S21. Recorded in immutable audit log.</p>
@@ -149,37 +176,6 @@ export const InstrumentDetailPage: React.FC<{
             >
               Save fields
             </button>
-          </div>
-
-          <div className="card">
-          <div className="card-head">
-            <h3 className="card-title">Closure checklist</h3>
-            <span className="pill" style={{ background: 'var(--m-accent-soft)', color: 'var(--m-accent)' }}>
-              {inst.closure_items_done} of {inst.closure_items_total} complete
-            </span>
-          </div>
-          {closureChecks.length === 0 ? (
-            <p className="card-sub">No closure checklist items generated yet.</p>
-          ) : closureChecks.map((ci) => (
-            <label key={ci.item_code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.75rem 0', borderBottom: '1px solid var(--m-border)', cursor: ci.auto ? 'default' : 'pointer', fontSize: 13 }}>
-              <span style={{ display: 'flex', alignItems: 'center', gap: '0.6rem' }}>
-                <input
-                  type="checkbox"
-                  checked={ci.done}
-                  disabled={ci.auto}
-                  title={ci.auto ? 'Auto-derived from SAP/bank data — read-only' : 'Manual confirmation'}
-                  onChange={(e) => {
-                    if (ci.auto) return;
-                    apiFetch(`/instruments/${id}/closure-checks/${ci.item_code}`, user.email, { method: 'POST', body: JSON.stringify({ done: e.target.checked }) }).then(() => { onToast(`${ci.item_code} updated.`); load(); }).catch((err) => onToast(`Update failed: ${err.message}`));
-                  }}
-                />
-                <span style={{ textDecoration: ci.done ? 'line-through' : 'none', color: ci.done ? 'var(--m-muted)' : 'var(--m-ink)' }}>{ci.item_label}</span>
-              </span>
-              <span className="pill" style={{ background: ci.auto ? 'var(--m-accent-soft)' : 'var(--m-surface-muted)', color: ci.auto ? 'var(--m-accent)' : 'var(--m-muted)' }}>
-                {ci.auto ? 'Auto' : 'Manual'}
-              </span>
-            </label>
-          ))}
           </div>
         </div>
       )}
