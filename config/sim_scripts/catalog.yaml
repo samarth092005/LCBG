@@ -1,0 +1,45 @@
+# TradeVault v3 — 32 Deterministic Simulator Script Catalog (raw events only)
+scripts:
+  # Import LC (15 scripts)
+  - { id: SIM-LC-01, kind: IMPORT_LC, title: "Sight LC clean documents end-to-end", fault: null }
+  - { id: SIM-LC-02, kind: IMPORT_LC, title: "Late presentation past 48 days (UCP 14c)", fault: "LATE_PRESENTATION" }
+  - { id: SIM-LC-03, kind: IMPORT_LC, title: "Invoice amount over LC + tolerance", fault: "INVOICE_OVER_TOLERANCE" }
+  - { id: SIM-LC-04, kind: IMPORT_LC, title: "Insurance below 110% CIF", fault: "LOW_INSURANCE" }
+  - { id: SIM-LC-05, kind: IMPORT_LC, title: "Missing LC reference number on invoice", fault: "MISSING_LC_REF" }
+  - { id: SIM-LC-06, kind: IMPORT_LC, title: "Goods description mismatch vs 45A", fault: "GOODS_MISMATCH" }
+  - { id: SIM-LC-07, kind: IMPORT_LC, title: "B/L on-board date after 44C", fault: "LATE_SHIPMENT" }
+  - { id: SIM-LC-08, kind: IMPORT_LC, title: "Discrepancy waived by Treasury Head (2-person)", fault: "WAIVED_DISCREPANCY" }
+  - { id: SIM-LC-09, kind: IMPORT_LC, title: "Discrepancy rejected and returned", fault: "REJECTED_DISCREPANCY" }
+  - { id: SIM-LC-10, kind: IMPORT_LC, title: "Bank debited without gpi seller credit proof", fault: "GPI_DELAY" }
+  - { id: SIM-LC-11, kind: IMPORT_LC, title: "Usance LC maturity due in 7 days", fault: "MATURITY_SOON" }
+  - { id: SIM-LC-12, kind: IMPORT_LC, title: "Partial shipment with 2 drawings", fault: "PARTIAL_SHIPMENT" }
+  - { id: SIM-LC-13, kind: IMPORT_LC, title: "Amendment extending shipment & expiry", fault: "AMENDMENT_V2" }
+  - { id: SIM-LC-14, kind: IMPORT_LC, title: "Paid LC awaiting Bill of Entry (IDPMS)", fault: "BOE_PENDING" }
+  - { id: SIM-LC-15, kind: IMPORT_LC, title: "Duplicate document SHA-256 across LCs", fault: "DUPLICATE_DOC_HASH" }
+
+  # Issued BG (9 scripts)
+  - { id: SIM-BG-01, kind: ISSUED_BG, title: "Performance BG full lifecycle to closure", fault: null }
+  - { id: SIM-BG-02, kind: ISSUED_BG, title: "BG expiring in 30 days reminder", fault: "EXPIRY_30D" }
+  - { id: SIM-BG-03, kind: ISSUED_BG, title: "BG expiring in 7 days escalation", fault: "EXPIRY_7D" }
+  - { id: SIM-BG-04, kind: ISSUED_BG, title: "BG past validity inside claim period", fault: "IN_CLAIM_PERIOD" }
+  - { id: SIM-BG-05, kind: ISSUED_BG, title: "BG past claim expiry still open in SAP", fault: "OVERDUE_CLOSURE" }
+  - { id: SIM-BG-06, kind: ISSUED_BG, title: "Release letter present, bank cancel advice missing", fault: "CANCEL_ADVICE_PENDING" }
+  - { id: SIM-BG-07, kind: ISSUED_BG, title: "Wrong bank reference on cancellation advice", fault: "WRONG_CANCEL_REF" }
+  - { id: SIM-BG-08, kind: ISSUED_BG, title: "Extend-or-pay invocation demand", fault: "EXTEND_OR_PAY" }
+  - { id: SIM-BG-09, kind: ISSUED_BG, title: "Lost original BG indemnity closure gate", fault: "LOST_ORIGINAL" }
+
+  # Standby LC (1 script)
+  - { id: SIM-SBLC-01, kind: SBLC, title: "SBLC follows BG lifecycle & closure", fault: "CANCEL_ADVICE_PENDING" }
+
+  # Received BG (3 scripts)
+  - { id: SIM-RBG-01, kind: RECEIVED_BG, title: "Received BG verified genuine by bank", fault: null }
+  - { id: SIM-RBG-02, kind: RECEIVED_BG, title: "Received BG unverified blocking PO advance", fault: "VERIFY_PENDING" }
+  - { id: SIM-RBG-03, kind: RECEIVED_BG, title: "Fake received BG denied by issuing bank", fault: "FAKE_RECEIVED_BG" }
+
+  # Reconciliation (2 scripts)
+  - { id: SIM-REC-01, kind: RECON, title: "TRM vs bank outstanding statement mismatch", fault: "OUTSTANDING_DIFF" }
+  - { id: SIM-REC-02, kind: RECON, title: "Commission overcharged above sanction tariff", fault: "COMMISSION_OVERCHARGE" }
+
+  # Data Quality (2 scripts)
+  - { id: SIM-DATA-01, kind: DATA, title: "Issued BG missing claim expiry date", fault: "MISSING_CLAIM_DATE" }
+  - { id: SIM-DATA-02, kind: DATA, title: "Draft deal excluded from totals & breaks", fault: "DRAFT_EXCLUDED" }

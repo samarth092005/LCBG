@@ -1,0 +1,106 @@
+import { Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/common';
+import * as crypto from 'crypto';
+
+export type AppRole = 'CFO' | 'TREASURY_HEAD' | 'TREASURY' | 'FINANCE' | 'BUSINESS' | 'VIEWER' | 'ADMIN';
+
+export interface AuthAccount {
+  email: string;
+  name: string;
+  role: AppRole;
+  companyCode: string;
+  doaLimitInr: number;
+  passwordHash: string;
+  salt: string;
+}
+
+const TOKEN_SECRET = process.env.AUTH_TOKEN_SECRET || crypto.createHash('sha256').update('tradevault-local-dev-secret-change-in-prod').digest('hex');
+
+function hashPassword(password: string, salt: string): string {
+  return crypto.scryptSync(password, salt, 32).toString('hex');
+}
+
+function makeAccount(email: string, name: string, role: AppRole, doaLimitInr: number, initialPassword: string): AuthAccount {
+  const salt = crypto.createHash('sha256').update(`tv:${email}`).digest('hex').slice(0, 16);
+  return {
+    email,
+    name,
+    role,
+    companyCode: '1000',
+    doaLimitInr,
+    salt,
+    passwordHash: hashPassword(initialPassword, salt),
+  };
+}
+
+@Injectable()
+export class AuthService {
+  private readonly accounts: Map<string, AuthAccount>;
+
+  constructor() {
+    const seedPw = process.env.DEMO_USER_PASSWORD || 'TradeVault@2026';
+    const list: AuthAccount[] = [
+      makeAccount('cfo@demo.local', 'Rajesh Mehta', 'CFO', 500_000_000, seedPw),
+      makeAccount('treasury.head@demo.local', 'Priya Nair', 'TREASURY_HEAD', 50_000_000, seedPw),
+      makeAccount('treasury1@demo.local', 'Amit Kulkarni', 'TREASURY', 10_000_000, seedPw),
+      makeAccount('finance@demo.local', 'Vikram Rao', 'FINANCE', 0, seedPw),
+      makeAccount('projects@demo.local', 'Sunil Patil', 'BUSINESS', 0, seedPw),
+      makeAccount('viewer@demo.local', 'Kavita Shah', 'VIEWER', 0, seedPw),
+      makeAccount('admin@demo.local', 'Admin', 'ADMIN', 0, seedPw),
+    ];
+    this.accounts = new Map(list.map((a) => [a.email.toLowerCase(), a]));
+  }
+
+  login(email: string, password: string): { token: string; user: Omit<AuthAccount, 'passwordHash' | 'salt'> } {
+    const acct = this.accounts.get((email || '').trim().toLowerCase());
+    if (!acct) {
+      throw new UnauthorizedException('Invalid email or password.');
+    }
+    const candidate = hashPassword(password || '', acct.salt);
+    const ok = crypto.timingSafeEqual(Buffer.from(candidate, 'hex'), Buffer.from(acct.passwordHash, 'hex'));
+    if (!ok) {
+      throw new UnauthorizedException('Invalid email or password.');
+    }
+    const payload = Buffer.from(
+      JSON.stringify({
+        email: acct.email,
+        role: acct.role,
+        name: acct.name,
+        companyCode: acct.companyCode,
+        exp: Date.now() + 24 * 60 * 60 * 1000,
+      }),
+    ).toString('base64url');
+    const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+    const { passwordHash: _p, salt: _s, ...pub } = acct;
+    return { token: `${payload}.${sig}`, user: pub };
+  }
+
+  verifyToken(authHeader?: string): { email: string; role: AppRole; name: string; companyCode: string } | null {
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
+    const raw = authHeader.slice(7).trim();
+    const parts = raw.split('.');
+    if (parts.length !== 2) return null;
+    const [payload, sig] = parts;
+    const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+    if (sig.length !== expected.length) return null;
+    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
+    try {
+      const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
+      if (!data.exp || data.exp < Date.now()) return null;
+      return { email: data.email, role: data.role, name: data.name, companyCode: data.companyCode || '1000' };
+    } catch {
+      return null;
+    }
+  }
+
+  assertCanWrite(role: string): void {
+    if (role === 'VIEWER') {
+      throw new ForbiddenException('VIEWER role is read-only.');
+    }
+  }
+
+  assertMakerNotChecker(makerEmail: string, checkerEmail: string, actionLabel = 'approval'): void {
+    if (makerEmail && checkerEmail && makerEmail.trim().toLowerCase() === checkerEmail.trim().toLowerCase()) {
+      throw new ForbiddenException(`Segregation of duties violation: maker cannot self-approve (${actionLabel}).`);
+    }
+  }
+}

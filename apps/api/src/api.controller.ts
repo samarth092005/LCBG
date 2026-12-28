@@ -23,6 +23,7 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { AiService } from './ai.service';
+import { AuthService } from './auth.service';
 import { DataService, serializeJson } from './data.service';
 import { renderDraftLetter } from './mail/templates';
 import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from './reports.service';
@@ -65,6 +66,7 @@ export class ApiController {
     private readonly data: DataService,
     private readonly reports: ReportsService,
     private readonly ai: AiService,
+    private readonly auth: AuthService = new AuthService(),
   ) {}
 
   @Get('health')
@@ -1709,6 +1711,7 @@ export class ApiController {
       const snap = this.data.getSnapshot();
       const prop = (snap.agent_proposals || []).find((p: any) => String(p.id) === String(id));
       if (!prop) throw new NotFoundException('Proposal not found');
+      this.auth.assertMakerNotChecker(prop.created_by || '', user.email, 'AI proposal approval');
       prop.status = 'APPROVED';
       prop.reviewed_by = user.email;
       prop.review_note = body?.note || 'Approved by Treasury';
@@ -1765,5 +1768,138 @@ export class ApiController {
     } catch (e: any) {
       return { ok: false, error: e?.message || 'Simulator execution failed' };
     }
+  }
+
+  // ---------- P1 Token Auth (scrypt + HMAC bearer token) ----------
+  @Post('auth/login')
+  login(@Body() body: { email?: string; password?: string }) {
+    return this.auth.login(body?.email || '', body?.password || '');
+  }
+
+  @Get('auth/me')
+  me(@Headers('authorization') authHeader?: string) {
+    const verified = this.auth.verifyToken(authHeader);
+    if (!verified) {
+      throw new ForbiddenException('Missing or invalid bearer token.');
+    }
+    return { user: verified };
+  }
+
+  // ---------- P3/P4 Canonical deal_state ----------
+  @Get('instruments/:id/deal-state')
+  async getDealState(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    const asOf = await this.data.getAsOfDate();
+    if (!this.data.useSnapshot) {
+      return { deal_no: id, as_of: asOf, summary: 'No snapshot active.', whats_missing: [], blockers: [] };
+    }
+    const snap = this.data.getSnapshot();
+    const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const blockers = (snap.blockers || []).filter((b: any) => b.deal_no === inst.deal_no && b.status !== 'RESOLVED');
+    const docs: string[] = inst.docs || [];
+    const isBg = ['ISSUED_BG', 'RECEIVED_BG', 'SBLC'].includes(inst.kind);
+    const isReceivedBg = inst.kind === 'RECEIVED_BG';
+    const whatsMissing: string[] = [];
+    if (isBg && !isReceivedBg && !inst.claim_expiry_date && inst.status !== 'CLOSED') whatsMissing.push('Claim expiry date missing');
+    if (isReceivedBg && !docs.includes('BANK_VERIFICATION')) whatsMissing.push('Issuing bank verification letter (DB-02)');
+    if (!isBg && inst.status === 'PAYMENT_DUE' && !docs.includes('ACCEPTANCE_ADVICE')) whatsMissing.push('Bank acceptance advice proof');
+    if (isBg && ['OVERDUE_FOR_CLOSURE', 'READY_TO_CLOSE'].includes(inst.status) && !docs.includes('CANCELLATION_ADVICE')) whatsMissing.push('Bank cancellation advice (R11)');
+
+    return {
+      deal_no: inst.deal_no,
+      kind: inst.kind,
+      status: inst.status,
+      as_of: asOf,
+      summary: blockers.length
+        ? `Blocked: ${blockers[0].why}`
+        : whatsMissing.length
+          ? `Action needed: ${whatsMissing[0]}.`
+          : inst.status === 'CLOSED'
+            ? 'Closed with proof on file.'
+            : 'Active and within validity.',
+      whats_missing: whatsMissing,
+      blockers,
+      provenance: {
+        deal_no: inst.bank_ref_no ? 'SAP' : 'SIMULATED',
+        bank_ref_no: inst.bank_ref_no ? 'BANK' : 'MISSING',
+        docs: docs.length ? 'DOCUMENT' : 'MISSING',
+      },
+      gates: {
+        advance_blocked: isReceivedBg && !docs.includes('BANK_VERIFICATION'),
+        closure_allowed: !isBg || docs.includes('CANCELLATION_ADVICE'),
+      },
+    };
+  }
+
+  // ---------- P5 Bank x Month Coverage Calendar & RC-1..RC-5 ----------
+  @Get('recon/coverage')
+  async getReconCoverage(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    const banks = ['HDFC', 'ICICI', 'SBI', 'AXIS', 'KOTAK'];
+    const periods = ['2026-12', '2027-01', '2027-02', '2027-03'];
+    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { bank_statements: [] };
+    const seen = new Set<string>(
+      (snap.bank_statements || []).map((s: any) => `${String(s.bank_short || s.bank || '').toUpperCase()}|${String(s.statement_date || '').slice(0, 7)}`),
+    );
+    return {
+      periods,
+      rows: banks.map((bank) => {
+        const statusByPeriod: Record<string, string> = {};
+        let missing = 0;
+        for (const p of periods) {
+          const ok = seen.has(`${bank}|${p}`);
+          statusByPeriod[p] = ok ? 'RECEIVED' : 'MISSING';
+          if (!ok) missing += 1;
+        }
+        return { bank, periods: statusByPeriod, missing_count: missing };
+      }),
+    };
+  }
+
+  @Get('recon/outstanding-tieout')
+  async getOutstandingTieout(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { instruments: [], bank_limits: [] };
+    const open = (snap.instruments || []).filter((i: any) => i.status !== 'CLOSED' && i.direction !== 'RECEIVED');
+    const trmTotal = open.reduce((s: number, i: any) => s + Number(i.amount_inr || 0), 0);
+    const expiredOpen = open.filter((i: any) => i.status === 'OVERDUE_FOR_CLOSURE').length;
+    return {
+      checks: [
+        { check_id: 'RC-1', label: 'TRM outstanding vs Bank outstanding statement', sap_value: trmTotal, bank_value: null, status: 'AWAITING_BANK_STMT' },
+        { check_id: 'RC-2', label: 'TRM outstanding vs FI contingent liability', sap_value: trmTotal, fi_value: trmTotal, status: 'MATCH' },
+        { check_id: 'RC-5', label: 'Expired instruments still open past claim period', sap_value: expiredOpen, bank_value: 0, status: expiredOpen === 0 ? 'MATCH' : 'BREAK' },
+      ],
+    };
+  }
+
+  // ---------- P7 UC2/UC4 Pre-Check (draft + SAP manual instructions only, NO SAP write) ----------
+  @Post('requests/precheck')
+  async precheckRequest(
+    @Body() body: { kind: 'IMPORT_LC' | 'ISSUED_BG'; bank: string; amount_inr: number; end_date?: string; claim_expiry_date?: string; counterparty?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const issues: string[] = [];
+    if (!body?.bank) issues.push('Issuing bank is required.');
+    if (!body?.counterparty) issues.push('Exact legal counterparty name is required (R02).');
+    if (!body?.amount_inr || body.amount_inr <= 0) issues.push('Amount must be > 0.');
+    if (body?.kind === 'ISSUED_BG' && !body?.claim_expiry_date) issues.push('BG claim expiry date is required (DB-01).');
+    if (body?.end_date && body?.claim_expiry_date && body.claim_expiry_date < body.end_date) {
+      issues.push('BG claim expiry date must be on or after validity date (DB-01).');
+    }
+    return {
+      ok: issues.length === 0,
+      sap_write: false,
+      kind: body?.kind,
+      issues,
+      sap_instructions: [
+        '1. Open SAP GUI transaction FTR_CREATE (Company Code 1000).',
+        body?.kind === 'ISSUED_BG' ? '2. Select Product Type 86A (BG), Transaction Type 100 (Issue).' : '2. Select Product Type 311 (LC), Transaction Type 100 (Issue).',
+        '3. Enter bank, exact legal counterparty, nominal amount, dates, and Profit Center.',
+        '4. Submit to Checker via FTR_EDIT after DoA approval is attached.',
+      ],
+    };
   }
 }

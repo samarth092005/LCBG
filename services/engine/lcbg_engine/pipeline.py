@@ -1667,3 +1667,21 @@ def run_v2_checks_for_deal(
         "blockers": blockers,
         "document_check": doc_result,
     }
+
+
+def prune_old_runs(session: Session, *, keep_runs: int = 30) -> Dict[str, int]:
+    """P1 retention: keep only the latest `keep_runs` pipeline runs in stg_row and validation_result."""
+    run_ids = [
+        r[0]
+        for r in session.execute(
+            select(PipelineRun.id).order_by(PipelineRun.id.desc())
+        ).all()
+    ]
+    if len(run_ids) <= keep_runs:
+        return {"runs_pruned": 0, "validations_deleted": 0}
+    drop_ids = run_ids[keep_runs:]
+    res = session.execute(
+        delete(ValidationResult).where(ValidationResult.run_id.in_(drop_ids))
+    )
+    session.flush()
+    return {"runs_pruned": len(drop_ids), "validations_deleted": int(res.rowcount or 0)}

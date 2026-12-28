@@ -1,0 +1,84 @@
+# Phase 2 — Bank Format Profiles (config-driven, zero code changes for new banks)
+# Channels supported: File Upload (CSV/XLSX/PDF), Email Inbox, SAP S21 EBS Read (if imported).
+# Out of scope: direct SWIFT MT798, NeSL e-BG API, corporate Bank APIs.
+
+banks:
+  HDFC:
+    display_name: "HDFC Bank"
+    date_format: "%d/%m/%Y"
+    ref_regex: "HDFC[-/](LC|BG|SBLC)[-/]\\d{4}[-/]\\d+"
+    statement_columns:
+      value_date: "Value Dt"
+      narration: "Narration"
+      debit: "Withdrawal Amt."
+      credit: "Deposit Amt."
+      reference: "Chq./Ref.No."
+    narration_tags:
+      commission: ["BG COMM", "LC COMM", "TRADE CHG"]
+      margin: ["MARGIN FD", "FD LIEN"]
+      lc_payment: ["LC PYMT", "IMPORT LC", "MT103"]
+      gst: ["GST", "CGST", "SGST", "IGST"]
+
+  ICICI:
+    display_name: "ICICI Bank"
+    date_format: "%d-%m-%Y"
+    ref_regex: "ICICI[-/](LC|BG|SBLC)[-/]\\d{4}[-/]\\d+"
+    statement_columns:
+      value_date: "Value Date"
+      narration: "Transaction Remarks"
+      debit: "Withdrawal Amount (INR )"
+      credit: "Deposit Amount (INR )"
+      reference: "Reference Number"
+    narration_tags:
+      commission: ["BG CHG", "LC CHG", "COMMISSION"]
+      margin: ["LIEN FD", "MARGIN"]
+      lc_payment: ["TF PAYMENT", "IMPORT BILL"]
+      gst: ["GST", "TAX"]
+
+  SBI:
+    display_name: "State Bank of India"
+    date_format: "%d %b %Y"
+    ref_regex: "SBI[-/](LC|BG|SBLC|RBG)[-/]\\d{4}[-/]\\d+"
+    statement_columns:
+      value_date: "Value Date"
+      narration: "Description"
+      debit: "Debit"
+      credit: "Credit"
+      reference: "Ref No./Cheque No."
+    narration_tags:
+      commission: ["COMM BG", "COMM LC", "TF CHG"]
+      margin: ["STDR MARGIN", "FD MARGIN"]
+      lc_payment: ["LC SETTLE", "FEX BILL"]
+      gst: ["GST", "IGST"]
+
+  AXIS:
+    display_name: "Axis Bank"
+    date_format: "%d-%m-%Y"
+    ref_regex: "AXIS[-/](LC|BG|SBLC)[-/]\\d{4}[-/]\\d+"
+    statement_columns:
+      value_date: "Tran Date"
+      narration: "PARTICULARS"
+      debit: "DR"
+      credit: "CR"
+      reference: "CHQNO"
+    narration_tags:
+      commission: ["BG COMM", "LC COMM"]
+      margin: ["MARGIN FD"]
+      lc_payment: ["LC DEBIT", "IMPORT BILL"]
+      gst: ["GST"]
+
+  KOTAK:
+    display_name: "Kotak Mahindra Bank"
+    date_format: "%d-%m-%Y"
+    ref_regex: "KOTAK[-/](LC|BG|SBLC)[-/]\\d{4}[-/]\\d+"
+    statement_columns:
+      value_date: "Date"
+      narration: "Description"
+      debit: "Debit"
+      credit: "Credit"
+      reference: "Chq / Ref No."
+    narration_tags:
+      commission: ["TF COMM", "BG FEE", "LC FEE"]
+      margin: ["MARGIN FD", "FD HOLD"]
+      lc_payment: ["LC PAY", "IMP BILL"]
+      gst: ["GST"]
