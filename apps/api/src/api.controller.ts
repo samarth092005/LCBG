@@ -1902,4 +1902,121 @@ export class ApiController {
       ],
     };
   }
+
+  // ---------- UC1 Two-Step Human Approval (Contract Owner -> Treasury) ----------
+  @Post('instruments/:id/uc1-signoff')
+  async uc1Signoff(
+    @Param('id') id: string,
+    @Body() body: { step: 'OWNER_CONFIRM' | 'TREASURY_CLOSE'; note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    if (!this.data.useSnapshot) {
+      throw new ForbiddenException('Snapshot mode inactive — wire DB handler for live Postgres.');
+    }
+    const snap = this.data.getSnapshot();
+    const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);
+    if (!inst) throw new NotFoundException('Instrument not found');
+
+    inst.uc1_workflow = inst.uc1_workflow || {};
+    if (body.step === 'OWNER_CONFIRM') {
+      inst.uc1_workflow.owner_confirmed_by = user.email;
+      inst.uc1_workflow.owner_confirmed_at = new Date().toISOString();
+      inst.uc1_workflow.owner_note = body.note || 'Underlying contract completed, no pending obligation.';
+      this.data.persistSnapshot();
+      await this.data.logEvent(user, 'UC1_OWNER_CONFIRMED', 'instrument', String(inst.id), null, inst.uc1_workflow);
+      return { ok: true, step: 'OWNER_CONFIRM', uc1_workflow: inst.uc1_workflow };
+    }
+
+    if (!inst.uc1_workflow.owner_confirmed_by) {
+      throw new ConflictException('Contract Owner confirmation is required before Treasury closure approval.');
+    }
+    this.auth.assertMakerNotChecker(inst.uc1_workflow.owner_confirmed_by, user.email, 'UC1 closure approval');
+    const docs: string[] = inst.docs || [];
+    if (!docs.includes('CANCELLATION_ADVICE') && !inst.indemnity_approved) {
+      throw new ConflictException('R11 violation: Bank cancellation advice (or approved indemnity) is required before closing.');
+    }
+    inst.uc1_workflow.treasury_approved_by = user.email;
+    inst.uc1_workflow.treasury_approved_at = new Date().toISOString();
+    inst.uc1_workflow.treasury_note = body.note || 'Approved for closure after bank cancellation verification.';
+    inst.status = 'CLOSED';
+    this.data.persistSnapshot();
+    await this.data.logEvent(user, 'UC1_TREASURY_CLOSED', 'instrument', String(inst.id), null, inst.uc1_workflow);
+    return { ok: true, step: 'TREASURY_CLOSE', status: inst.status, uc1_workflow: inst.uc1_workflow };
+  }
+
+  // ---------- UC3 Received BG SFMS / IFSC Bank Verification Evidence ----------
+  @Post('instruments/:id/verify-bank')
+  async verifyReceivedBgBank(
+    @Param('id') id: string,
+    @Body() body: { sfms_ref?: string; ifsc_code?: string; confirmation_status: 'PENDING' | 'CONFIRMED' | 'DENIED'; note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    if (!this.data.useSnapshot) {
+      throw new ForbiddenException('Snapshot mode inactive — wire DB handler for live Postgres.');
+    }
+    const snap = this.data.getSnapshot();
+    const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);
+    if (!inst) throw new NotFoundException('Instrument not found');
+
+    const status = body.confirmation_status || 'PENDING';
+    inst.bank_verification = {
+      sfms_ref: (body.sfms_ref || '').trim(),
+      ifsc_code: (body.ifsc_code || '').trim().toUpperCase(),
+      confirmation_status: status,
+      verified_by: user.email,
+      verified_at: new Date().toISOString(),
+      note: body.note || '',
+    };
+    inst.docs = inst.docs || [];
+    if (status === 'CONFIRMED' && !inst.docs.includes('BANK_VERIFICATION')) {
+      inst.docs.push('BANK_VERIFICATION');
+    }
+    if (status === 'DENIED') {
+      inst.docs = inst.docs.filter((d: string) => d !== 'BANK_VERIFICATION');
+    }
+    this.data.persistSnapshot();
+    await this.data.logEvent(user, 'UC3_BANK_VERIFICATION', 'instrument', String(inst.id), null, inst.bank_verification);
+    return {
+      ok: true,
+      advance_blocked: status !== 'CONFIRMED',
+      bank_verification: inst.bank_verification,
+    };
+  }
+
+  // ---------- Document Extraction & Check Pipeline (UC1 / UC3 / UC4 / UC5) ----------
+  @Post('documents/extract-and-check')
+  async extractAndCheckDoc(
+    @Body() body: { filename: string; text: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const filename = (body?.filename || 'document.txt').trim();
+    const text = body?.text || '';
+    const sha256 = crypto.createHash('sha256').update(text, 'utf-8').digest('hex');
+    const { execFileSync } = await import('child_process');
+    try {
+      const out = execFileSync(
+        'python',
+        [
+          '-c',
+          'import json, sys; from lcbg_engine.docs.lc_pipeline import extract_and_check_document; p=json.loads(sys.stdin.read()); print(json.dumps(extract_and_check_document(p["filename"], p["text"])))',
+        ],
+        {
+          input: JSON.stringify({ filename, text }),
+          env: { ...process.env, PYTHONPATH: 'services/engine' },
+          cwd: process.cwd().endsWith('api') ? '../..' : process.cwd(),
+          encoding: 'utf-8',
+          timeout: 15000,
+        },
+      );
+      return { ok: true, sha256, ...JSON.parse(out.trim()) };
+    } catch (e: any) {
+      throw new BadRequestException(e?.message || 'Document extraction failed');
+    }
+  }
 }

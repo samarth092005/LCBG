@@ -94,3 +94,21 @@ def build_47a_checklist(tag_47a_text: str) -> List[Dict[str, str]]:
             "status": "PENDING_MANUAL_CHECK",
         })
     return items
+
+
+def extract_and_check_document(filename: str, text: str) -> Dict[str, Any]:
+    """Single deterministic entry point: sanitize -> classify -> MT700 regex -> 46A/47A lists."""
+    guard = sanitize_doc_text(text)
+    doc_type = classify_document(filename, text)
+    tags = extract_mt700_tags(text) if doc_type == "MT700" else {}
+    return {
+        "filename": filename,
+        "doc_type": doc_type,
+        "injection_detected": guard["injection_detected"],
+        "matched_patterns": guard["matched_patterns"],
+        "extracted_tags": tags,
+        "required_docs_46a": build_46a_required_docs(tags.get("46A", "")),
+        "checklist_47a": build_47a_checklist(tags.get("47A", "")),
+        "status": "NEEDS_REVIEW" if (guard["injection_detected"] or doc_type == "UNKNOWN") else "EXTRACTED",
+        "human_verify_required": True,
+    }
