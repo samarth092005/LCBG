@@ -47,7 +47,26 @@ class TestAllTradeVaultPhases(unittest.TestCase):
 
     def test_phase4_duplicate_sha256_rejected(self):
         clean_bytes = b"PDF-BYTES-GOLDEN-001"
-        first = check_document("IMPORT_LC", "COMMERCIAL_INVOICE", clean_bytes, {"invoice_amount": 100, "max_drawable": 100, "insurance_pct": 110, "presentation_days_after_ship": 10, "lc_f48_days": 21, "lc_ref_present": True})
+        clean_fields = {
+            "invoice_amount": 100,
+            "max_drawable": 100,
+            "insurance_pct": 110,
+            "presentation_days_after_ship": 10,
+            "lc_f48_days": 21,
+            "lc_ref_present": True,
+            "facility_available_inr": 500,
+            "amount_inr": 100,
+            "counterparty_name_exact_match": True,
+            "end_after_start": True,
+            "shipment_before_or_equal_expiry": True,
+            "doa_approved": True,
+            "underlying_linked": True,
+            "commission_rate_within_tariff": True,
+            "margin_pct_within_sanction": True,
+            "boe_submitted": True,
+            "fi_contingent_matches_trm": True,
+        }
+        first = check_document("IMPORT_LC", "COMMERCIAL_INVOICE", clean_bytes, clean_fields)
         self.assertEqual(first.status, "VERIFIED")
         self.assertEqual(first.coverage_pct, 100.0)
         dup = check_document("IMPORT_LC", "COMMERCIAL_INVOICE", clean_bytes, {}, seen_hashes_other_deals={first.sha256})
@@ -65,6 +84,19 @@ class TestAllTradeVaultPhases(unittest.TestCase):
             "claim_after_or_equal_validity": True,
             "bank_confirmed": True,
             "advice_ref_matches": True,
+            "facility_available_inr": 5000,
+            "amount_inr": 1000,
+            "counterparty_name_exact_match": True,
+            "end_after_start": True,
+            "shipment_before_or_equal_expiry": True,
+            "doa_approved": True,
+            "underlying_linked": True,
+            "commission_rate_within_tariff": True,
+            "margin_pct_within_sanction": True,
+            "auto_renewal_reviewed": True,
+            "boe_submitted": True,
+            "release_evidence_present": True,
+            "fi_contingent_matches_trm": True,
         }
         mutations = [
             ("IMPORT_LC", "DL-06", {**golden, "presentation_days_after_ship": 25}),
@@ -74,6 +106,18 @@ class TestAllTradeVaultPhases(unittest.TestCase):
             ("ISSUED_BG", "DB-01", {**golden, "claim_after_or_equal_validity": False}),
             ("RECEIVED_BG", "DB-02", {**golden, "bank_confirmed": False}),
             ("ISSUED_BG", "DB-03", {**golden, "advice_ref_matches": False}),
+            ("IMPORT_LC", "R01", {**golden, "facility_available_inr": 500}),
+            ("IMPORT_LC", "R02", {**golden, "counterparty_name_exact_match": False}),
+            ("IMPORT_LC", "R03", {**golden, "end_after_start": False}),
+            ("IMPORT_LC", "R04", {**golden, "shipment_before_or_equal_expiry": False}),
+            ("IMPORT_LC", "R05", {**golden, "doa_approved": False}),
+            ("IMPORT_LC", "R06", {**golden, "underlying_linked": False}),
+            ("IMPORT_LC", "R07", {**golden, "commission_rate_within_tariff": False}),
+            ("IMPORT_LC", "R08", {**golden, "margin_pct_within_sanction": False}),
+            ("ISSUED_BG", "R09", {**golden, "auto_renewal_reviewed": False}),
+            ("IMPORT_LC", "R10", {**golden, "boe_submitted": False}),
+            ("ISSUED_BG", "R11", {**golden, "release_evidence_present": False}),
+            ("IMPORT_LC", "R12", {**golden, "fi_contingent_matches_trm": False}),
         ]
         covered_pass = set()
         covered_fail = set()

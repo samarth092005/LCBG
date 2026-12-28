@@ -55,7 +55,7 @@ class GeminiProvider(LLMProvider):
             raise ValueError("GEMINI_API_KEY / LLM_API_KEY is not set.")
 
     def generate(self, system_prompt: str, user_prompt: str, *, json_mode: bool = False) -> str:
-        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent?key={self.api_key}"
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
         gen_cfg: Dict[str, Any] = {"temperature": 0.15}
         if json_mode:
             gen_cfg["responseMimeType"] = "application/json"
@@ -68,7 +68,10 @@ class GeminiProvider(LLMProvider):
         req = urllib.request.Request(
             url,
             data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": self.api_key,
+            },
             method="POST",
         )
         try:

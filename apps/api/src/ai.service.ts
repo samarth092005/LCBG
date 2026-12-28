@@ -22,6 +22,45 @@ const PROMPT_VERSION = 'v1.0.0';
 export class AiService {
   readonly callLog: AiCallLog[] = [];
   private envLoaded = false;
+  private logLoaded = false;
+  private logFilePath: string | null = null;
+
+  private getLogFilePath(): string {
+    if (this.logFilePath) return this.logFilePath;
+    const candidates = [
+      path.resolve(process.cwd(), '../../data/inbox/sap'),
+      path.resolve(process.cwd(), 'data/inbox/sap'),
+    ];
+    const dir = candidates.find((d) => fs.existsSync(d)) || candidates[0];
+    this.logFilePath = path.join(dir, 'ai_call_log.json');
+    return this.logFilePath;
+  }
+
+  private loadCallLog() {
+    if (this.logLoaded) return;
+    this.logLoaded = true;
+    try {
+      const p = this.getLogFilePath();
+      if (fs.existsSync(p)) {
+        const parsed = JSON.parse(fs.readFileSync(p, 'utf-8'));
+        if (Array.isArray(parsed)) {
+          this.callLog.push(...parsed.slice(0, 200));
+        }
+      }
+    } catch {
+      // Ignore unreadable log file on startup
+    }
+  }
+
+  private persistCallLog() {
+    try {
+      const p = this.getLogFilePath();
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, JSON.stringify(this.callLog.slice(0, 200), null, 2), 'utf-8');
+    } catch {
+      // Ignore read-only volume write errors
+    }
+  }
 
   private loadDotEnv() {
     if (this.envLoaded) return;
@@ -47,6 +86,7 @@ export class AiService {
 
   getStatus() {
     this.loadDotEnv();
+    this.loadCallLog();
     const key = process.env.GEMINI_API_KEY || process.env.LLM_API_KEY || '';
     const provider = (process.env.LLM_PROVIDER || (key ? 'gemini' : 'stub')).toLowerCase();
     const model = provider === 'gemini' ? (process.env.GEMINI_MODEL || 'gemini-2.5-flash') : 'stub-deterministic-v1';
@@ -67,6 +107,7 @@ export class AiService {
     userEmail?: string,
   ): Promise<{ text: string; provider: string; model: string; latencyMs: number; inputHash: string }> {
     this.loadDotEnv();
+    this.loadCallLog();
     const status = this.getStatus();
     const apiKey = process.env.GEMINI_API_KEY || process.env.LLM_API_KEY || '';
     const inputHash = crypto.createHash('sha256').update(`${systemPrompt}\n---\n${userPrompt}`).digest('hex').slice(0, 16);
@@ -78,10 +119,13 @@ export class AiService {
 
     if (status.provider === 'gemini' && apiKey) {
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${usedModel}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(usedModel)}:generateContent`;
         const resp = await fetch(url, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
             contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
@@ -119,6 +163,8 @@ export class AiService {
       output_preview: text.slice(0, 220),
       user_email: userEmail,
     });
+    if (this.callLog.length > 200) this.callLog.length = 200;
+    this.persistCallLog();
     if (this.callLog.length > 200) this.callLog.length = 200;
 
     return { text, provider: usedProvider, model: usedModel, latencyMs, inputHash };

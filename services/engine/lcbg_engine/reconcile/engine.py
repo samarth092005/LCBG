@@ -405,3 +405,47 @@ def reconcile_period_totals(
             diff_inr=r2(bank_total_inr - tm_total_inr),
         )
     return None
+
+
+def reconcile_outstanding_tieout(
+    bank_id: Any,
+    *,
+    trm_outstanding_inr: Decimal,
+    bank_outstanding_stmt_inr: Decimal,
+    fi_contingent_inr: Decimal,
+    trm_margin_fd_inr: Decimal = Decimal("0"),
+    bank_margin_held_inr: Decimal = Decimal("0"),
+    trm_commission_inr: Decimal = Decimal("0"),
+    bank_commission_debited_inr: Decimal = Decimal("0"),
+    expired_open_count: int = 0,
+    tolerance_inr: Decimal = Decimal("1000"),
+) -> List[Dict[str, Any]]:
+    """RC-1..RC-5 month-end tie-out using bank OUTSTANDING statement (not limit used)."""
+    checks: List[Tuple[str, str, Decimal, Decimal]] = [
+        ("RC-1", "TRM outstanding vs Bank outstanding statement", trm_outstanding_inr, bank_outstanding_stmt_inr),
+        ("RC-2", "TRM outstanding vs FI contingent liability", trm_outstanding_inr, fi_contingent_inr),
+        ("RC-3", "TRM margin FD vs Bank margin held", trm_margin_fd_inr, bank_margin_held_inr),
+        ("RC-4", "TRM commission accrued vs Bank commission debited", trm_commission_inr, bank_commission_debited_inr),
+    ]
+    results: List[Dict[str, Any]] = []
+    for cid, label, sap_val, bank_val in checks:
+        diff = r2(bank_val - sap_val)
+        results.append({
+            "check_id": cid,
+            "label": label,
+            "bank_id": bank_id,
+            "sap_value": str(r2(sap_val)),
+            "bank_value": str(r2(bank_val)),
+            "diff_inr": str(diff),
+            "status": "MATCH" if abs(diff) <= tolerance_inr else "BREAK",
+        })
+    results.append({
+        "check_id": "RC-5",
+        "label": "Expired instruments still open past claim period",
+        "bank_id": bank_id,
+        "sap_value": str(expired_open_count),
+        "bank_value": "0",
+        "diff_inr": str(expired_open_count),
+        "status": "MATCH" if expired_open_count == 0 else "BREAK",
+    })
+    return results

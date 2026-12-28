@@ -50,7 +50,7 @@ export const PortfolioPage: React.FC<{
       apiFetch(`/instruments?${p.toString()}`, user.email)
         .then((d) => {
           const all: any[] = d.rows || [];
-          if (subTab === 'lcs') setRows(all.filter((r) => (r.kind || '').includes('LC') && r.status !== 'CLOSED'));
+          if (subTab === 'lcs') setRows(all.filter((r) => (r.kind || '').includes('LC') && r.kind !== 'SBLC' && r.status !== 'CLOSED'));
           else if (subTab === 'bgs_issued') setRows(all.filter((r) => (r.kind === 'ISSUED_BG' || r.kind === 'SBLC') && r.status !== 'CLOSED'));
           else if (subTab === 'bgs_received') setRows(all.filter((r) => r.kind === 'RECEIVED_BG' && r.status !== 'CLOSED'));
           else setRows(all);
@@ -133,7 +133,7 @@ export const PortfolioPage: React.FC<{
       <div className="page-head">
         <div>
           <h1 className="page-h1">Portfolio</h1>
-          <p className="page-sub">{rows.length} instruments · click any row for quick drawer &amp; circular milestones</p>
+          <p className="page-sub">{rows.length} instruments · click any row for deal summary, proof status &amp; next step</p>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <button

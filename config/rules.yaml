@@ -90,3 +90,160 @@ rules:
     fix: [CHASE, UPLOAD]
     source: Closure control
     message: "Cancellation advice reference does not match the BG bank reference."
+
+  # Core Trade Finance Guardrails (R01-R15 subset in declarative YAML)
+  - id: R01
+    name: Sufficient bank NFB limit headroom
+    applies_to: [IMPORT_LC, ISSUED_BG, SBLC]
+    step: S1
+    doc: LIMIT_SNAPSHOT
+    inputs: [facility_available_inr, amount_inr]
+    check: "facility_available_inr >= amount_inr"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [DECIDE, DATA_FIX]
+    source: Bank sanction letter / Credit policy
+    message: "Insufficient non-fund-based (NFB) facility headroom at issuing bank."
+
+  - id: R02
+    name: Exact legal name match on counterparty
+    applies_to: [IMPORT_LC, EXPORT_LC, INLAND_LC, ISSUED_BG, RECEIVED_BG, SBLC]
+    step: S2
+    doc: ALL
+    inputs: [counterparty_name_exact_match]
+    check: "counterparty_name_exact_match == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: DISCREPANT
+    fix: [DATA_FIX, CHASE]
+    source: UCP 600 art. 14 / ISBP 745
+    message: "Beneficiary or applicant legal name does not match SAP master / contract."
+
+  - id: R03
+    name: Expiry date strictly after issue date
+    applies_to: [IMPORT_LC, EXPORT_LC, INLAND_LC, ISSUED_BG, RECEIVED_BG, SBLC]
+    step: S2
+    doc: ALL
+    inputs: [end_after_start]
+    check: "end_after_start == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [DATA_FIX]
+    source: Internal data quality control
+    message: "Validity / expiry date must be later than issue date."
+
+  - id: R04
+    name: Latest shipment date on or before LC expiry
+    applies_to: [IMPORT_LC, EXPORT_LC, INLAND_LC]
+    step: S2
+    doc: LC_COPY
+    inputs: [shipment_before_or_equal_expiry]
+    check: "shipment_before_or_equal_expiry == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [DATA_FIX, CHASE]
+    source: UCP 600 art. 6(d)
+    message: "Latest shipment date cannot be after LC expiry date."
+
+  - id: R05
+    name: DoA approval recorded before issuance
+    applies_to: [IMPORT_LC, ISSUED_BG, SBLC]
+    step: S1
+    doc: APPROVAL_NOTE
+    inputs: [doa_approved]
+    check: "doa_approved == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [DECIDE, UPLOAD]
+    source: Delegation of Authority policy
+    message: "Required DoA approval is missing for this instrument amount tier."
+
+  - id: R06
+    name: Underlying PO / contract / tender linked
+    applies_to: [IMPORT_LC, EXPORT_LC, ISSUED_BG, RECEIVED_BG]
+    step: S1
+    doc: CONTRACT
+    inputs: [underlying_linked]
+    check: "underlying_linked == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: HIGH
+    fix: [DATA_FIX, UPLOAD]
+    source: Audit traceability control
+    message: "Instrument is not linked to a PO, sales order, project, or tender."
+
+  - id: R07
+    name: Commission rate matches bank sanction tariff
+    applies_to: [IMPORT_LC, ISSUED_BG, SBLC]
+    step: S2
+    doc: BANK_ADVICE
+    inputs: [commission_rate_within_tariff]
+    check: "commission_rate_within_tariff == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: HIGH
+    fix: [CHASE, DATA_FIX]
+    source: Bank sanction letter
+    message: "Charged commission rate exceeds the sanctioned bank tariff."
+
+  - id: R08
+    name: Margin FD within sanctioned percentage
+    applies_to: [IMPORT_LC, ISSUED_BG, SBLC]
+    step: S2
+    doc: MARGIN_FD_ADVICE
+    inputs: [margin_pct_within_sanction]
+    check: "margin_pct_within_sanction == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: HIGH
+    fix: [CHASE, DATA_FIX]
+    source: Bank sanction letter
+    message: "Blocked margin percentage exceeds the sanctioned requirement."
+
+  - id: R09
+    name: BG auto-renewal notice window monitored
+    applies_to: [ISSUED_BG, SBLC]
+    step: S3
+    doc: BG_SCAN
+    inputs: [auto_renewal_reviewed]
+    check: "auto_renewal_reviewed == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: HIGH
+    fix: [DECIDE, CHASE]
+    source: Treasury renewal control
+    message: "Auto-renewal BG requires notice-window review before rollover."
+
+  - id: R10
+    name: Bill of Entry submitted to close import LC (IDPMS)
+    applies_to: [IMPORT_LC]
+    step: S6
+    doc: BILL_OF_ENTRY
+    inputs: [boe_submitted]
+    check: "boe_submitted == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: HIGH
+    fix: [UPLOAD, CHASE]
+    source: RBI / FEMA IDPMS guidelines
+    message: "Import LC paid; Bill of Entry submission is pending for IDPMS closure."
+
+  - id: R11
+    name: Original BG returned or release letter before closure
+    applies_to: [ISSUED_BG, SBLC]
+    step: S6
+    doc: RELEASE_LETTER
+    inputs: [release_evidence_present]
+    check: "release_evidence_present == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [UPLOAD, CHASE]
+    source: Bank closure control
+    message: "Cannot close BG without original returned or beneficiary release letter."
+
+  - id: R12
+    name: Contingent liability matches FI noted item
+    applies_to: [IMPORT_LC, ISSUED_BG, SBLC]
+    step: S6
+    doc: FI_JOURNAL
+    inputs: [fi_contingent_matches_trm]
+    check: "fi_contingent_matches_trm == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [DATA_FIX]
+    source: Ind AS 37 / Audit disclosure control
+    message: "TRM exposure does not match FI contingent liability noted item."

@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { Route, Routes, useLocation, useNavigate } from 'react-router-dom';
+import { Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom';
 import {
   CheckmarkOutline,
   Compare,
   Dashboard,
-  Document,
   ListBulleted,
   Logout,
   Meter,
@@ -12,8 +11,8 @@ import {
   Notification,
   Report,
   Search,
+  Settings,
   Sun,
-  TaskComplete,
 } from '@carbon/icons-react';
 import { apiFetch } from './api/client';
 import { AskDrawer } from './components/AskDrawer';
@@ -21,15 +20,13 @@ import { AuthView, SessionUser } from './components/AuthView';
 import { CommandPalette } from './components/CommandPalette';
 import { DetailDrawer } from './components/DetailDrawer';
 import { AlertsPage } from './pages/AlertsPage';
-import { DealsPage } from './pages/DealsPage';
-import { DocumentsPage } from './pages/DocumentsPage';
 import { InstrumentDetailPage } from './pages/InstrumentDetailPage';
 import { LimitsPage } from './pages/LimitsPage';
 import { OverviewPage } from './pages/OverviewPage';
 import { PortfolioPage } from './pages/PortfolioPage';
 import { ReconcilePage } from './pages/ReconcilePage';
 import { ReportsSetupPage } from './pages/ReportsSetupPage';
-import { WorkbenchPage } from './pages/WorkbenchPage';
+import { SettingsPage } from './pages/SettingsPage';
 
 export default function App() {
   const navigate = useNavigate();
@@ -92,6 +89,7 @@ export default function App() {
     { label: 'SAP vs Bank Check', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
     { label: 'Bank Limits & Charges', path: '/limits', Icon: Meter, active: location.pathname.startsWith('/limits') },
     { label: 'Reports & Audit Trail', path: '/setup', Icon: Report, active: location.pathname.startsWith('/setup') },
+    { label: 'Settings & AI Approvals', path: '/settings', Icon: Settings, active: location.pathname.startsWith('/settings') },
   ];
 
   const cmdItems = [
@@ -167,14 +165,15 @@ export default function App() {
           <Routes>
             <Route path="/" element={<OverviewPage user={user} onNavigate={navigate} onToast={showToast} />} />
             <Route path="/portfolio" element={<PortfolioPage user={user} onInspect={setInspect} />} />
-            <Route path="/deals" element={<DealsPage user={user} />} />
-            <Route path="/workbench" element={<WorkbenchPage user={user} />} />
-            <Route path="/documents" element={<DocumentsPage user={user} />} />
+            <Route path="/deals" element={<Navigate to="/portfolio?tab=deals" replace />} />
+            <Route path="/workbench" element={<Navigate to="/alerts" replace />} />
+            <Route path="/documents" element={<Navigate to="/portfolio" replace />} />
             <Route path="/instruments/:id" element={<InstrumentDetailPage user={user} onToast={showToast} />} />
             <Route path="/limits" element={<LimitsPage user={user} onNavigate={navigate} />} />
             <Route path="/reconcile" element={<ReconcilePage user={user} onToast={showToast} />} />
             <Route path="/alerts" element={<AlertsPage user={user} onToast={showToast} />} />
             <Route path="/setup" element={<ReportsSetupPage user={user} onSwitchUser={setUser} onToast={showToast} />} />
+            <Route path="/settings" element={<SettingsPage user={user} onToast={showToast} />} />
           </Routes>
         </main>
       </div>

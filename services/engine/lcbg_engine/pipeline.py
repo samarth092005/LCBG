@@ -16,6 +16,10 @@ from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
 from lcbg_engine.alerts.engine import evaluate_alerts
+from lcbg_engine.blockers import derive_blockers
+from lcbg_engine.config_engine import evaluate_config_rules
+from lcbg_engine.doc_checker import check_document
+from lcbg_engine.simulator import write_sim_inbox
 from lcbg_engine.db.models import (
     Alert,
     AppUser,
@@ -1604,3 +1608,62 @@ def send_alerts(
             a.last_notified_at = now
         session.flush()
         return {"alerts": len(open_alerts), "emails_sent": sent, "recipients": recipients, "dry_run": dry_run}
+
+
+def prepare_sim_inbox(out_dir: str | Path = "data/inbox/sim", as_of_day: int = 30) -> Dict[str, str]:
+    """Generate deterministic S21-shaped CSV + ground-truth JSON via simulator.py."""
+    return write_sim_inbox(out_dir, as_of_day=as_of_day)
+
+
+def run_v2_checks_for_deal(
+    deal_state: Dict[str, Any],
+    *,
+    doc_bytes: Optional[bytes] = None,
+    doc_type: Optional[str] = None,
+    seen_hashes_other_deals: Optional[Set[str]] = None,
+) -> Dict[str, Any]:
+    """Run declarative YAML rules, proof-only blockers, and doc hash checks for a single deal."""
+    kind = str(deal_state.get("kind") or "")
+    inputs = dict(deal_state.get("inputs") or {})
+    rule_results = [
+        {"rule_id": r.rule_id, "status": r.status, "severity": r.severity, "message": r.message}
+        for r in evaluate_config_rules(kind, inputs)
+    ]
+    blockers = [
+        {
+            "id": b.id,
+            "deal_no": b.deal_no,
+            "step": b.step,
+            "rule_id": b.rule_id,
+            "why": b.why,
+            "whose_move": b.whose_move,
+            "reason_code": b.reason_code,
+            "days_waiting": b.days_waiting,
+            "normal_days": b.normal_days,
+            "severity": b.severity,
+            "fix_types": b.fix_types,
+            "status": "CLEARED" if b.cleared else "OPEN",
+        }
+        for b in derive_blockers(deal_state)
+    ]
+    doc_result = None
+    if doc_bytes is not None and doc_type:
+        dr = check_document(
+            kind,
+            doc_type,
+            doc_bytes,
+            inputs,
+            seen_hashes_other_deals=seen_hashes_other_deals,
+        )
+        doc_result = {
+            "status": dr.status,
+            "sha256": dr.sha256,
+            "coverage_pct": dr.coverage_pct,
+            "reason": dr.reason,
+        }
+    return {
+        "deal_no": deal_state.get("deal_no"),
+        "rule_results": rule_results,
+        "blockers": blockers,
+        "document_check": doc_result,
+    }

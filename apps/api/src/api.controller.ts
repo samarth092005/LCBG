@@ -1453,8 +1453,9 @@ export class ApiController {
     const insts: any[] = snap.instruments || [];
     const overdue = insts.filter((i) => i.status === 'OVERDUE_FOR_CLOSURE');
     const ready = insts.filter((i) => i.status === 'READY_TO_CLOSE');
+    const asOf = await this.data.getAsOfDate();
     const facts = {
-      as_of: snap.as_of || '2027-03-24',
+      as_of: asOf,
       total_instruments: insts.length,
       open_count: insts.filter((i) => i.status !== 'CLOSED').length,
       overdue_count: overdue.length,
@@ -1539,8 +1540,9 @@ export class ApiController {
     const user = await this.data.getUser(email);
     const snap = this.data.useSnapshot ? this.data.getSnapshot() : { recon_breaks: [] };
     const breaks = snap.recon_breaks || [];
+    const asOf = await this.data.getAsOfDate();
     const summary = {
-      as_of: snap.as_of || '2027-03-24',
+      as_of: asOf,
       total_breaks: breaks.length,
       open_breaks: breaks.filter((b: any) => b.status === 'OPEN').length,
       by_bank: breaks.reduce((acc: any, b: any) => { acc[b.bank || 'FI'] = (acc[b.bank || 'FI'] || 0) + 1; return acc; }, {}),
@@ -1553,5 +1555,215 @@ export class ApiController {
       user.email,
     );
     return { narrative: res.text, provider: res.provider, model: res.model, latencyMs: res.latencyMs, summary };
+  }
+
+  // ---------- Blockers (D4 / E4 / U6) ----------
+  @Get('blockers')
+  async listBlockers(@Query('deal_no') dealNo?: string, @Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const rows: any[] = snap.blockers || [];
+      return {
+        total: rows.length,
+        rows: dealNo ? rows.filter((b) => b.deal_no === dealNo) : rows,
+      };
+    }
+    return { total: 0, rows: [] };
+  }
+
+  @Post('blockers/:id/resolve')
+  async resolveBlocker(
+    @Param('id') id: string,
+    @Body() body: { note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    const note = (body?.note || '').trim() || 'Cleared by Treasury';
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      snap.blockers = snap.blockers || [];
+      const b = snap.blockers.find((x: any) => String(x.id) === String(id));
+      if (!b) throw new NotFoundException('Blocker not found');
+      b.status = 'RESOLVED';
+      b.resolved_by = user.email;
+      b.resolved_note = note;
+      b.resolved_at = new Date().toISOString();
+      this.data.persistSnapshot();
+      return { ok: true, blocker: b };
+    }
+    await this.data.logEvent(user, 'BLOCKER_RESOLVED', 'blocker', id, null, { note });
+    return { ok: true, id, status: 'RESOLVED', resolved_by: user.email, resolved_note: note };
+  }
+
+  // ---------- Single-deal instant re-derive (U6) ----------
+  @Post('instruments/:id/rederive')
+  async rederiveInstrument(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const asOf = await this.data.getAsOfDate();
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);
+      if (!inst) throw new NotFoundException('Instrument not found');
+      const docs: string[] = inst.docs || [];
+      const derivedBlockers: any[] = [];
+      if (inst.kind === 'RECEIVED_BG' && !docs.includes('BANK_VERIFICATION')) {
+        derivedBlockers.push({
+          id: `${inst.deal_no}:DB-02`,
+          deal_no: inst.deal_no,
+          step: 'S3',
+          rule_id: 'DB-02',
+          why: 'Received BG has not been verified with the issuing bank.',
+          whose_move: 'BANK',
+          reason_code: 'VERIFY_PENDING',
+          severity: 'CRITICAL',
+          fix_types: ['CHASE', 'UPLOAD'],
+          status: 'OPEN',
+        });
+      }
+      if (inst.status === 'PAYMENT_DUE' && !docs.includes('ACCEPTANCE_ADVICE')) {
+        derivedBlockers.push({
+          id: `${inst.deal_no}:DOC-ACCEPT`,
+          deal_no: inst.deal_no,
+          step: 'S4',
+          rule_id: 'DOC-CHECK',
+          why: 'Payment due in SAP, but bank acceptance advice proof is not uploaded.',
+          whose_move: 'BANK',
+          reason_code: 'MISSING_PROOF',
+          severity: 'HIGH',
+          fix_types: ['UPLOAD', 'CHASE'],
+          status: 'OPEN',
+        });
+      }
+      if (inst.status === 'OVERDUE_FOR_CLOSURE' && !docs.includes('CANCELLATION_ADVICE')) {
+        derivedBlockers.push({
+          id: `${inst.deal_no}:CLOSE-BG`,
+          deal_no: inst.deal_no,
+          step: 'S6',
+          rule_id: 'R11',
+          why: 'Claim period passed, but bank cancellation advice is missing.',
+          whose_move: 'BANK',
+          reason_code: 'CANCEL_ADVICE_PENDING',
+          severity: 'HIGH',
+          fix_types: ['CHASE', 'UPLOAD'],
+          status: 'OPEN',
+        });
+      }
+      snap.blockers = (snap.blockers || []).filter((b: any) => b.deal_no !== inst.deal_no);
+      snap.blockers.push(...derivedBlockers);
+      inst.last_rederived_at = new Date().toISOString();
+      this.data.persistSnapshot();
+      await this.data.logEvent(user, 'DEAL_REDERIVED', 'instrument', String(inst.id), null, { as_of: asOf, blockers: derivedBlockers.length });
+      return { ok: true, deal_no: inst.deal_no, as_of: asOf, blockers: derivedBlockers };
+    }
+    return { ok: true, deal_no: id, as_of: asOf, blockers: [] };
+  }
+
+  // ---------- AI Proposal → Human Approval Workflow (A1-A3) ----------
+  @Get('agents/proposals')
+  async listProposals(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      return { rows: snap.agent_proposals || [] };
+    }
+    return { rows: [] };
+  }
+
+  @Post('agents/proposals')
+  async createProposal(
+    @Body() body: { agent?: string; instrument_id?: string; proposal_type: string; summary: string; confidence?: number },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    const proposal = {
+      id: `prop-${Date.now()}`,
+      agent: body.agent || 'WATCHER',
+      instrument_id: body.instrument_id || null,
+      proposal_type: body.proposal_type || 'REVIEW_SUGGESTION',
+      summary: body.summary || 'AI-proposed action awaiting human review.',
+      confidence: body.confidence ?? 0.85,
+      status: 'PENDING',
+      created_by: user.email,
+      created_at: new Date().toISOString(),
+    };
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      snap.agent_proposals = [proposal, ...(snap.agent_proposals || [])].slice(0, 100);
+      this.data.persistSnapshot();
+    }
+    return { ok: true, proposal };
+  }
+
+  @Post('agents/proposals/:id/approve')
+  async approveProposal(
+    @Param('id') id: string,
+    @Body() body: { note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    if (!['CFO', 'TREASURY_HEAD', 'TREASURY', 'ADMIN'].includes(user.role)) {
+      throw new ForbiddenException('Insufficient role to approve AI proposals.');
+    }
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const prop = (snap.agent_proposals || []).find((p: any) => String(p.id) === String(id));
+      if (!prop) throw new NotFoundException('Proposal not found');
+      prop.status = 'APPROVED';
+      prop.reviewed_by = user.email;
+      prop.review_note = body?.note || 'Approved by Treasury';
+      prop.reviewed_at = new Date().toISOString();
+      this.data.persistSnapshot();
+      return { ok: true, proposal: prop };
+    }
+    return { ok: true, id, status: 'APPROVED' };
+  }
+
+  @Post('agents/proposals/:id/reject')
+  async rejectProposal(
+    @Param('id') id: string,
+    @Body() body: { note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const prop = (snap.agent_proposals || []).find((p: any) => String(p.id) === String(id));
+      if (!prop) throw new NotFoundException('Proposal not found');
+      prop.status = 'REJECTED';
+      prop.reviewed_by = user.email;
+      prop.review_note = body?.note || 'Rejected by reviewer';
+      prop.reviewed_at = new Date().toISOString();
+      this.data.persistSnapshot();
+      return { ok: true, proposal: prop };
+    }
+    return { ok: true, id, status: 'REJECTED' };
+  }
+
+  // ---------- Simulator trigger (E2) ----------
+  @Post('simulator/generate')
+  async runSimulator(@Body() body: { as_of_day?: number }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const day = Number(body?.as_of_day ?? 30);
+    const { execFileSync } = await import('child_process');
+    try {
+      const out = execFileSync(
+        'python',
+        [
+          '-c',
+          `import json; from lcbg_engine.pipeline import prepare_sim_inbox; print(json.dumps(prepare_sim_inbox(as_of_day=${Number.isFinite(day) ? Math.max(0, Math.min(500, Math.floor(day))) : 30})))`,
+        ],
+        {
+          env: { ...process.env, PYTHONPATH: 'services/engine' },
+          cwd: process.cwd().endsWith('api') ? '../..' : process.cwd(),
+          encoding: 'utf-8',
+          timeout: 15000,
+        },
+      );
+      await this.data.logEvent(user, 'SIMULATOR_GENERATED', 'simulator', `day-${day}`, null, { day });
+      return { ok: true, day, files: JSON.parse(out.trim()) };
+    } catch (e: any) {
+      return { ok: false, error: e?.message || 'Simulator execution failed' };
+    }
   }
 }

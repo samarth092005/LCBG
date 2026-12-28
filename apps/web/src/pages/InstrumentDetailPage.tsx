@@ -146,13 +146,23 @@ export const InstrumentDetailPage: React.FC<{
       cta = { label: 'Draft verification letter', onClick: () => openLetter('VERIFICATION') };
       waitNote = `${bankName} — confirmation letter / SFMS advice.`;
     } else if (!isBg && inst.status === 'PAYMENT_DUE') {
+      const hasAcceptanceProof = (inst.docs || []).includes('ACCEPTANCE_ADVICE');
+      const hasArrivalProof = (inst.docs || []).includes('DOC_ARRIVAL_ADVICE');
       tone = 'amber';
-      s1 = `${bankName} has accepted the supplier's documents; ${amtShort} is payable on ${formatDate(inst.maturity_date)} (${dMat != null && dMat >= 0 ? `in ${dMat} days` : `${Math.abs(dMat || 0)} days overdue`}).`;
-      s2 = `Funds must be in the ${bankName} account before maturity. After payment, submit the Bill of Entry to close the import entry.`;
-      nextAct = `Arrange funds for ${formatDate(inst.maturity_date)}`;
+      s1 = hasAcceptanceProof
+        ? `${bankName} has accepted the supplier's documents (proof on file); ${amtShort} is payable on ${formatDate(inst.maturity_date)} (${dMat != null && dMat >= 0 ? `in ${dMat} days` : `${Math.abs(dMat || 0)} days overdue`}).`
+        : hasArrivalProof
+          ? `SAP shows ${amtShort} payable on ${formatDate(inst.maturity_date)} (${dMat != null && dMat >= 0 ? `in ${dMat} days` : `${Math.abs(dMat || 0)} days overdue`}). Document arrival is on file, but bank acceptance proof is still missing.`
+          : `SAP shows ${amtShort} payable on ${formatDate(inst.maturity_date)} (${dMat != null && dMat >= 0 ? `in ${dMat} days` : `${Math.abs(dMat || 0)} days overdue`}), but document arrival / acceptance proof is not uploaded yet.`;
+      s2 = hasAcceptanceProof
+        ? `Funds must be in the ${bankName} account before maturity. After payment, submit the Bill of Entry to close the import entry.`
+        : `Upload the bank acceptance advice before releasing funds so the payment proof matches the deal.`;
+      nextAct = hasAcceptanceProof ? `Arrange funds for ${formatDate(inst.maturity_date)}` : `Upload bank acceptance proof`;
       nextOwner = 'Treasury';
       nextDue = formatDate(inst.maturity_date);
-      waitNote = `Us — fund the ${bankName} account before maturity.`;
+      waitNote = hasAcceptanceProof
+        ? `Us — fund the ${bankName} account before maturity.`
+        : `${bankName} — acceptance advice / document check proof needed.`;
     } else if (inst.status === 'IN_CLAIM_PERIOD' && isBg) {
       tone = 'amber';
       s1 = `This guarantee passed its validity date (${formatDate(inst.end_date)}) and is inside the claim period until ${formatDate(inst.claim_expiry_date)} (${dClaim} days left).`;

@@ -755,3 +755,27 @@ model AgentProposal {
 
   @@map("agent_proposal")
 }
+
+model Blocker {
+  id           String    @id
+  dealNo       String    @map("deal_no")
+  step         String
+  ruleId       String    @map("rule_id")
+  why          String
+  whoseMove    String    @map("whose_move")
+  reasonCode   String    @map("reason_code")
+  daysWaiting  Int       @default(0) @map("days_waiting")
+  normalDays   Int       @default(5) @map("normal_days")
+  severity     String    @default("HIGH")
+  fixTypes     String[]  @default([]) @map("fix_types")
+  status       String    @default("OPEN")
+  assignedTo   String?   @map("assigned_to")
+  resolvedBy   String?   @map("resolved_by")
+  resolvedNote String?   @map("resolved_note")
+  resolvedAt   DateTime? @map("resolved_at") @db.Timestamptz
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt    DateTime  @updatedAt @map("updated_at") @db.Timestamptz
+
+  @@index([dealNo, status])
+  @@map("blocker")
+}

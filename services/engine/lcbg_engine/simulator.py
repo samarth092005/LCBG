@@ -114,3 +114,58 @@ class SimulatorClock:
     def run_all(self) -> List[Dict[str, Any]]:
         days = sorted({e.day for e in self.script.events})
         return [self.state_at_day(d) for d in days]
+
+
+def write_sim_inbox(
+    out_dir: str | Any,
+    *,
+    scripts: Optional[List[ScenarioScript]] = None,
+    as_of_day: int = 30,
+    start_date: date = date(2027, 1, 1),
+) -> Dict[str, str]:
+    """Write deterministic simulator outputs (S21-shaped CSV + ground-truth JSON) into data/inbox/sim/."""
+    import csv
+    import json
+    from pathlib import Path
+
+    target = Path(out_dir)
+    target.mkdir(parents=True, exist_ok=True)
+    chosen = scripts if scripts is not None else default_scripts()
+
+    states: List[Dict[str, Any]] = []
+    for s in chosen:
+        clk = SimulatorClock(s, start_date=start_date)
+        states.append(clk.state_at_day(as_of_day))
+
+    csv_path = target / f"sim_deals_day_{as_of_day}.csv"
+    with csv_path.open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(
+            f,
+            fieldnames=["script_id", "deal_no", "bank_ref_no", "kind", "amount_inr", "as_of", "events_seen"],
+        )
+        writer.writeheader()
+        for st in states:
+            writer.writerow({
+                "script_id": st["script_id"],
+                "deal_no": st["deal_no"],
+                "bank_ref_no": st["bank_ref_no"] or "",
+                "kind": st["kind"],
+                "amount_inr": st["amount_inr"],
+                "as_of": st["as_of"],
+                "events_seen": "|".join(st["events_seen"]),
+            })
+
+    truth_path = target / f"ground_truth_day_{as_of_day}.json"
+    truth_path.write_text(
+        json.dumps(
+            {
+                "as_of": (start_date + timedelta(days=as_of_day)).isoformat(),
+                "day": as_of_day,
+                "simulated": True,
+                "deals": states,
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
+    return {"csv": str(csv_path), "ground_truth": str(truth_path)}

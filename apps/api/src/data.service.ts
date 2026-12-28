@@ -105,8 +105,11 @@ export class DataService {
   }
 
   async getAsOfDate(): Promise<string> {
+    if (process.env.AS_OF_DATE) {
+      return process.env.AS_OF_DATE;
+    }
     if (this.useSnapshot) {
-      return this.getSnapshot().as_of || process.env.AS_OF_DATE || '2027-03-24';
+      return this.getSnapshot().as_of || new Date().toISOString().slice(0, 10);
     }
     const latestRun = await this.prisma.pipelineRun.findFirst({
       where: { status: 'SUCCESS' },
@@ -115,7 +118,7 @@ export class DataService {
     if (latestRun?.asOf) {
       return latestRun.asOf.toISOString().slice(0, 10);
     }
-    return process.env.AS_OF_DATE || '2027-03-24';
+    return new Date().toISOString().slice(0, 10);
   }
 
   async getSettingsMap(): Promise<Record<string, any>> {
