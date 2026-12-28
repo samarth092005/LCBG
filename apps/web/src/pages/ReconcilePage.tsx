@@ -4,7 +4,7 @@ import { SessionUser } from '../components/AuthView';
 import { formatDate, formatInrShort } from '../utils/format';
 
 export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
-  const [sub, setSub] = useState<'money' | 'breaks' | 'tieout' | 'signoff' | 'statements'>('money');
+  const [sub, setSub] = useState<'tieout' | 'breaks' | 'statements' | 'signoff' | 'money'>('breaks');
   const [rows, setRows] = useState<any[]>([]);
   const [moneyBreaks, setMoneyBreaks] = useState<any[]>([]);
   const [tieouts, setTieouts] = useState<any[]>([]);
@@ -12,7 +12,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
   const [statements, setStatements] = useState<any[]>([]);
   const [selected, setSelected] = useState<any>(null);
   const [note, setNote] = useState('');
-  const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
+  const [period, setPeriod] = useState('2027-03');
   const [signoffMsg, setSignoffMsg] = useState('');
 
   const load = () => {
@@ -27,7 +27,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
   return (
     <div>
       <div className="page-head">
-        <div><h1 className="page-h1">Reconcile</h1><p className="page-sub">SAP TRM vs FI postings vs Bank Statements (R1–R6)</p></div>
+        <div><h1 className="page-h1">SAP vs Bank Check</h1><p className="page-sub">Month-end match of SAP TRM, FI books and bank statements</p></div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <input className="m-input mono" style={{ width: 110 }} value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Sign-off period" />
           <button
@@ -54,11 +54,10 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
       {signoffMsg && <div className="m-error" style={{ marginBottom: '1rem' }}>{signoffMsg}</div>}
 
       <div className="subtabs">
-        <button type="button" className={`subtab ${sub === 'money' ? 'active' : ''}`} onClick={() => setSub('money')}>Money Chain (R-M: {moneyBreaks.length})</button>
-        <button type="button" className={`subtab ${sub === 'breaks' ? 'active' : ''}`} onClick={() => setSub('breaks')}>Statement Breaks ({rows.filter((r) => r.status === 'OPEN').length})</button>
-        <button type="button" className={`subtab ${sub === 'tieout' ? 'active' : ''}`} onClick={() => setSub('tieout')}>Period Tie-Out ({tieouts.length})</button>
+        <button type="button" className={`subtab ${sub === 'tieout' ? 'active' : ''}`} onClick={() => setSub('tieout')}>By bank ({tieouts.length})</button>
+        <button type="button" className={`subtab ${sub === 'breaks' ? 'active' : ''}`} onClick={() => setSub('breaks')}>Differences ({rows.filter((r) => r.status === 'OPEN').length})</button>
+        <button type="button" className={`subtab ${sub === 'statements' ? 'active' : ''}`} onClick={() => setSub('statements')}>Statements received ({statements.length})</button>
         <button type="button" className={`subtab ${sub === 'signoff' ? 'active' : ''}`} onClick={() => setSub('signoff')}>Sign-off ({signoffs.length})</button>
-        <button type="button" className={`subtab ${sub === 'statements' ? 'active' : ''}`} onClick={() => setSub('statements')}>Statements ({statements.length})</button>
       </div>
 
       {sub === 'money' && (

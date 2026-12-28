@@ -84,12 +84,12 @@ export default function App() {
   }
 
   const navItems = [
-    { label: 'Command Centre', path: '/', Icon: Dashboard, active: location.pathname === '/' },
-    { label: 'Instruments', path: '/portfolio', Icon: ListBulleted, active: location.pathname.startsWith('/portfolio') || location.pathname.startsWith('/instruments') || location.pathname.startsWith('/deals') },
-    { label: 'Exceptions', path: '/alerts', Icon: Notification, active: location.pathname.startsWith('/alerts'), badge: openAlerts },
-    { label: 'Reconciliation', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
-    { label: 'Limits & Cost', path: '/limits', Icon: Meter, active: location.pathname.startsWith('/limits') },
-    { label: 'Reports & Audit', path: '/setup', Icon: Report, active: location.pathname.startsWith('/setup') },
+    { label: 'CFO Overview', path: '/', Icon: Dashboard, active: location.pathname === '/' },
+    { label: 'LC & BG Register', path: '/portfolio', Icon: ListBulleted, active: location.pathname.startsWith('/portfolio') || location.pathname.startsWith('/instruments') || location.pathname.startsWith('/deals') },
+    { label: 'Action Queue', path: '/alerts', Icon: Notification, active: location.pathname.startsWith('/alerts'), badge: openAlerts },
+    { label: 'SAP vs Bank Check', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
+    { label: 'Bank Limits & Charges', path: '/limits', Icon: Meter, active: location.pathname.startsWith('/limits') },
+    { label: 'Reports & Audit Trail', path: '/setup', Icon: Report, active: location.pathname.startsWith('/setup') },
   ];
 
   const cmdItems = [

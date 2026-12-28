@@ -45,11 +45,14 @@ export const OverviewPage: React.FC<{
   const maxWeek = Math.max(1, ...weeks.map((wk) => wk.bg + wk.lc));
   const syncLabel = data.lastSyncAt ? new Date(data.lastSyncAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Not synced';
 
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+
   return (
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-h1">Good afternoon, {user.name.split(' ')[0]}</h1>
+          <h1 className="page-h1">{greeting}, {user.name.split(' ')[0]}</h1>
           <p className="page-sub">As of {formatDate(data.asOf)} · Synced {syncLabel} · Company {user.companyCode || '1000'}</p>
         </div>
         <div className="subtabs" style={{ marginBottom: 0 }}>
@@ -59,11 +62,11 @@ export const OverviewPage: React.FC<{
         </div>
       </div>
 
-      {/* 2 Hero focal cards */}
+      {/* Block 1 & 2: Outstanding exposure + Money to free */}
       <div className="hero-grid">
         <div className="hero-card" onClick={() => onNavigate('/portfolio')}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="card-sub">Total open exposure</span>
+            <span className="card-sub">Open exposure (SAP TRM)</span>
             <span className="pill" style={{ background: 'var(--m-accent-soft)', color: 'var(--m-accent)' }}>
               {t.openExposure.bgCount + t.openExposure.lcCount} live
             </span>
@@ -74,42 +77,19 @@ export const OverviewPage: React.FC<{
           </div>
         </div>
 
-        <div className="hero-card alert-accent" onClick={() => onNavigate('/portfolio?tab=closure&view=overdue')}>
+        <div className="hero-card alert-accent" onClick={() => onNavigate('/portfolio?tab=bgs_issued')}>
           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="card-sub">Overdue / stuck money</span>
-            <button type="button" className="m-btn m-btn-danger m-btn-sm" onClick={(e) => { e.stopPropagation(); onNavigate('/portfolio?tab=closure&view=overdue'); }}>
-              Recover now <ArrowRight size={13} />
+            <span className="card-sub">Money to free (overdue)</span>
+            <button type="button" className="m-btn m-btn-danger m-btn-sm" onClick={(e) => { e.stopPropagation(); onNavigate('/alerts?group=overdue'); }}>
+              See overdue <ArrowRight size={13} />
             </button>
           </div>
           <div className="hero-val" style={{ color: 'var(--m-rose)' }}>{formatInrShort(t.overdueForClosure.valueInr)}</div>
           <div className="card-sub">
-            {t.overdueForClosure.count} overdue instruments · {formatInrShort(t.overdueForClosure.commissionWastedInr)} commission wasted
+            {t.overdueForClosure.count} overdue deals · {formatInrShort(t.overdueForClosure.commissionWastedInr)} commission wasted
           </div>
         </div>
       </div>
-
-      {/* CFO "Where is the money stuck" 3-party tiles (Spec §8.2) */}
-      {cfoFlow?.waiting && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.85rem', marginBottom: '1.1rem' }}>
-          {([
-            ['bank', 'Waiting on banks', '#7c3aed'],
-            ['us', 'Waiting on us (CO 1000)', '#2563eb'],
-            ['counterparty', 'Waiting on counterparties', '#0d9488'],
-          ] as const).map(([key, title, color]) => {
-            const g = cfoFlow.waiting[key] || { count: 0, amount_inr: 0, margin_inr: 0 };
-            return (
-              <div key={key} className="card" style={{ padding: '0.85rem 1rem', borderLeft: `4px solid ${color}` }}>
-                <div className="card-sub" style={{ fontSize: 11.5 }}>{title}</div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginTop: 4 }}>
-                  <span style={{ fontSize: 20, fontWeight: 500, fontVariantNumeric: 'tabular-nums' }}>{formatInrShort(g.amount_inr)}</span>
-                  <span className="pill" style={{ background: 'var(--m-surface-muted)', fontSize: 11 }}>{g.count} open</span>
-                </div>
-                <div className="card-sub" style={{ fontSize: 11, marginTop: 2 }}>Margin locked: {formatInrShort(g.margin_inr)}</div>
-              </div>
-            );
-          })}
-        </div>
-      )}
 
       {/* 4 compact secondary KPIs */}
       <div className="kpi-sub-grid">

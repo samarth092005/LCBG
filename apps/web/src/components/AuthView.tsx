@@ -81,27 +81,26 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
             — tracking every milestone from request to bank cancellation.
           </p>
 
-          {/* Exactly 4 crisp portfolio highlight cards */}
           <div className="auth-stats">
             <div className="auth-stat">
-              <div className="auth-stat-lbl">Open exposure</div>
-              <div className="auth-stat-val">Rs 650+ cr</div>
-              <div className="auth-stat-sub">194 active instruments</div>
+              <div className="auth-stat-lbl">Source of record</div>
+              <div className="auth-stat-val">SAP TRM</div>
+              <div className="auth-stat-sub">Read-only · Zero write-back</div>
             </div>
             <div className="auth-stat">
-              <div className="auth-stat-lbl">Overdue / stuck</div>
-              <div className="auth-stat-val">Rs 31 cr</div>
-              <div className="auth-stat-sub">Commission leaking daily</div>
+              <div className="auth-stat-lbl">Instruments</div>
+              <div className="auth-stat-val">LC &amp; BG</div>
+              <div className="auth-stat-sub">Issued · Received · SBLC</div>
             </div>
             <div className="auth-stat">
-              <div className="auth-stat-lbl">Top bank limit</div>
-              <div className="auth-stat-val">92.5%</div>
-              <div className="auth-stat-sub">ICICI BG sub-limit</div>
+              <div className="auth-stat-lbl">Reconciliation</div>
+              <div className="auth-stat-val">3-Way</div>
+              <div className="auth-stat-sub">TRM · FI · Bank statement</div>
             </div>
             <div className="auth-stat">
-              <div className="auth-stat-lbl">Recon coverage</div>
-              <div className="auth-stat-val">R1–R6</div>
-              <div className="auth-stat-sub">TRM · FI · Bank matched</div>
+              <div className="auth-stat-lbl">Bank outreach</div>
+              <div className="auth-stat-val">Drafts</div>
+              <div className="auth-stat-sub">Human approval required</div>
             </div>
           </div>
         </div>

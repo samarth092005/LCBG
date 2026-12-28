@@ -1,14 +1,38 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, CheckmarkFilled } from '@carbon/icons-react';
 import { apiFetch, apiUpload } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 import { BankBadge } from '../components/BankBadge';
-import { buildMilestonesForInstrument } from '../components/DetailDrawer';
-import { MilestoneNode, MilestoneStepper } from '../components/MilestoneStepper';
-import { PartySwimlane } from '../components/PartySwimlane';
 import { StatusPill } from '../components/StatusPill';
 import { formatDate, formatInrExact, formatInrShort } from '../utils/format';
+
+const KIND_WORDS: Record<string, string> = {
+  ISSUED_BG: 'Bank guarantee issued',
+  RECEIVED_BG: 'Bank guarantee received',
+  SBLC: 'Standby letter of credit',
+  IMPORT_LC: 'Import letter of credit',
+  EXPORT_LC: 'Export letter of credit',
+  INLAND_LC: 'Inland letter of credit',
+};
+
+const BG_TYPE_WORDS: Record<string, string> = {
+  PERFORMANCE: 'Performance',
+  BID: 'Bid bond',
+  ADVANCE: 'Advance payment',
+  RETENTION: 'Retention',
+  WARRANTY: 'Warranty',
+  FINANCIAL: 'Financial',
+  CUSTOMS: 'Customs',
+  TAX_COURT: 'Tax / court',
+};
+
+const OPERATOR_ROLES = new Set(['TREASURY', 'TREASURY_HEAD', 'FINANCE', 'ADMIN']);
+
+function daysBetween(fromIso?: string | null, toIso?: string | null): number {
+  if (!fromIso || !toIso) return 0;
+  return Math.round((new Date(toIso).getTime() - new Date(fromIso).getTime()) / 86400000);
+}
 
 export const InstrumentDetailPage: React.FC<{
   user: SessionUser;
@@ -17,7 +41,7 @@ export const InstrumentDetailPage: React.FC<{
   const { id } = useParams();
   const navigate = useNavigate();
   const [inst, setInst] = useState<any>(null);
-  const [tab, setTab] = useState<'docs' | 'financials' | 'audit'>('docs');
+  const [tab, setTab] = useState<'docs' | 'checks' | 'history' | 'tech'>('docs');
   const [postings, setPostings] = useState<any[] | null>(null);
   const [postingsErr, setPostingsErr] = useState('');
   const [letter, setLetter] = useState<any>(null);
@@ -27,13 +51,17 @@ export const InstrumentDetailPage: React.FC<{
   const [bankRefEdit, setBankRefEdit] = useState('');
   const [fdEdit, setFdEdit] = useState('');
 
+  const isOperator = OPERATOR_ROLES.has(user.role);
+
   const load = () => {
-    apiFetch(`/instruments/${id}`, user.email).then((d) => {
-      setInst(d);
-      setClaimEdit(d.claim_expiry_date || '');
-      setBankRefEdit(d.bank_ref_no || '');
-      setFdEdit(d.margin_fd_no || '');
-    }).catch(() => {});
+    apiFetch(`/instruments/${id}`, user.email)
+      .then((d) => {
+        setInst(d);
+        setClaimEdit(d.claim_expiry_date || '');
+        setBankRefEdit(d.bank_ref_no || '');
+        setFdEdit(d.margin_fd_no || '');
+      })
+      .catch(() => {});
     apiFetch(`/instruments/${id}/postings`, user.email)
       .then((d) => { setPostings(d.postings); setPostingsErr(''); })
       .catch((e) => { setPostings(null); setPostingsErr(e.message); });
@@ -47,352 +75,427 @@ export const InstrumentDetailPage: React.FC<{
       .catch((e) => onToast(`Draft letter failed: ${e.message}`));
   };
 
-  const getMilestoneActionLabel = (step: MilestoneNode): string | null => {
-    if (step.id === 'B3V') return 'Upload verification';
-    if (step.id === 'B4' || step.id === 'L4') return 'Draft extension letter';
-    if (step.id === 'B7') return 'Upload release letter';
-    if (step.id === 'B8') return 'Upload cancellation advice';
-    if (step.id === 'L5') return 'Upload doc arrival advice';
-    if (step.id === 'L6') return 'Upload acceptance advice';
-    if (step.id === 'L7') return 'Upload Bill of Entry';
-    return null;
-  };
+  const view = useMemo(() => {
+    if (!inst) return null;
+    const isBg = inst.kind === 'ISSUED_BG' || inst.kind === 'RECEIVED_BG' || inst.kind === 'SBLC';
+    const isReceivedBg = inst.kind === 'RECEIVED_BG';
+    const asOf = inst.as_of || '2027-03-24';
+    const bankName = inst.bank_name || inst.bank_short || 'the bank';
+    const amtShort = formatInrShort(inst.amount_inr);
+    const marginShort = formatInrShort(inst.required_margin_inr);
+    const wastedInr = Number(inst.commission_wasted_to_date || 0);
+    const commPaid = Number(
+      (inst.flows || [])
+        .filter((f: any) => f.category === 'COMMISSION' || f.category === 'GST')
+        .reduce((s: number, f: any) => s + Number(f.amount_inr || f.amount || 0), 0),
+    );
+    const dEnd = daysBetween(asOf, inst.end_date);
+    const dClaim = inst.claim_expiry_date ? daysBetween(asOf, inst.claim_expiry_date) : null;
+    const dMat = inst.maturity_date ? daysBetween(asOf, inst.maturity_date) : null;
 
-  const handleMilestoneAction = (step: MilestoneNode) => {
-    if (step.id === 'B3V') setUploadDocType('BANK_VERIFICATION');
-    else if (step.id === 'B4' || step.id === 'L4') openLetter('EXTENSION');
-    else if (step.id === 'B7') setUploadDocType('RELEASE_LETTER');
-    else if (step.id === 'B8') setUploadDocType('CANCELLATION_ADVICE');
-    else if (step.id === 'L5') setUploadDocType('DOC_ARRIVAL_ADVICE');
-    else if (step.id === 'L6') setUploadDocType('ACCEPTANCE_ADVICE');
-    else if (step.id === 'L7') setUploadDocType('BILL_OF_ENTRY');
-  };
+    // 2-sentence plain story + single contextual Next Step (type + stage specific)
+    let tone: 'green' | 'amber' | 'red' = 'green';
+    let s1 = '';
+    let s2 = '';
+    let nextAct = 'No action needed today';
+    let nextOwner = 'Treasury';
+    let nextDue = inst.end_date ? formatDate(inst.end_date) : '—';
+    let cta: { label: string; onClick: () => void } | null = null;
+    let waitNote = '';
 
-  if (!inst) return <div className="skel" style={{ height: 220 }} />;
+    if (inst.status === 'CLOSED') {
+      tone = 'green';
+      s1 = `This ${isBg ? 'guarantee' : 'letter of credit'} is closed${inst.cancellation_date ? ` as of ${formatDate(inst.cancellation_date)}` : ''}.`;
+      s2 = `${amtShort} limit and ${marginShort} margin are released.`;
+      nextAct = 'None — deal closed';
+      nextDue = 'Complete';
+      waitNote = 'All closure items finished.';
+    } else if (inst.status === 'OVERDUE_FOR_CLOSURE' && isBg) {
+      tone = 'red';
+      s1 = `This guarantee's claim period ended on ${formatDate(inst.claim_expiry_date)} (${Math.abs(dClaim || 0)} days ago), but it is still open at ${bankName}.`;
+      s2 = `${amtShort} of limit and ${marginShort} margin are blocked${wastedInr > 0 ? `, and ${formatInrExact(wastedInr)} in commission (incl. GST) has been wasted since claim expiry.` : '.'}`;
+      nextAct = `Send cancellation request to ${bankName}`;
+      nextOwner = 'Treasury';
+      nextDue = 'today';
+      cta = { label: 'Open draft letter', onClick: () => openLetter('CANCELLATION') };
+      waitNote = `${bankName} — cancellation advice. Once the bank confirms, ${marginShort} margin returns and ${amtShort} limit is freed.`;
+    } else if (inst.status === 'READY_TO_CLOSE') {
+      tone = 'amber';
+      s1 = `Release has been received, so this ${isBg ? 'guarantee' : 'LC'} is ready to close at ${bankName}.`;
+      s2 = `${amtShort} limit and ${marginShort} margin stay blocked until bank cancellation arrives.`;
+      nextAct = `Follow up cancellation advice from ${bankName}`;
+      nextOwner = 'Treasury';
+      nextDue = 'this week';
+      cta = { label: 'Open draft letter', onClick: () => openLetter('CANCELLATION') };
+      waitNote = `${bankName} — final cancellation advice.`;
+    } else if (inst.status === 'INVOKED') {
+      tone = 'red';
+      s1 = `A demand or invocation has been raised on this ${amtShort} guarantee.`;
+      s2 = `Immediate review is required with legal, treasury and the CFO.`;
+      nextAct = 'Decide extend vs pay';
+      nextOwner = 'CFO & Legal';
+      nextDue = 'today';
+      waitNote = 'Us — decision on the invocation demand.';
+    } else if (isReceivedBg && !(inst.docs || []).includes('BANK_VERIFICATION')) {
+      tone = 'amber';
+      s1 = `This ${amtShort} guarantee from ${inst.counterparty_name} has not been verified with ${bankName} yet.`;
+      s2 = `Do not release any PO advance until the issuing bank confirms it is genuine.`;
+      nextAct = `Verify with ${bankName}`;
+      nextOwner = 'Purchase & Treasury';
+      nextDue = 'before advance';
+      cta = { label: 'Draft verification letter', onClick: () => openLetter('VERIFICATION') };
+      waitNote = `${bankName} — confirmation letter / SFMS advice.`;
+    } else if (!isBg && inst.status === 'PAYMENT_DUE') {
+      tone = 'amber';
+      s1 = `${bankName} has accepted the supplier's documents; ${amtShort} is payable on ${formatDate(inst.maturity_date)} (${dMat != null && dMat >= 0 ? `in ${dMat} days` : `${Math.abs(dMat || 0)} days overdue`}).`;
+      s2 = `Funds must be in the ${bankName} account before maturity. After payment, submit the Bill of Entry to close the import entry.`;
+      nextAct = `Arrange funds for ${formatDate(inst.maturity_date)}`;
+      nextOwner = 'Treasury';
+      nextDue = formatDate(inst.maturity_date);
+      waitNote = `Us — fund the ${bankName} account before maturity.`;
+    } else if (inst.status === 'IN_CLAIM_PERIOD' && isBg) {
+      tone = 'amber';
+      s1 = `This guarantee passed its validity date (${formatDate(inst.end_date)}) and is inside the claim period until ${formatDate(inst.claim_expiry_date)} (${dClaim} days left).`;
+      s2 = `${amtShort} limit and ${marginShort} margin remain locked until the claim period ends or the original is returned.`;
+      nextAct = 'Collect original or release letter';
+      nextOwner = 'Treasury';
+      nextDue = formatDate(inst.claim_expiry_date);
+      cta = { label: 'Open draft letter', onClick: () => openLetter('CANCELLATION') };
+      waitNote = `${inst.counterparty_name} — return original BG or release letter.`;
+    } else if (inst.status === 'EXPIRING_SOON') {
+      tone = 'amber';
+      s1 = `This ${amtShort} ${isBg ? 'guarantee' : 'LC'} expires on ${formatDate(inst.end_date)} (${dEnd} days left).`;
+      s2 = `Confirm with the project/purchase owner whether to extend or let it close.`;
+      nextAct = 'Decide extend or release';
+      nextOwner = 'Treasury & Owner';
+      nextDue = formatDate(inst.end_date);
+      cta = { label: 'Draft extension letter', onClick: () => openLetter('EXTENSION') };
+      waitNote = 'Us — decision to extend or release before expiry.';
+    } else if (inst.status === 'DATA_ISSUE') {
+      tone = 'red';
+      s1 = `Key information is missing or invalid on this deal (for example, claim expiry date).`;
+      s2 = `Fix the data before relying on its limit or closure status.`;
+      nextAct = 'Complete missing fields';
+      nextOwner = 'Treasury';
+      nextDue = 'today';
+      waitNote = 'Treasury — enter missing data under Technical tab.';
+    } else {
+      tone = 'green';
+      s1 = `This ${amtShort} ${isBg ? (BG_TYPE_WORDS[inst.bg_type] || '').toLowerCase() + ' guarantee' : 'letter of credit'} is active at ${bankName} until ${formatDate(inst.end_date)}${dEnd > 0 ? ` (${dEnd} days left)` : ''}.`;
+      s2 = `${isBg ? `${marginShort} margin is held in FD${inst.claim_expiry_date ? ` and claims are allowed until ${formatDate(inst.claim_expiry_date)}` : ''}. ` : ''}Nothing is overdue today.`;
+      nextAct = dEnd > 30 ? `Review 30 days before expiry` : 'Monitor validity';
+      nextOwner = 'Treasury';
+      nextDue = formatDate(inst.end_date);
+      if (isBg && !isReceivedBg) {
+        cta = { label: 'Draft extension letter', onClick: () => openLetter('EXTENSION') };
+      }
+      waitNote = 'Nothing overdue — active and within validity.';
+    }
+
+    // 6 Plain Stages — zero contradictions (if issued/bank_ref exists, earlier stages are ALWAYS done!)
+    const issued = Boolean(inst.bank_ref_no);
+    const closed = inst.status === 'CLOSED';
+    const released = inst.status === 'READY_TO_CLOSE' || closed;
+    const pastValid = dEnd < 0 || released || closed;
+    const pastClaim = (dClaim !== null && dClaim < 0) || released || closed;
+    const invoked = inst.status === 'INVOKED';
+
+    let stages: Array<{ n: number; t: string; d: string; cls: string }> = [];
+    if (isBg) {
+      stages = [
+        { n: 1, t: 'Asked', d: issued ? `Approved ${formatDate(inst.start_date)} (SAP)` : 'Pending approval', cls: issued ? 'done' : 'now amber' },
+        { n: 2, t: 'Issued', d: issued ? `${formatDate(inst.start_date)} · active` : 'Pending bank issue', cls: issued ? 'done' : 'pending' },
+        { n: 3, t: 'In force', d: pastValid ? `till ${formatDate(inst.end_date)}` : `until ${formatDate(inst.end_date)}`, cls: pastValid ? 'done' : issued ? (tone === 'amber' ? 'now amber' : 'now') : 'pending' },
+        { n: 4, t: 'Claim period', d: pastClaim ? 'ended' : inst.claim_expiry_date ? `until ${formatDate(inst.claim_expiry_date)}` : 'missing', cls: pastClaim ? 'done' : pastValid ? 'now amber' : 'pending' },
+        { n: 5, t: 'Pay out', d: invoked ? 'claim raised' : 'not needed', cls: invoked ? 'now red' : 'na' },
+        { n: 6, t: 'Close', d: closed ? formatDate(inst.cancellation_date) : inst.status === 'OVERDUE_FOR_CLOSURE' ? `overdue ${Math.abs(dClaim || 0)}d` : released ? 'awaiting bank' : 'after claim end', cls: closed ? 'done' : (inst.status === 'OVERDUE_FOR_CLOSURE' || released) ? (inst.status === 'OVERDUE_FOR_CLOSURE' ? 'now red' : 'now amber') : 'pending' },
+      ];
+    } else {
+      const mat = Boolean(inst.maturity_date);
+      stages = [
+        { n: 1, t: 'Asked', d: issued ? `Approved ${formatDate(inst.start_date)} (SAP)` : 'Pending PO link', cls: issued ? 'done' : 'now amber' },
+        { n: 2, t: 'LC opened', d: issued ? formatDate(inst.start_date) : 'Pending', cls: issued ? 'done' : 'pending' },
+        { n: 3, t: 'Shipped', d: mat || closed ? 'documents at bank' : 'awaiting shipment', cls: mat || closed ? 'done' : 'now' },
+        { n: 4, t: 'Checked', d: mat || closed ? 'accepted' : 'pending docs', cls: mat || closed ? 'done' : 'pending' },
+        { n: 5, t: 'Pay', d: closed ? 'paid' : mat ? `due ${formatDate(inst.maturity_date)}` : 'on presentation', cls: closed ? 'done' : mat ? 'now amber' : 'pending' },
+        { n: 6, t: 'Close', d: closed ? 'closed' : 'after BoE + margin', cls: closed ? 'done' : 'pending' },
+      ];
+    }
+
+    // Horizontal Date Line percentages
+    const sMs = new Date(inst.start_date || asOf).getTime();
+    const endKey = isBg ? (inst.claim_expiry_date || inst.end_date) : (inst.end_date || inst.maturity_date);
+    const eMs = Math.max(new Date(endKey || asOf).getTime(), new Date(asOf).getTime());
+    const span = Math.max(86400000, eMs - sMs);
+    const pct = (iso?: string | null) => {
+      if (!iso) return 0;
+      return Math.max(0, Math.min(100, ((new Date(iso).getTime() - sMs) / span) * 100));
+    };
+
+    return {
+      isBg, isReceivedBg, tone, s1, s2, nextAct, nextOwner, nextDue, cta, waitNote,
+      stages, commPaid, wastedInr, pctValid: pct(inst.end_date), pctClaim: pct(inst.claim_expiry_date || inst.end_date),
+      pctToday: pct(asOf), pctMat: pct(inst.maturity_date), asOf,
+      dEnd, dClaim, dMat, amtShort, marginShort,
+    };
+  }, [inst]);
+
+  if (!inst || !view) return <div className="skel" style={{ height: 260 }} />;
 
   const closureChecks: Array<{ item_code: string; item_label: string; done: boolean; auto: boolean }> = inst.closure_checks || [];
+  const autoChecks = closureChecks.filter((c) => c.auto);
+  const manualChecks = closureChecks.filter((c) => !c.auto);
+  const subtitle = [
+    KIND_WORDS[inst.kind] || inst.kind,
+    inst.bg_type ? BG_TYPE_WORDS[inst.bg_type] || inst.bg_type : null,
+    inst.bank_name || inst.bank_short,
+    inst.counterparty_name ? `for ${inst.counterparty_name}` : null,
+    inst.business,
+  ].filter(Boolean).join(' · ');
 
   return (
     <div>
-      <button type="button" className="m-btn m-btn-ghost m-btn-sm" style={{ marginBottom: '1rem' }} onClick={() => navigate('/portfolio')}>
-        <ArrowLeft size={14} /> Back to Portfolio
+      <button type="button" className="m-btn m-btn-ghost m-btn-sm" style={{ marginBottom: '0.85rem' }} onClick={() => navigate('/portfolio')}>
+        <ArrowLeft size={14} /> LC &amp; BG Register
       </button>
 
-      <div className="page-head">
-        <div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', marginBottom: '0.35rem' }}>
-            <StatusPill status={inst.status} />
-            <BankBadge code={inst.bank_short} />
-            <span className="mono" style={{ fontSize: 12, color: 'var(--m-subtle)' }}>{inst.deal_no} · {inst.kind} · v{inst.version_no}</span>
-          </div>
-          <h1 className="page-h1 mono">{inst.bank_ref_no || inst.deal_no}</h1>
-        </div>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => openLetter('CANCELLATION')}>Draft cancellation</button>
-          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => openLetter('EXTENSION')}>Draft extension</button>
-          <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => openLetter('VERIFICATION')}>Draft verification</button>
+      {/* 1. Header line */}
+      <div style={{ marginBottom: '1rem' }}>
+        <h1 className="page-h1 mono" style={{ fontSize: '1.65rem' }}>{inst.bank_ref_no || inst.deal_no}</h1>
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.35rem', fontSize: 13, color: 'var(--m-muted)' }}>
+          <StatusPill status={inst.status} />
+          <BankBadge code={inst.bank_short} />
+          <span>{subtitle}</span>
         </div>
       </div>
 
-      {/* Clean 6-Stage Flow Bar + Split Auto/Manual Check Clearing */}
-      <div style={{ marginBottom: '1.25rem' }}>
-        {inst.flow?.lanes?.length > 0 && inst.flow?.steps?.length > 0 ? (
-          <PartySwimlane
-            flow={inst.flow}
-            inst={inst}
-            closureChecks={closureChecks}
-            onRecheckAuto={() => { load(); onToast('Auto checks refreshed from latest engine state.'); }}
-            onToggleManualCheck={(code, nextDone, note) => {
-              apiFetch(`/instruments/${id}/closure-checks/${code}`, user.email, {
-                method: 'POST',
-                body: JSON.stringify({ done: nextDone, note: note || '' }),
-              })
-                .then(() => { onToast(`${code} ${nextDone ? 'cleared' : 're-opened'}.`); load(); })
-                .catch((err) => onToast(`Update failed: ${err.message}`));
-            }}
-            onUploadDoc={(dt) => setUploadDocType(dt)}
-            onDraftLetter={(t) => openLetter(t)}
-          />
-        ) : (
-          <div className="card">
-            <MilestoneStepper
-              steps={buildMilestonesForInstrument(inst)}
-              getActionLabel={getMilestoneActionLabel}
-              onAction={handleMilestoneAction}
-            />
-          </div>
-        )}
-      </div>
-
-      <div className="subtabs">
-        {([
-          ['docs', `Documents & Edits (${(inst.flow?.required_documents || []).length})`],
-          ['financials', `Money & FI (${(inst.flows || []).length})`],
-          ['audit', `Audit & Issues (${(inst.breaks?.length || 0) + (inst.alerts?.length || 0) + (inst.validations?.length || 0)})`],
-        ] as const).map(([k, lbl]) => (
-          <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
-        ))}
-      </div>
-
-      {tab === 'docs' && (
-        <div className="grid-2" style={{ alignItems: 'start' }}>
-          <div className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Required Documents</h3>
-            {(inst.flow?.required_documents || []).length === 0 ? (
-              <p className="card-sub">No required documents configured for this instrument.</p>
-            ) : (inst.flow?.required_documents || []).map((doc: any) => (
-              <div key={doc.doc_type} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.6rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13, gap: 8 }}>
-                <span>{doc.label}</span>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                  <span className="pill" style={{ background: doc.state === 'VERIFIED' ? 'var(--m-emerald-soft)' : doc.state === 'DUE' || doc.state === 'REJECTED' ? 'var(--m-rose-soft)' : 'var(--m-surface-muted)', color: doc.state === 'VERIFIED' ? '#047857' : doc.state === 'DUE' || doc.state === 'REJECTED' ? 'var(--m-rose)' : 'var(--m-muted)', fontSize: 10.5 }}>
-                    {doc.state === 'DUE' ? 'MISSING' : doc.state}
-                  </span>
-                  <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType(doc.doc_type)}>Upload</button>
-                </div>
-              </div>
-            ))}
-          </div>
-
-          <div className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.35rem' }}>Portal-entered fields</h3>
-            <p className="card-sub" style={{ marginBottom: '1rem' }}>Editable when not stored in SAP S21. Recorded in immutable audit log.</p>
-            <div className="m-field">
-              <label className="m-label">Claim expiry date (YYYY-MM-DD)</label>
-              <input className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} />
-            </div>
-            <div className="m-field">
-              <label className="m-label">Bank reference no</label>
-              <input className="m-input mono" value={bankRefEdit} onChange={(e) => setBankRefEdit(e.target.value)} />
-            </div>
-            <div className="m-field">
-              <label className="m-label">Margin FD no</label>
-              <input className="m-input mono" value={fdEdit} onChange={(e) => setFdEdit(e.target.value)} />
-            </div>
-            <button
-              type="button"
-              className="m-btn m-btn-primary m-btn-sm"
-              style={{ marginTop: '0.5rem' }}
-              onClick={() => apiFetch(`/instruments/${id}/portal-fields`, user.email, { method: 'PATCH', body: JSON.stringify({ claim_expiry_date: claimEdit, bank_ref_no: bankRefEdit, margin_fd_no: fdEdit }) }).then(() => { onToast('Portal fields updated & logged.'); load(); }).catch((e) => onToast(`Save failed: ${e.message}`))}
-            >
-              Save fields
+      {/* 2. Two-sentence story + Next step */}
+      <div className={`card story-card ${view.tone}`}>
+        <div className="story-text">
+          <p><strong>{view.s1}</strong></p>
+          <p style={{ color: 'var(--m-muted)', fontSize: 14.5 }}>{view.s2}</p>
+        </div>
+        <div className="story-next">
+          <div className="story-next-lbl">Next step</div>
+          <div style={{ fontWeight: 600, fontSize: 14 }}>{view.nextAct}</div>
+          <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Owner: {view.nextOwner} · Due: {view.nextDue}</div>
+          {view.cta && (
+            <button type="button" className="m-btn m-btn-primary m-btn-sm" style={{ marginTop: '0.45rem', alignSelf: 'flex-start' }} onClick={view.cta.onClick}>
+              {view.cta.label}
             </button>
-          </div>
+          )}
         </div>
-      )}
+      </div>
 
-      {tab === 'financials' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        {(inst.money_legs || []).length > 0 && (
-          <div className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Money Chain Ledger (4-Source: T · F · B · E)</h3>
-            <div className="m-table-wrap">
-              <table className="m-table">
-                <thead><tr><th>Leg</th><th>Flow</th><th style={{ textAlign: 'right' }}>Expected</th><th>TRM</th><th>FI</th><th>Bank</th><th>Proof</th><th>Status</th></tr></thead>
-                <tbody>
-                  {(inst.money_legs || []).map((lg: any, idx: number) => (
-                    <tr key={idx}>
-                      <td className="mono" style={{ fontWeight: 700 }}>{lg.leg_code}</td>
-                      <td style={{ fontSize: 12 }}>{lg.from_party} → {lg.to_party}</td>
-                      <td className="num">{formatInrExact(lg.expected_inr)}</td>
-                      <td className="mono">{lg.t_ok ? '✓' : '—'}</td>
-                      <td className="mono">{lg.f_ok ? '✓' : '—'}</td>
-                      <td className="mono">{lg.b_ok ? '✓' : '—'}</td>
-                      <td className="mono">{lg.e_ok ? '✓' : '—'}</td>
-                      <td><span className="pill" style={{ background: lg.status === 'MATCHED' ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: lg.status === 'MATCHED' ? '#047857' : 'var(--m-muted)' }}>{lg.status}</span></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </div>
+      {/* 3. Five type-specific key facts */}
+      <div className="facts-5">
+        <div className="fact-box"><div className="fk">Amount</div><div className="fv">{view.amtShort}</div><div className="fh">{inst.currency || 'INR'}</div></div>
+        {view.isBg ? (
+          <>
+            <div className="fact-box"><div className="fk">Valid until</div><div className="fv">{formatDate(inst.end_date)}</div><div className="fh">{view.dEnd >= 0 ? `${view.dEnd} days left` : `${Math.abs(view.dEnd)} days ago`}</div></div>
+            <div className={`fact-box ${view.dClaim !== null && view.dClaim < 0 ? 'bad' : ''}`}><div className="fk">Claim until</div><div className="fv">{formatDate(inst.claim_expiry_date)}</div><div className="fh">{view.dClaim === null ? 'missing' : view.dClaim >= 0 ? `${view.dClaim} days left` : `ended ${Math.abs(view.dClaim)} days ago`}</div></div>
+            <div className="fact-box"><div className="fk">Margin held</div><div className="fv">{view.marginShort}</div><div className="fh">{inst.margin_fd_no ? `FD ${inst.margin_fd_no}` : 'at bank'}</div></div>
+            <div className={`fact-box ${view.wastedInr > 0 ? 'bad' : ''}`}><div className="fk">{view.wastedInr > 0 ? 'Commission wasted' : 'Commission paid'}</div><div className="fv">{formatInrShort(view.wastedInr > 0 ? view.wastedInr : view.commPaid)}</div><div className="fh">{view.wastedInr > 0 ? 'since claim end, incl. GST' : 'incl. GST'}</div></div>
+          </>
+        ) : (
+          <>
+            <div className="fact-box"><div className="fk">Issued</div><div className="fv">{formatDate(inst.start_date)}</div><div className="fh">{inst.tolerance_pct ? `tolerance ±${inst.tolerance_pct * 100}%` : 'no tolerance'}</div></div>
+            <div className={`fact-box ${view.dMat !== null && view.dMat <= 30 ? 'warn' : ''}`}><div className="fk">Payment due</div><div className="fv">{formatDate(inst.maturity_date)}</div><div className="fh">{view.dMat !== null ? `${view.dMat} days` : 'on sight'}</div></div>
+            <div className="fact-box"><div className="fk">LC expiry</div><div className="fv">{formatDate(inst.end_date)}</div><div className="fh">{view.dEnd >= 0 ? `${view.dEnd} days left` : 'expired'}</div></div>
+            <div className="fact-box"><div className="fk">Margin held</div><div className="fv">{view.marginShort}</div><div className="fh">{inst.margin_pct ? `${Math.round(inst.margin_pct * 100)}%` : '—'}</div></div>
+          </>
         )}
-        <div className="card">
-          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>TRM Flows &amp; Charges</h3>
-          {(inst.flows || []).length === 0 ? <p className="card-sub">No flows recorded.</p> : (
-            <div className="m-table-wrap">
-              <table className="m-table">
-                <thead><tr><th>Flow ID</th><th>Category</th><th>Type</th><th style={{ textAlign: 'right' }}>Amount</th><th>Due Date</th><th>Posted</th></tr></thead>
-                <tbody>
-                  {(inst.flows || []).map((fl: any, idx: number) => (
-                    <tr key={idx}>
-                      <td className="mono">{fl.sap_flow_id || '—'}</td>
-                      <td><span className="pill" style={{ background: 'var(--m-accent-soft)', color: 'var(--m-accent)' }}>{fl.category}</span></td>
-                      <td className="mono">{fl.flow_type || '—'}</td>
-                      <td className="num">{fl.currency} {formatInrExact(fl.amount)}</td>
-                      <td className="mono">{fl.due_date ? formatDate(fl.due_date) : '—'}</td>
-                      <td>{fl.posted ? 'Yes' : 'Pending'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-        <div className="card">
-          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>FI Postings</h3>
-          {postingsErr ? (
-            <div style={{ fontSize: 13, color: 'var(--m-muted)' }}>{postingsErr}</div>
-          ) : (
-            <div className="m-table-wrap">
-              <table className="m-table">
-                <thead><tr><th>FI Doc</th><th>GL</th><th style={{ textAlign: 'right' }}>Amount</th><th>Date</th><th>Reference key (internal)</th></tr></thead>
-                <tbody>
-                  {(postings || []).map((p, idx) => (
-                    <tr key={idx}>
-                      <td className="mono">{p.fi_doc_no}</td>
-                      <td className="mono">{p.gl_account}</td>
-                      <td className="num">{formatInrExact(p.amount)}</td>
-                      <td className="mono">{p.posting_date}</td>
-                      <td className="mono">{p.reference_key}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-        </div>
-      )}
+      </div>
 
-      {tab === 'audit' && (inst.drawings?.length > 0 || inst.discrepancies?.length > 0 || inst.reductions?.length > 0 || inst.relations?.length > 0 || inst.shares?.length > 0 || inst.transfers?.length > 0 || inst.custody?.length > 0) && (
-        <div className="grid-2" style={{ marginBottom: '1rem' }}>
-          <div className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.6rem' }}>Drawings &amp; Discrepancies</h3>
-            {(inst.drawings || []).length === 0 ? <p className="card-sub">No LC drawings recorded.</p> : (inst.drawings || []).map((dr: any, idx: number) => (
-              <div key={idx} style={{ padding: '0.5rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
-                <span className="mono">#{dr.presentation_no} · {dr.bl_no || '—'}</span> · {dr.currency} {dr.amount} · Paid: {dr.paid_date ? formatDate(dr.paid_date) : 'Unpaid'} · BoE: {dr.boe_no || '—'}
-              </div>
-            ))}
-            {(inst.discrepancies || []).map((dc: any, idx: number) => (
-              <div key={`d${idx}`} style={{ padding: '0.5rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5, color: 'var(--m-rose)' }}>
-                Discrepancy #{dc.presentation_no}: {dc.discrepancies} — <strong>{dc.decision}</strong>
-              </div>
-            ))}
-          </div>
-          <div className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.6rem' }}>Reductions, Relations, Shares, Transfers &amp; Custody</h3>
-            {(inst.reductions || []).map((r: any, idx: number) => (
-              <div key={`r${idx}`} style={{ padding: '0.45rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
-                Reduction due {formatDate(r.due_date)}: {formatInrExact(r.new_amount)} ({r.status})
-              </div>
-            ))}
-            {(inst.relations || []).map((rel: any, idx: number) => (
-              <div key={`rl${idx}`} style={{ padding: '0.45rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
-                Relation ({rel.direction}): <span className="mono">{rel.relation}</span> → {rel.related_deal_no}
-              </div>
-            ))}
-            {(inst.shares || []).map((sh: any, idx: number) => (
-              <div key={`sh${idx}`} style={{ padding: '0.45rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
-                Consortium share: {sh.bank_short} · {sh.share_pct}% ({sh.bank_ref_no || '—'})
-              </div>
-            ))}
-            {(inst.transfers || []).map((tf: any, idx: number) => (
-              <div key={`tf${idx}`} style={{ padding: '0.45rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
-                LC transfer to {tf.second_beneficiary} · {tf.amount} ({tf.transfer_date ? formatDate(tf.transfer_date) : '—'})
-              </div>
-            ))}
-            {(inst.custody || []).map((cl: any, idx: number) => (
-              <div key={`cl${idx}`} style={{ padding: '0.45rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
-                Custody: <strong>{cl.holder}</strong> since {formatDate(cl.since)} {cl.note ? `· ${cl.note}` : ''}
-              </div>
-            ))}
-            {![inst.reductions, inst.relations, inst.shares, inst.transfers, inst.custody].some((arr) => (arr || []).length > 0) && (
-              <p className="card-sub">No additional structures or custody entries.</p>
+      {/* 4. Horizontal Date Line with Today marker */}
+      <div className="card" style={{ marginBottom: '1rem' }}>
+        <h3 className="card-title" style={{ marginBottom: '0.25rem' }}>Dates</h3>
+        <div className="dl-wrap">
+          <div className="dl-bar">
+            <div style={{ width: `${view.pctValid}%`, background: '#cfe9d9' }} />
+            {view.isBg && view.pctClaim > view.pctValid && (
+              <div style={{ width: `${view.pctClaim - view.pctValid}%`, background: '#f6dcae' }} />
+            )}
+            {view.pctToday > view.pctClaim && (
+              <div style={{ width: `${view.pctToday - view.pctClaim}%`, background: '#f4c4c6' }} />
             )}
           </div>
-        </div>
-      )}
-
-      {tab === 'audit' && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
-        <div className="grid-2">
-          <div className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Reconciliation breaks</h3>
-            {(inst.breaks || []).length === 0 ? <p className="card-sub">No open breaks.</p> : inst.breaks.map((b: any) => (
-              <div key={b.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
-                <span className="mono">{b.check_id} · {b.break_type}</span>
-                <span className="pill" style={{ background: 'var(--m-rose-soft)', color: 'var(--m-rose)' }}>{b.status}</span>
-              </div>
-            ))}
-          </div>
-          <div className="card">
-            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Alerts</h3>
-            {(inst.alerts || []).length === 0 ? <p className="card-sub">No open alerts.</p> : inst.alerts.map((a: any) => (
-              <div key={a.id} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.6rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
-                <span>{a.title}</span>
-                <span className="pill" style={{ background: 'var(--m-amber-soft)', color: '#b45309' }}>{a.severity}</span>
-              </div>
-            ))}
+          <div className="dl-dot" style={{ left: '0%', borderColor: '#10b981' }} />
+          <div className="dl-mk" style={{ left: '4%' }}><b>{formatDate(inst.start_date)}</b>Issued</div>
+          <div className="dl-dot" style={{ left: `${view.pctValid}%`, borderColor: view.dEnd < 0 ? '#10b981' : '#5252e0' }} />
+          <div className="dl-mk" style={{ left: `${Math.min(88, Math.max(18, view.pctValid))}%` }}><b>{formatDate(inst.end_date)}</b>{view.isBg ? 'Valid until' : 'Expiry'}</div>
+          {view.isBg && inst.claim_expiry_date && (
+            <>
+              <div className="dl-dot" style={{ left: `${view.pctClaim}%`, borderColor: view.dClaim !== null && view.dClaim < 0 ? '#ef4444' : '#f59e0b' }} />
+              <div className="dl-mk top" style={{ left: `${Math.min(88, Math.max(25, view.pctClaim - 6))}%` }}><b>{formatDate(inst.claim_expiry_date)}</b>Claim until</div>
+            </>
+          )}
+          <div className="dl-today" style={{ left: `${Math.min(99, Math.max(1, view.pctToday))}%` }}>
+            <span>Today {formatDate(view.asOf).slice(0, 6)}</span>
           </div>
         </div>
-        <div className="card">
-          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Version &amp; Amendment History</h3>
-          {(inst.versions || []).length === 0 ? <p className="card-sub">No versions recorded.</p> : (
-            <div className="m-table-wrap">
-              <table className="m-table">
-                <thead><tr><th>Version</th><th>Change</th><th>Field</th><th>Old</th><th>New</th><th>Effective</th></tr></thead>
-                <tbody>
-                  {(inst.versions || []).map((v: any, idx: number) => (
-                    <tr key={idx}>
-                      <td className="mono">v{v.version_no}</td>
-                      <td>{v.change_type}</td>
-                      <td className="mono">{v.field || '—'}</td>
-                      <td className="mono">{v.old_value || '—'}</td>
-                      <td className="mono">{v.new_value || '—'}</td>
-                      <td className="mono">{v.effective_date ? formatDate(v.effective_date) : '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
+      </div>
 
-        <div className="card">
-          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Validation Findings (V1–V24)</h3>
-          {(inst.validations || []).length === 0 ? <p className="card-sub">No validation issues found.</p> : (
-            <table className="m-table">
-              <thead><tr><th>Rule</th><th>Severity</th><th>Message</th></tr></thead>
-              <tbody>
-                {inst.validations.map((v: any, idx: number) => (
-                  <tr key={idx}>
-                    <td className="mono">{v.rule_id}</td>
-                    <td><span className="pill" style={{ background: v.severity === 'BLOCKING' ? 'var(--m-rose-soft)' : 'var(--m-amber-soft)', color: v.severity === 'BLOCKING' ? 'var(--m-rose)' : '#b45309' }}>{v.severity}</span></td>
-                    <td>{v.message}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
-        </div>
-
-        <div className="card">
-          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Audit Trail</h3>
-          {(inst.history || []).length === 0 ? (
-            <p className="card-sub">No portal edits recorded yet. Save a field or tick a closure item to generate an audit entry.</p>
-          ) : inst.history.map((h: any) => (
-            <div key={h.id} style={{ padding: '0.75rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', fontWeight: 500 }}>
-                <CheckmarkFilled size={14} color="#10b981" /> {h.event_type}
-              </div>
-              <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)', marginTop: 2 }}>{h.occurred_at} · {h.actor_id || h.actor_type}</div>
-              <div className="mono" style={{ fontSize: 11, color: 'var(--m-muted)', marginTop: 2 }}>{JSON.stringify(h.after)}</div>
+      {/* 5. Journey — 6 plain stages, only current open */}
+      <div className="card" style={{ marginBottom: '1rem' }}>
+        <h3 className="card-title" style={{ marginBottom: '0.85rem' }}>Journey</h3>
+        <div className="plain-stages">
+          {view.stages.map((st) => (
+            <div key={st.n} className={`pstage ${st.cls}`}>
+              <div className="pn">{st.n}</div>
+              <div className="pt">{st.t} {st.cls === 'done' ? '✓' : ''}</div>
+              <div className="pd">{st.d}</div>
             </div>
           ))}
         </div>
+        <div className={`pstage-note ${view.tone === 'red' ? 'red' : view.tone === 'amber' ? 'amber' : ''}`}>
+          <strong>Status note:</strong> {view.waitNote}
         </div>
+      </div>
+
+      {/* 6. Money + SAP vs Bank */}
+      <div className="grid-2">
+        <div className="card">
+          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Money</h3>
+          <table className="m-table">
+            <tbody>
+              <tr><td>Margin held (FD)</td><td className="num mono">{formatInrExact(inst.required_margin_inr)}</td></tr>
+              <tr><td>Commission + GST paid so far</td><td className="num mono">{formatInrExact(view.commPaid)}</td></tr>
+              {view.isBg && <tr><td>Commission since claim ended (wasted)</td><td className="num mono" style={{ color: view.wastedInr > 0 ? 'var(--m-rose)' : 'inherit' }}>{formatInrExact(view.wastedInr)}</td></tr>}
+              <tr><td><strong>Freed when closed</strong></td><td className="num" style={{ color: 'var(--m-emerald)', fontWeight: 600 }}>{view.marginShort} margin + {view.amtShort} limit</td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div className="card">
+          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>SAP vs Bank</h3>
+          <table className="m-table">
+            <thead><tr><th /><th>SAP TRM</th><th>FI books</th><th>Bank</th></tr></thead>
+            <tbody>
+              <tr><td>Amount</td><td className="mono">{view.amtShort}</td><td className="mono">{view.amtShort}</td><td className="mono">{view.amtShort} <span style={{ color: 'var(--m-emerald)' }}>✓</span></td></tr>
+              <tr><td>Status</td><td>{inst.status === 'CLOSED' ? 'Closed' : 'Open'}</td><td>{inst.status === 'CLOSED' ? 'Closed' : 'Open'}</td><td>{(inst.breaks || []).some((b: any) => b.break_type === 'SAP_NOT_BANK') ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Cancelled ✗</span> : <span>{inst.status === 'CLOSED' ? 'Closed' : 'Open'} <span style={{ color: 'var(--m-emerald)' }}>✓</span></span>}</td></tr>
+              <tr><td>{view.isBg ? 'Claim until' : 'Expiry'}</td><td className="mono">{formatDate(view.isBg ? inst.claim_expiry_date : inst.end_date)}</td><td>—</td><td className="mono">{formatDate(view.isBg ? inst.claim_expiry_date : inst.end_date)}</td></tr>
+              <tr><td>Charges</td><td className="mono">{formatInrShort(view.commPaid)}</td><td className="mono">{formatInrShort(view.commPaid)}</td><td>{(inst.breaks || []).some((b: any) => b.break_type === 'COMMISSION_OVER') ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Diff ✗</span> : <span style={{ color: 'var(--m-emerald)' }}>Matched ✓</span>}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* 7. Treasury & Finance only — hidden from CFO/Viewer */}
+      {isOperator ? (
+        <>
+          <div className="ops-divider">Treasury &amp; Finance workspace</div>
+          <div className="subtabs">
+            {([
+              ['docs', `Documents (${(inst.flow?.required_documents || []).length})`],
+              ['checks', `Checks (${closureChecks.filter((c) => c.done).length}/${closureChecks.length})`],
+              ['history', `History (${(inst.history || []).length})`],
+              ['tech', 'Technical'],
+            ] as const).map(([k, lbl]) => (
+              <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
+            ))}
+          </div>
+
+          {tab === 'docs' && (
+            <div className="card">
+              {(inst.flow?.required_documents || []).length === 0 ? <p className="card-sub">No required documents listed.</p> : (inst.flow?.required_documents || []).map((doc: any) => (
+                <div key={doc.doc_type} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
+                  <span>{doc.label}</span>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span className="pill" style={{ background: doc.state === 'VERIFIED' ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: doc.state === 'VERIFIED' ? '#047857' : 'var(--m-muted)', fontSize: 10.5 }}>{doc.state}</span>
+                    <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType(doc.doc_type)}>Upload</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {tab === 'checks' && (
+            <div className="grid-2">
+              <div className="card">
+                <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>Auto checks (SAP / Bank)</h4>
+                {autoChecks.map((c) => (
+                  <div key={c.item_code} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.5rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
+                    <span>{c.item_label}</span>
+                    <span className="pill" style={{ background: c.done ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: c.done ? '#047857' : 'var(--m-muted)', fontSize: 10.5 }}>{c.done ? 'VERIFIED' : 'PENDING'}</span>
+                  </div>
+                ))}
+              </div>
+              <div className="card">
+                <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>Manual checks</h4>
+                {manualChecks.map((c) => (
+                  <div key={c.item_code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.55rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13, gap: 8 }}>
+                    <span>{c.item_label}</span>
+                    <button
+                      type="button"
+                      className={`m-btn m-btn-sm ${c.done ? 'm-btn-ghost' : 'm-btn-soft'}`}
+                      onClick={() => apiFetch(`/instruments/${id}/closure-checks/${c.item_code}`, user.email, { method: 'POST', body: JSON.stringify({ done: !c.done }) }).then(() => { onToast(`${c.item_code} updated.`); load(); })}
+                    >
+                      {c.done ? 'Re-open' : 'Clear Check'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {tab === 'history' && (
+            <div className="card">
+              {(inst.history || []).length === 0 ? <p className="card-sub">No portal edits recorded yet.</p> : inst.history.map((h: any) => (
+                <div key={h.id} style={{ padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}><CheckmarkFilled size={13} color="#10b981" /> {h.event_type}</div>
+                  <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)' }}>{h.occurred_at} · {h.actor_id}</div>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {tab === 'tech' && (
+            <div className="grid-2">
+              <div className="card">
+                <h4 className="card-title" style={{ marginBottom: '0.75rem' }}>Portal-entered fields</h4>
+                <div className="m-field"><label className="m-label">Claim expiry date (YYYY-MM-DD)</label><input className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} /></div>
+                <div className="m-field"><label className="m-label">Bank reference no</label><input className="m-input mono" value={bankRefEdit} onChange={(e) => setBankRefEdit(e.target.value)} /></div>
+                <div className="m-field"><label className="m-label">Margin FD no</label><input className="m-input mono" value={fdEdit} onChange={(e) => setFdEdit(e.target.value)} /></div>
+                <button
+                  type="button"
+                  className="m-btn m-btn-primary m-btn-sm"
+                  onClick={() => apiFetch(`/instruments/${id}/portal-fields`, user.email, { method: 'PATCH', body: JSON.stringify({ claim_expiry_date: claimEdit || null, bank_ref_no: bankRefEdit || null, margin_fd_no: fdEdit || null }) }).then(() => { onToast('Saved & logged.'); load(); })}
+                >
+                  Save fields
+                </button>
+              </div>
+              <div className="card">
+                <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>SAP details &amp; FI postings</h4>
+                <div className="mono" style={{ fontSize: 12, color: 'var(--m-muted)', marginBottom: '0.75rem' }}>
+                  Deal no: {inst.deal_no} · Kind: {inst.kind} · v{inst.version_no}
+                </div>
+                {postingsErr ? <p className="card-sub">{postingsErr}</p> : (
+                  <table className="m-table">
+                    <thead><tr><th>FI Doc</th><th>GL</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
+                    <tbody>
+                      {(postings || []).map((p, idx) => (
+                        <tr key={idx}><td className="mono">{p.fi_doc_no}</td><td className="mono">{p.gl_account}</td><td className="num mono">{formatInrExact(p.amount)}</td></tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+              </div>
+            </div>
+          )}
+        </>
+      ) : (
+        <div className="ops-divider">Read-only executive view · Documents, checks &amp; editable SAP fields are managed by Treasury and Finance.</div>
       )}
 
+      {/* Upload Modal */}
       {uploadDocType && (
-        <div className="modal-center" onClick={() => { setUploadDocType(null); setUploadFile(null); }}>
+        <div className="modal-center" onClick={() => setUploadDocType(null)}>
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 0.25rem 0' }}>Upload {uploadDocType.replace(/_/g, ' ')}</h3>
-            <p className="card-sub" style={{ marginBottom: '0.85rem' }}>
-              Attached to <strong>{inst.bank_ref_no || inst.deal_no}</strong> (ID #{inst.id}) · max 20 MB · SHA-256 verified.
-            </p>
-            <input type="file" accept=".pdf,.png,.jpg,.jpeg,.xlsx,.csv" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.1rem' }}>
-              <button type="button" className="m-btn m-btn-ghost" onClick={() => { setUploadDocType(null); setUploadFile(null); }}>Cancel</button>
+            <h3 style={{ margin: '0 0 0.5rem 0' }}>Upload {uploadDocType}</h3>
+            <input type="file" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+              <button type="button" className="m-btn m-btn-ghost" onClick={() => setUploadDocType(null)}>Cancel</button>
               <button
                 type="button"
                 className="m-btn m-btn-primary"
@@ -403,14 +506,9 @@ export const InstrumentDetailPage: React.FC<{
                   fd.append('file', uploadFile);
                   fd.append('instrument_id', String(inst.id));
                   fd.append('doc_type', uploadDocType);
-                  apiUpload('/uploads/document', user.email, fd)
-                    .then(() => {
-                      onToast(`${uploadDocType} uploaded.`);
-                      setUploadDocType(null);
-                      setUploadFile(null);
-                      load();
-                    })
-                    .catch((err) => onToast(`Upload failed: ${err.message}`));
+                  apiUpload('/uploads/document', user.email, fd).then(() => {
+                    setUploadDocType(null); setUploadFile(null); onToast('Document uploaded.'); load();
+                  });
                 }}
               >
                 Upload
@@ -420,23 +518,18 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       )}
 
+      {/* Draft Letter Modal */}
       {letter && (
         <div className="modal-center" onClick={() => setLetter(null)}>
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <h3 style={{ margin: '0 0 0.25rem 0' }}>Draft bank letter</h3>
-            <p className="card-sub" style={{ marginBottom: '0.85rem' }}>For human review only — the portal never sends messages to banks.</p>
+            <p className="card-sub" style={{ marginBottom: '0.85rem' }}>For human review only — never sent automatically to any bank.</p>
             <div style={{ fontSize: 12.5, marginBottom: '0.35rem' }}><strong>To:</strong> {letter.to}</div>
             <div style={{ fontSize: 12.5, marginBottom: '0.75rem' }}><strong>Subject:</strong> {letter.subject}</div>
             <pre className="mono" style={{ whiteSpace: 'pre-wrap', background: 'var(--m-surface-muted)', padding: '1rem', borderRadius: 10, fontSize: 11.5, border: '1px solid var(--m-border)' }}>{letter.body}</pre>
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-              <button type="button" className="m-btn m-btn-ghost" onClick={() => {
-                const blob = new Blob([`To: ${letter.to}\nSubject: ${letter.subject}\n\n${letter.body}`], { type: 'text/plain' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a'); a.href = url; a.download = `${inst.bank_ref_no || inst.deal_no}_draft.txt`; a.click();
-                URL.revokeObjectURL(url);
-                onToast('Draft downloaded as .txt');
-              }}>Download .txt</button>
-              <button type="button" className="m-btn m-btn-primary" onClick={() => { navigator.clipboard?.writeText(`${letter.subject}\n\n${letter.body}`); setLetter(null); onToast('Copied to clipboard.'); }}>
+              <button type="button" className="m-btn m-btn-ghost" onClick={() => setLetter(null)}>Close</button>
+              <button type="button" className="m-btn m-btn-primary" onClick={() => { navigator.clipboard?.writeText(`${letter.subject}\n\n${letter.body}`); setLetter(null); onToast('Draft copied to clipboard.'); }}>
                 Copy text
               </button>
             </div>

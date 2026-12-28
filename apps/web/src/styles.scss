@@ -1088,3 +1088,184 @@ body {
   border-radius: 10px;
   animation: shimmer 1.4s infinite ease-in-out;
 }
+
+/* ---------- Story Deal Page (13_STATUS_AND_UI_REDESIGN + deal_page_mockup) ---------- */
+.story-card {
+  display: grid;
+  grid-template-columns: 1fr 290px;
+  gap: 1.25rem;
+  border-left: 4px solid var(--m-emerald);
+  margin-bottom: 1rem;
+}
+
+.story-card.red { border-left-color: var(--m-rose); }
+.story-card.amber { border-left-color: var(--m-amber); }
+.story-card.green { border-left-color: var(--m-emerald); }
+
+@media (max-width: 900px) {
+  .story-card { grid-template-columns: 1fr; }
+}
+
+.story-text p {
+  margin: 0 0 0.45rem 0;
+  font-size: 15.5px;
+  line-height: 1.55;
+  color: var(--m-ink);
+}
+
+.story-next {
+  background: var(--m-surface-muted);
+  border: 1px solid var(--m-border);
+  border-radius: 12px;
+  padding: 0.95rem 1.05rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.story-next-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--m-subtle);
+}
+
+.facts-5 {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 0.75rem;
+  margin-bottom: 1rem;
+}
+
+@media (max-width: 1000px) {
+  .facts-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+.fact-box {
+  background: var(--m-surface);
+  border: 1px solid var(--m-border);
+  border-radius: 12px;
+  padding: 0.85rem 1rem;
+}
+
+.fact-box .fk { font-size: 11.5px; color: var(--m-muted); }
+.fact-box .fv { font-size: 18px; font-weight: 600; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.fact-box .fh { font-size: 11px; color: var(--m-subtle); margin-top: 2px; }
+.fact-box.bad .fv { color: var(--m-rose); }
+.fact-box.warn .fv { color: #b45309; }
+
+.dl-wrap {
+  position: relative;
+  height: 76px;
+  margin: 0.75rem 0.5rem 0;
+}
+
+.dl-bar {
+  position: absolute;
+  top: 30px;
+  left: 0;
+  right: 0;
+  height: 8px;
+  border-radius: 999px;
+  background: #e9ebf2;
+  overflow: hidden;
+  display: flex;
+}
+
+.dl-dot {
+  position: absolute;
+  top: 26px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--m-subtle);
+  transform: translateX(-50%);
+}
+
+.dl-mk {
+  position: absolute;
+  top: 44px;
+  transform: translateX(-50%);
+  text-align: center;
+  font-size: 11px;
+  color: var(--m-muted);
+  white-space: nowrap;
+}
+
+.dl-mk.top { top: -2px; }
+.dl-mk b { display: block; color: var(--m-ink); font-weight: 600; }
+
+.dl-today {
+  position: absolute;
+  top: 18px;
+  bottom: 20px;
+  width: 2px;
+  background: var(--m-ink);
+  transform: translateX(-50%);
+}
+
+.dl-today span {
+  position: absolute;
+  top: -19px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--m-ink);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.plain-stages {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 0.5rem;
+}
+
+@media (max-width: 900px) {
+  .plain-stages { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+.pstage {
+  border: 1px solid var(--m-border);
+  border-radius: 10px;
+  padding: 0.65rem 0.75rem;
+  background: var(--m-surface);
+  min-height: 68px;
+}
+
+.pstage .pn { font-size: 11px; color: var(--m-subtle); }
+.pstage .pt { font-size: 13px; font-weight: 600; margin-top: 2px; }
+.pstage .pd { font-size: 11px; color: var(--m-muted); margin-top: 2px; }
+.pstage.done { background: var(--m-emerald-soft); border-color: rgba(16,185,129,0.35); }
+.pstage.now { border: 2px solid var(--m-accent); background: var(--m-accent-soft); }
+.pstage.now.red { border-color: var(--m-rose); background: var(--m-rose-soft); }
+.pstage.now.amber { border-color: var(--m-amber); background: var(--m-amber-soft); }
+.pstage.na { opacity: 0.52; }
+
+.pstage-note {
+  margin-top: 0.85rem;
+  padding: 0.75rem 1rem;
+  border-radius: 10px;
+  font-size: 13px;
+  background: var(--m-surface-muted);
+  border: 1px solid var(--m-border);
+}
+
+.pstage-note.red { background: var(--m-rose-soft); border-color: rgba(239,68,68,0.28); color: #7f1d1d; }
+.pstage-note.amber { background: var(--m-amber-soft); border-color: rgba(245,158,11,0.3); color: #78350f; }
+
+.ops-divider {
+  margin: 1.75rem 0 1rem 0;
+  padding-top: 1.15rem;
+  border-top: 1px dashed var(--m-border-strong);
+  font-size: 11.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--m-subtle);
+}

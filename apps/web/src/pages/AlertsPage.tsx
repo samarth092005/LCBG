@@ -18,25 +18,39 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
   };
   useEffect(() => { load(); }, [user.email]);
 
+  const [group, setGroup] = useState<'all' | 'overdue' | 'week' | 'decisions' | 'data'>('all');
   const bySev = sev === 'ALL' ? rows : rows.filter((a) => a.severity === sev);
   const isBankAlert = (a: any) => !a.deal_no || ['A10', 'A23', 'A24'].includes(a.rule_id);
-  const shown = scope === 'ALL' ? bySev : scope === 'BANK' ? bySev.filter(isBankAlert) : bySev.filter((a) => !isBankAlert(a));
+  const byScope = scope === 'ALL' ? bySev : scope === 'BANK' ? bySev.filter(isBankAlert) : bySev.filter((a) => !isBankAlert(a));
+  const shown = byScope.filter((a) => {
+    if (group === 'all') return true;
+    const t = `${a.title || ''} ${a.rule_id || ''}`.toLowerCase();
+    if (group === 'overdue') return t.includes('overdue') || a.rule_id === 'A5' || a.rule_id === 'A18' || a.rule_id === 'A19' || a.rule_id === 'A20';
+    if (group === 'week') return t.includes('expir') || a.rule_id === 'A2' || a.rule_id === 'A3' || a.rule_id === 'A9' || a.rule_id === 'A13' || a.rule_id === 'A15';
+    if (group === 'decisions') return a.severity === 'CRITICAL' || a.rule_id === 'A7' || a.rule_id === 'A10' || a.rule_id === 'A22';
+    if (group === 'data') return t.includes('data') || t.includes('verify') || a.rule_id === 'A11' || a.rule_id === 'A12';
+    return true;
+  });
   const bankCount = rows.filter(isBankAlert).length;
 
   return (
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-h1">Deadlines &amp; Alerts</h1>
+          <h1 className="page-h1">Action Queue</h1>
           <p className="page-sub">
-            {rows.filter((a) => a.status === 'OPEN').length} open alerts (A1–A24) · {bankCount} bank-level · {timers.length} tracked timers (T-01–T-21)
+            {rows.filter((a) => a.status === 'OPEN').length} open items · grouped by urgency · {timers.length} tracked deadlines
           </p>
         </div>
       </div>
 
       <div className="subtabs">
-        <button type="button" className={`subtab ${tab === 'alerts' ? 'active' : ''}`} onClick={() => setTab('alerts')}>Alerts ({rows.length})</button>
-        <button type="button" className={`subtab ${tab === 'timers' ? 'active' : ''}`} onClick={() => setTab('timers')}>Deadlines &amp; Timers ({timers.length})</button>
+        <button type="button" className={`subtab ${group === 'all' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('all'); }}>All ({rows.length})</button>
+        <button type="button" className={`subtab ${group === 'overdue' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('overdue'); }}>Overdue</button>
+        <button type="button" className={`subtab ${group === 'week' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('week'); }}>Due this week</button>
+        <button type="button" className={`subtab ${group === 'decisions' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('decisions'); }}>Decisions for CFO</button>
+        <button type="button" className={`subtab ${group === 'data' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('data'); }}>Data issues</button>
+        <button type="button" className={`subtab ${tab === 'timers' ? 'active' : ''}`} onClick={() => setTab('timers')}>Deadlines ({timers.length})</button>
       </div>
 
       {tab === 'timers' && (
