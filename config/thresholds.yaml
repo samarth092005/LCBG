@@ -1,0 +1,12 @@
+# Phase 1 — Configurable thresholds (no hard-coded business logic)
+lc_presentation_days_default: 21
+insurance_min_pct: 110
+agent_min_confidence: 0.90
+bank_exam_normal_days: 5
+bg_verify_sla_working_days: 5
+limit_warning_pct: 90
+commission_tolerance_pct: 0.01
+commission_tolerance_min_inr: 100
+margin_tolerance_pct: 0.01
+totals_tolerance_inr: 1000
+gst_rate: 0.18

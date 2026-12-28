@@ -192,10 +192,13 @@ export const InstrumentDetailPage: React.FC<{
       waitNote = 'Nothing overdue — active and within validity.';
     }
 
-    // 6 Plain Stages — zero contradictions (if issued/bank_ref exists, earlier stages are ALWAYS done!)
-    const issued = Boolean(inst.bank_ref_no);
+    // 6 Plain Stages — PROOF ONLY (Phase 0: zero guessed ticks! Unknown = not done)
+    const docs: string[] = inst.docs || [];
+    const hasBankRef = Boolean(inst.bank_ref_no);
     const closed = inst.status === 'CLOSED';
-    const released = inst.status === 'READY_TO_CLOSE' || closed;
+    const released = closed || docs.includes('RELEASE_LETTER') || docs.includes('ORIGINAL_RETURNED');
+    const hasDocArrival = docs.includes('DOC_ARRIVAL_ADVICE');
+    const hasAcceptance = docs.includes('ACCEPTANCE_ADVICE');
     const pastValid = dEnd < 0 || released || closed;
     const pastClaim = (dClaim !== null && dClaim < 0) || released || closed;
     const invoked = inst.status === 'INVOKED';
@@ -203,21 +206,21 @@ export const InstrumentDetailPage: React.FC<{
     let stages: Array<{ n: number; t: string; d: string; cls: string }> = [];
     if (isBg) {
       stages = [
-        { n: 1, t: 'Asked', d: issued ? `Approved ${formatDate(inst.start_date)} (SAP)` : 'Pending approval', cls: issued ? 'done' : 'now amber' },
-        { n: 2, t: 'Issued', d: issued ? `${formatDate(inst.start_date)} · active` : 'Pending bank issue', cls: issued ? 'done' : 'pending' },
-        { n: 3, t: 'In force', d: pastValid ? `till ${formatDate(inst.end_date)}` : `until ${formatDate(inst.end_date)}`, cls: pastValid ? 'done' : issued ? (tone === 'amber' ? 'now amber' : 'now') : 'pending' },
-        { n: 4, t: 'Claim period', d: pastClaim ? 'ended' : inst.claim_expiry_date ? `until ${formatDate(inst.claim_expiry_date)}` : 'missing', cls: pastClaim ? 'done' : pastValid ? 'now amber' : 'pending' },
+        { n: 1, t: 'Asked', d: hasBankRef ? `Approved ${formatDate(inst.start_date)} (SAP)` : 'No proof yet', cls: hasBankRef ? 'done' : 'now amber' },
+        { n: 2, t: 'Issued', d: hasBankRef ? `${formatDate(inst.start_date)} · ref on file` : 'No proof yet', cls: hasBankRef ? 'done' : 'pending' },
+        { n: 3, t: 'In force', d: pastValid ? `till ${formatDate(inst.end_date)}` : hasBankRef ? `until ${formatDate(inst.end_date)}` : 'No proof yet', cls: pastValid ? 'done' : hasBankRef ? (tone === 'amber' ? 'now amber' : 'now') : 'pending' },
+        { n: 4, t: 'Claim period', d: pastClaim ? 'ended' : inst.claim_expiry_date ? `until ${formatDate(inst.claim_expiry_date)}` : 'Missing claim date', cls: pastClaim ? 'done' : pastValid ? 'now amber' : 'pending' },
         { n: 5, t: 'Pay out', d: invoked ? 'claim raised' : 'not needed', cls: invoked ? 'now red' : 'na' },
         { n: 6, t: 'Close', d: closed ? formatDate(inst.cancellation_date) : inst.status === 'OVERDUE_FOR_CLOSURE' ? `overdue ${Math.abs(dClaim || 0)}d` : released ? 'awaiting bank' : 'after claim end', cls: closed ? 'done' : (inst.status === 'OVERDUE_FOR_CLOSURE' || released) ? (inst.status === 'OVERDUE_FOR_CLOSURE' ? 'now red' : 'now amber') : 'pending' },
       ];
     } else {
       const mat = Boolean(inst.maturity_date);
       stages = [
-        { n: 1, t: 'Asked', d: issued ? `Approved ${formatDate(inst.start_date)} (SAP)` : 'Pending PO link', cls: issued ? 'done' : 'now amber' },
-        { n: 2, t: 'LC opened', d: issued ? formatDate(inst.start_date) : 'Pending', cls: issued ? 'done' : 'pending' },
-        { n: 3, t: 'Shipped', d: mat || closed ? 'documents at bank' : 'awaiting shipment', cls: mat || closed ? 'done' : 'now' },
-        { n: 4, t: 'Checked', d: mat || closed ? 'accepted' : 'pending docs', cls: mat || closed ? 'done' : 'pending' },
-        { n: 5, t: 'Pay', d: closed ? 'paid' : mat ? `due ${formatDate(inst.maturity_date)}` : 'on presentation', cls: closed ? 'done' : mat ? 'now amber' : 'pending' },
+        { n: 1, t: 'Asked', d: hasBankRef ? `Approved ${formatDate(inst.start_date)} (SAP)` : 'No proof yet', cls: hasBankRef ? 'done' : 'now amber' },
+        { n: 2, t: 'LC opened', d: hasBankRef ? formatDate(inst.start_date) : 'No proof yet', cls: hasBankRef ? 'done' : 'pending' },
+        { n: 3, t: 'Shipped', d: hasDocArrival ? 'doc arrival proof' : 'No proof yet', cls: hasDocArrival ? 'done' : hasBankRef ? 'now' : 'pending' },
+        { n: 4, t: 'Checked', d: hasAcceptance ? 'acceptance proof' : 'No proof yet', cls: hasAcceptance ? 'done' : hasDocArrival ? 'now amber' : 'pending' },
+        { n: 5, t: 'Pay', d: closed ? 'paid' : mat ? `due ${formatDate(inst.maturity_date)}` : 'No proof yet', cls: closed ? 'done' : mat ? 'now amber' : 'pending' },
         { n: 6, t: 'Close', d: closed ? 'closed' : 'after BoE + margin', cls: closed ? 'done' : 'pending' },
       ];
     }
@@ -372,10 +375,42 @@ export const InstrumentDetailPage: React.FC<{
           <table className="m-table">
             <thead><tr><th /><th>SAP TRM</th><th>FI books</th><th>Bank</th></tr></thead>
             <tbody>
-              <tr><td>Amount</td><td className="mono">{view.amtShort}</td><td className="mono">{view.amtShort}</td><td className="mono">{view.amtShort} <span style={{ color: 'var(--m-emerald)' }}>✓</span></td></tr>
-              <tr><td>Status</td><td>{inst.status === 'CLOSED' ? 'Closed' : 'Open'}</td><td>{inst.status === 'CLOSED' ? 'Closed' : 'Open'}</td><td>{(inst.breaks || []).some((b: any) => b.break_type === 'SAP_NOT_BANK') ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Cancelled ✗</span> : <span>{inst.status === 'CLOSED' ? 'Closed' : 'Open'} <span style={{ color: 'var(--m-emerald)' }}>✓</span></span>}</td></tr>
-              <tr><td>{view.isBg ? 'Claim until' : 'Expiry'}</td><td className="mono">{formatDate(view.isBg ? inst.claim_expiry_date : inst.end_date)}</td><td>—</td><td className="mono">{formatDate(view.isBg ? inst.claim_expiry_date : inst.end_date)}</td></tr>
-              <tr><td>Charges</td><td className="mono">{formatInrShort(view.commPaid)}</td><td className="mono">{formatInrShort(view.commPaid)}</td><td>{(inst.breaks || []).some((b: any) => b.break_type === 'COMMISSION_OVER') ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Diff ✗</span> : <span style={{ color: 'var(--m-emerald)' }}>Matched ✓</span>}</td></tr>
+              <tr>
+                <td>Amount</td>
+                <td className="mono">{view.amtShort}</td>
+                <td className="mono">{view.amtShort}</td>
+                <td className="mono">
+                  {(inst.breaks || []).some((b: any) => b.break_type === 'TERMS_DIFFER')
+                    ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Diff ✗</span>
+                    : <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>}
+                </td>
+              </tr>
+              <tr>
+                <td>Status</td>
+                <td>{inst.status === 'CLOSED' ? 'Closed' : 'Open'}</td>
+                <td>{inst.status === 'CLOSED' ? 'Closed' : 'Open'}</td>
+                <td>
+                  {(inst.breaks || []).some((b: any) => b.break_type === 'SAP_NOT_BANK')
+                    ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Cancelled ✗</span>
+                    : <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>}
+                </td>
+              </tr>
+              <tr>
+                <td>{view.isBg ? 'Claim until' : 'Expiry'}</td>
+                <td className="mono">{formatDate(view.isBg ? inst.claim_expiry_date : inst.end_date)}</td>
+                <td>—</td>
+                <td className="mono" style={{ color: 'var(--m-subtle)' }}>No bank data</td>
+              </tr>
+              <tr>
+                <td>Charges</td>
+                <td className="mono">{formatInrShort(view.commPaid)}</td>
+                <td className="mono">{formatInrShort(view.commPaid)}</td>
+                <td>
+                  {(inst.breaks || []).some((b: any) => b.break_type === 'COMMISSION_OVER')
+                    ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Diff ✗</span>
+                    : <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>}
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>

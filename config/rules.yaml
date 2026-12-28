@@ -1,0 +1,92 @@
+# Phase 1 — Declarative Rules (safe AST expression evaluator, NO eval)
+rules:
+  - id: DL-06
+    name: Presentation within allowed period
+    applies_to: [IMPORT_LC, EXPORT_LC, INLAND_LC]
+    step: S4
+    doc: BILL_OF_LADING
+    inputs: [presentation_days_after_ship, lc_f48_days]
+    check: "presentation_days_after_ship <= lc_f48_days"
+    on_missing_input: NEEDS_REVIEW
+    severity: DISCREPANT
+    fix: [CONFIRM, CHASE]
+    source: UCP 600 art. 14(c)
+    message: "Documents presented after allowed presentation period."
+
+  - id: DC-01
+    name: Invoice amount within LC limit and tolerance
+    applies_to: [IMPORT_LC, INLAND_LC]
+    step: S5
+    doc: COMMERCIAL_INVOICE
+    inputs: [invoice_amount, max_drawable]
+    check: "invoice_amount <= max_drawable"
+    on_missing_input: NEEDS_REVIEW
+    severity: DISCREPANT
+    fix: [DECIDE, CHASE]
+    source: UCP 600 art. 18 & 30
+    message: "Invoice amount exceeds LC face value plus tolerance."
+
+  - id: DC-02
+    name: Insurance coverage at least minimum %
+    applies_to: [IMPORT_LC]
+    step: S5
+    doc: INSURANCE_CERT
+    inputs: [insurance_pct, insurance_min_pct]
+    check: "insurance_pct >= insurance_min_pct"
+    on_missing_input: NEEDS_REVIEW
+    severity: DISCREPANT
+    fix: [CHASE, DECIDE]
+    source: UCP 600 art. 28(f)(ii)
+    message: "Insurance coverage is below required minimum percentage."
+
+  - id: DC-03
+    name: LC number present on document
+    applies_to: [IMPORT_LC, EXPORT_LC, INLAND_LC]
+    step: S5
+    doc: ALL
+    inputs: [lc_ref_present]
+    check: "lc_ref_present == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: DISCREPANT
+    fix: [CHASE, DATA_FIX]
+    source: ISBP 745
+    message: "LC reference number missing from presented document."
+
+  - id: DB-01
+    name: BG claim expiry on or after validity date
+    applies_to: [ISSUED_BG, RECEIVED_BG, SBLC]
+    step: S2
+    doc: BG_SCAN
+    inputs: [claim_after_or_equal_validity]
+    check: "claim_after_or_equal_validity == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [DATA_FIX, CHASE]
+    source: Bank practice / Indian Contract Act s.28
+    message: "Claim expiry date must be on or after validity date."
+
+  - id: DB-02
+    name: Received BG confirmed by issuing bank
+    applies_to: [RECEIVED_BG]
+    step: S3
+    doc: BANK_VERIFICATION
+    inputs: [bank_confirmed]
+    check: "bank_confirmed == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [CHASE, DECIDE]
+    source: Fraud control (UC3)
+    message: "Received BG has not been verified by issuing bank; block advance."
+
+  - id: DB-03
+    name: Cancellation advice matches bank reference
+    applies_to: [ISSUED_BG, SBLC]
+    step: S6
+    doc: CANCELLATION_ADVICE
+    inputs: [advice_ref_matches]
+    check: "advice_ref_matches == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: REJECTED
+    fix: [CHASE, UPLOAD]
+    source: Closure control
+    message: "Cancellation advice reference does not match the BG bank reference."

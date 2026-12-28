@@ -1,0 +1,25 @@
+# Phase 1 — Delay reason codes by side
+seller:
+  - code: LATE_PRESENTATION
+    label: Seller presented documents late
+  - code: DISCREPANT_DOCS
+    label: Seller documents contain discrepancies
+bank:
+  - code: EXAM_OVERDUE
+    label: Bank exceeded 5 banking days examination window
+  - code: GPI_STUCK
+    label: Bank debited buyer but seller credit not confirmed
+  - code: CANCEL_ADVICE_PENDING
+    label: Bank cancellation advice overdue
+  - code: VERIFY_DENIED
+    label: Issuing bank denied issuing received BG
+us:
+  - code: DECISION_PENDING
+    label: Waiver / extend / release decision pending
+  - code: FUNDING_PENDING
+    label: Account funding pending before maturity
+data:
+  - code: MISSING_CLAIM_DATE
+    label: Claim expiry date missing
+  - code: MISSING_REF
+    label: Bank reference mismatch or missing

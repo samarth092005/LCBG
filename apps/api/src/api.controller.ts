@@ -22,6 +22,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { AiService } from './ai.service';
 import { DataService, serializeJson } from './data.service';
 import { renderDraftLetter } from './mail/templates';
 import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from './reports.service';
@@ -63,6 +64,7 @@ export class ApiController {
   constructor(
     private readonly data: DataService,
     private readonly reports: ReportsService,
+    private readonly ai: AiService,
   ) {}
 
   @Get('health')
@@ -1434,12 +1436,122 @@ export class ApiController {
     return { total: 0, rows: [] };
   }
 
+  @Get('agents/status')
+  getAiStatus() {
+    return this.ai.getStatus();
+  }
+
+  @Get('agents/logs')
+  getAiLogs() {
+    return { rows: this.ai.callLog };
+  }
+
   @Post('agents/ask')
-  askAgent(@Body() body: { question: string }) {
+  async askAgent(@Body() body: { question: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { instruments: [], bank_limits: [], recon_breaks: [], alerts: [] };
+    const insts: any[] = snap.instruments || [];
+    const overdue = insts.filter((i) => i.status === 'OVERDUE_FOR_CLOSURE');
+    const ready = insts.filter((i) => i.status === 'READY_TO_CLOSE');
+    const facts = {
+      as_of: snap.as_of || '2027-03-24',
+      total_instruments: insts.length,
+      open_count: insts.filter((i) => i.status !== 'CLOSED').length,
+      overdue_count: overdue.length,
+      overdue_deals: overdue.slice(0, 12).map((i) => ({
+        bank_ref_no: i.bank_ref_no,
+        bank: i.bank_short,
+        counterparty: i.counterparty_name,
+        amount_inr: i.amount_inr,
+        margin_inr: i.required_margin_inr,
+        claim_expiry: i.claim_expiry_date,
+        commission_wasted_inr: i.commission_wasted_to_date,
+      })),
+      ready_to_close_count: ready.length,
+      ready_deals: ready.slice(0, 10).map((i) => ({ bank_ref_no: i.bank_ref_no, bank: i.bank_short, amount_inr: i.amount_inr, margin_inr: i.required_margin_inr })),
+      bank_limits: (snap.bank_limits || []).map((l: any) => ({
+        bank: l.bank_short,
+        bucket: l.limit_type,
+        sanctioned_inr: l.sanctioned_inr,
+        used_inr: l.used_inr,
+        headroom_inr: l.headroom_inr,
+        utilisation_pct: l.utilisation_pct,
+      })),
+      open_recon_breaks: (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN').slice(0, 12).map((b: any) => ({
+        bank: b.bank,
+        type: b.break_type,
+        diff_inr: b.diff_inr,
+      })),
+    };
+    const res = await this.ai.generate(
+      'ask_tradevault',
+      'You are Ask TradeVault, a CFO treasury assistant for an SAP TRM LC/BG Control Tower. Answer strictly from the JSON facts provided. Cite exact bank refs and INR figures in crore/lakh. Keep answers crisp (3-6 bullets or a short paragraph). If the answer is not in the facts, say exactly: "Not in data." Never claim to modify SAP or send bank emails.',
+      `Facts:\n${JSON.stringify(facts)}\n\nQuestion: ${body.question || ''}`,
+      user.email,
+    );
     return {
       question: body.question,
-      answer: 'Stub mode active (LLM_PROVIDER=stub). Review the Limits and Dashboard screens for live headroom and overdue exposure.',
-      citations: [{ entity: 'limit_snapshot', id: 'latest' }],
+      answer: res.text,
+      provider: res.provider,
+      model: res.model,
+      latencyMs: res.latencyMs,
+      inputHash: res.inputHash,
+      citations: [
+        { entity: 'overdue_deals', count: overdue.length },
+        { entity: 'bank_limits', count: (snap.bank_limits || []).length },
+        { entity: 'open_recon_breaks', count: (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN').length },
+      ],
     };
+  }
+
+  @Post('agents/explain')
+  async explainDeal(@Body() body: { instrumentId: string; blocker?: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { instruments: [] };
+    const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(body.instrumentId) || i.bank_ref_no === body.instrumentId);
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const res = await this.ai.generate(
+      'blocker_explainer',
+      'Explain this LC/BG status or blocker in exactly 2 crisp plain-English sentences: (1) why it matters or is stuck using only supplied facts, (2) the exact next step and owner. Never invent dates or amounts.',
+      JSON.stringify({ blocker: body.blocker || inst.status, deal: { bank_ref_no: inst.bank_ref_no, kind: inst.kind, bank: inst.bank_short, counterparty: inst.counterparty_name, amount_inr: inst.amount_inr, margin_inr: inst.required_margin_inr, end_date: inst.end_date, claim_expiry_date: inst.claim_expiry_date, status: inst.status, commission_wasted_to_date: inst.commission_wasted_to_date } }),
+      user.email,
+    );
+    return { explanation: res.text, provider: res.provider, model: res.model, latencyMs: res.latencyMs };
+  }
+
+  @Post('agents/draft')
+  async draftWithAi(@Body() body: { instrumentId: string; letterType: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { instruments: [] };
+    const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(body.instrumentId) || i.bank_ref_no === body.instrumentId);
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const res = await this.ai.generate(
+      'draft_writer',
+      'Draft a concise, formal Indian corporate banking letter based strictly on the provided deal facts. Use [to be filled] for any missing details. Never say it has been sent.',
+      `Letter type: ${body.letterType}\nDeal: ${JSON.stringify({ bank_ref_no: inst.bank_ref_no, bank: inst.bank_short, counterparty: inst.counterparty_name, amount_inr: inst.amount_inr, start_date: inst.start_date, end_date: inst.end_date, claim_expiry_date: inst.claim_expiry_date, margin_fd_no: inst.margin_fd_no })}`,
+      user.email,
+    );
+    return { draft: res.text, sent: false, provider: res.provider, model: res.model, latencyMs: res.latencyMs };
+  }
+
+  @Post('agents/narrative')
+  async reconNarrative(@Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { recon_breaks: [] };
+    const breaks = snap.recon_breaks || [];
+    const summary = {
+      as_of: snap.as_of || '2027-03-24',
+      total_breaks: breaks.length,
+      open_breaks: breaks.filter((b: any) => b.status === 'OPEN').length,
+      by_bank: breaks.reduce((acc: any, b: any) => { acc[b.bank || 'FI'] = (acc[b.bank || 'FI'] || 0) + 1; return acc; }, {}),
+      sample: breaks.slice(0, 10).map((b: any) => ({ bank: b.bank, type: b.break_type, diff_inr: b.diff_inr, status: b.status })),
+    };
+    const res = await this.ai.generate(
+      'month_end_narrative',
+      'Write a crisp 4-bullet executive month-end reconciliation summary using ONLY the exact numbers provided. Highlight open breaks, banks needing follow-up, and whether period sign-off is blocked.',
+      JSON.stringify(summary),
+      user.email,
+    );
+    return { narrative: res.text, provider: res.provider, model: res.model, latencyMs: res.latencyMs, summary };
   }
 }

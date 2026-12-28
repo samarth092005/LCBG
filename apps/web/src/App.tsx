@@ -16,6 +16,7 @@ import {
   TaskComplete,
 } from '@carbon/icons-react';
 import { apiFetch } from './api/client';
+import { AskDrawer } from './components/AskDrawer';
 import { AuthView, SessionUser } from './components/AuthView';
 import { CommandPalette } from './components/CommandPalette';
 import { DetailDrawer } from './components/DetailDrawer';
@@ -39,6 +40,7 @@ export default function App() {
   const [cmdInsts, setCmdInsts] = useState<any[]>([]);
   const [inspect, setInspect] = useState<any | null>(null);
   const [cmdOpen, setCmdOpen] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
   const [toast, setToast] = useState('');
 
   useEffect(() => {
@@ -149,6 +151,9 @@ export default function App() {
             <span className="cmd-kbd">⌘K</span>
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setAskOpen(true)}>
+              Ask AI
+            </button>
             <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate('/alerts')}>
               <Notification size={15} /> {openAlerts} alerts
             </button>
@@ -181,6 +186,8 @@ export default function App() {
       />
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={cmdItems} />
+
+      <AskDrawer open={askOpen} onClose={() => setAskOpen(false)} user={user} />
 
       {toast && (
         <div className="toast-float">

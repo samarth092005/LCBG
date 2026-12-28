@@ -1,4 +1,5 @@
 import { ConflictException, ForbiddenException } from '@nestjs/common';
+import { AiService } from './ai.service';
 import { ApiController } from './api.controller';
 import { DataService, serializeJson } from './data.service';
 import { REPORTS_CATALOG, ReportsService, toCsv } from './reports.service';
@@ -25,7 +26,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
       getUser: jest.fn().mockResolvedValue({ email: 'viewer@demo.local', role: 'VIEWER', profit_centers: [] }),
       prisma: { fiPosting: { findMany: jest.fn() } },
     } as unknown as DataService;
-    const ctrl = new ApiController(mockData, {} as ReportsService);
+    const ctrl = new ApiController(mockData, {} as ReportsService, new AiService());
     await expect(ctrl.getPostings('1', 'viewer@demo.local')).rejects.toThrow(ForbiddenException);
   });
 
@@ -37,7 +38,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
         reconBreak: { findMany: jest.fn().mockResolvedValue([{ id: BigInt(1), diffInr: 250000 }]) },
       },
     } as unknown as DataService;
-    const ctrl = new ApiController(mockData, {} as ReportsService);
+    const ctrl = new ApiController(mockData, {} as ReportsService, new AiService());
     await expect(ctrl.createSignoff({ period: '2027-03' }, 'finance@demo.local')).rejects.toThrow(ConflictException);
   });
 });
