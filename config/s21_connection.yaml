@@ -15,7 +15,7 @@
 
 system:
   sid: S21
-  sap_client: "100"            # sap-client URL parameter — confirm with Basis
+  sap_client: "200"            # sap-client URL parameter — confirmed by user
   company_codes: ["1000"]      # only these company codes are read
   odata_version: v2            # v2 (SAP Gateway / SEGW / CDS @OData.publish) or v4 (RAP)
   page_size: 1000              # $top per request; paging via $skip / __next / @odata.nextLink
@@ -30,53 +30,71 @@ product_types:
 
 datasets:
   deals:
-    service: ZLCBG_TRADEFIN_SRV      # placeholder
-    entity_set: DealSet              # placeholder (header + Trade Finance structure fields)
-    delta_field: ChangedOn
+    service: C_FINTRANSACTIONMANAGE_CDS   # VERIFIED live on S21 Client 200 (HTTP 200 $metadata)
+    entity_set: C_FinTransactionManageResults  # parameterized by P_KeyDate
+    delta_field: LastChangeDate
     company_code_field: CompanyCode
-    product_type_field: ProductType
+    product_type_field: FinancialInstrumentProductType
     output_prefix: deals
-    fields:                          # SAP/OData field  ->  our column
+    fields:                          # Verified S21 OData field  ->  our column
       CompanyCode: company_code
-      TransactionNo: deal_no
-      ProductType: product_type
-      TransactionType: transaction_type
-      ExternalRef: bank_ref_no
-      PartnerBank: partner_bank
-      PartnerCounterparty: partner_counterparty
-      NominalAmount: amount
-      Currency: currency
-      StartDate: start_date
-      EndDate: end_date
-      ClaimExpiryDate: claim_expiry_date
-      LatestShipmentDate: latest_shipment_date
-      TolerancePct: tolerance_pct
-      PlaceOfExpiry: place_of_expiry
-      AdditionalText: conditions_text
+      FinancialTransaction: deal_no
+      FinancialInstrProductCategory: product_category
+      FinancialInstrumentProductType: product_type
+      FinancialInstrTransactionType: transaction_type
+      FinancialInstrumentReference: bank_ref_no
+      FinancialInstrumentAssignment: assignment_ref
+      Counterparty: partner_counterparty
+      BusinessPartnerName: counterparty_name
+      Portfolio: portfolio
       ProfitCenter: profit_center
       CostCenter: cost_center
-      ActivityStatus: activity_status
-      CreatedBy: created_by
-      CheckedBy: checked_by
-      ChangedOn: changed_on
+      WBSElementExternalID: wbs_element
+      Segment: segment
+      CreatedByUser: created_by
+      FinTransCreationDate: created_on
+      LastChangedByUser: changed_by
+      LastChangeDate: changed_on
 
   flows:
-    service: ZLCBG_TRADEFIN_SRV
-    entity_set: FlowSet              # from VTBFHAPO (TPM13 view)
-    delta_field: ChangedOn
+    service: FTR_POS_FLOWS_SRV          # VERIFIED live on S21 Client 200 (TPM13, 191 fields)
+    entity_set: C_TreasuryPositionFlow
+    delta_field: TreasuryPositionLedgerDate
     company_code_field: CompanyCode
     output_prefix: flows
     fields:
-      TransactionNo: deal_no
-      FlowSeq: sap_flow_id
-      FlowType: flow_type
-      UpdateType: update_type
-      Amount: amount
-      Currency: currency
+      TreasuryLedgerFlow: sap_flow_id
+      TreasuryPosition: position_id
+      TreasuryUpdateType: update_type
+      TreasuryUpdateTypeName: update_type_name
+      TreasuryBusinessTransCategory: flow_category
+      AmountInPositionCurrency: amount
+      PositionCurrency: currency
+      NominalAmountInNominalCurrency: nominal_amount
+      NominalCurrency: nominal_currency
       DueDate: due_date
-      PeriodFrom: period_from
-      PeriodTo: period_to
-      Posted: posted
+      CalculationPeriodStartDate: period_from
+      CalculationPeriodEndDate: period_to
+      TreasuryBusinessTransStatus: status
+
+  alerts:
+    service: FTR_ALERTS_SRV             # VERIFIED live on S21 Client 200 (FTR_ALERT, 30 fields)
+    entity_set: AlertSet
+    company_code_field: CompanyCode
+    output_prefix: sap_alerts
+    fields:
+      CompanyCode: company_code
+      FinancialTransaction: deal_no
+      FinancialInstrumentProductType: product_type
+      FinancialInstrTransactionType: transaction_type
+      Counterparty: partner_counterparty
+      FinancialInstrumentStatus: activity_status
+      TreasuryAlertCategory: alert_category
+      SystemMessageDescription: message
+      BeforeDueDateDays: before_due_days
+      LatestDueDate: latest_due_date
+      HouseBank: house_bank
+      HouseBankAccount: house_bank_account
 
   postings:
     service: ZLCBG_TRADEFIN_SRV
