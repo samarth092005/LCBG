@@ -146,9 +146,9 @@ export default function App() {
       <div className="main-area">
         <header className="topbar">
           <button type="button" className="cmd-trigger" onClick={() => setCmdOpen(true)}>
-            <Search size={14} />
-            <span>Search deals, banks, tabs…</span>
-            <span className="cmd-kbd">⌘K</span>
+            <Search size={15} />
+            <span>Search LC/BG number, bank, party…</span>
+            <span className="cmd-kbd">Ctrl K</span>
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setAskOpen(true)}>

@@ -501,29 +501,37 @@ body {
 .cmd-trigger {
   display: inline-flex;
   align-items: center;
-  gap: 0.6rem;
-  padding: 0.42rem 0.9rem;
-  border-radius: 999px;
+  gap: 0.55rem;
+  padding: 0.45rem 0.65rem 0.45rem 0.85rem;
+  border-radius: 10px;
   border: 1px solid var(--m-border);
   background: var(--m-canvas);
-  color: var(--m-muted);
-  font-size: 12.5px;
+  color: var(--m-subtle);
+  font-size: 13px;
+  font-family: inherit;
   cursor: pointer;
-  min-width: 240px;
+  width: 340px;
+  max-width: 44vw;
+  transition: border-color 0.15s ease, background 0.15s ease;
 }
 
 .cmd-trigger:hover {
   border-color: var(--m-border-strong);
+  background: var(--m-surface);
+  color: var(--m-muted);
 }
 
 .cmd-kbd {
   margin-left: auto;
   font-family: 'IBM Plex Mono', monospace;
-  font-size: 10px;
-  padding: 0.1rem 0.4rem;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--m-muted);
+  padding: 0.14rem 0.42rem;
   border-radius: 6px;
   border: 1px solid var(--m-border);
   background: var(--m-surface);
+  white-space: nowrap;
 }
 
 .workspace {
