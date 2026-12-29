@@ -17,9 +17,10 @@ export const CaseActionsPanel: React.FC<{
   inst: any;
   user: SessionUser;
   asOf?: string;
+  onGoDocs?: () => void;
   onReload: () => void;
   onToast: (msg: string) => void;
-}> = ({ inst, user, asOf, onReload, onToast }) => {
+}> = ({ inst, user, asOf, onGoDocs, onReload, onToast }) => {
   const navigate = useNavigate();
   const tpl = getCaseTemplate(inst);
   const isViewer = user.role === 'VIEWER' || tpl.readOnly;
@@ -27,10 +28,16 @@ export const CaseActionsPanel: React.FC<{
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
+  // Smart default event type based on case status
+  const defaultEventType: 'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION' =
+    inst.status === 'OVERDUE_FOR_CLOSURE' || inst.status === 'IN_CLAIM_PERIOD' || inst.status === 'READY_TO_CLOSE'
+      ? 'CANCELLATION'
+      : inst.status === 'PAYMENT_DUE'
+        ? 'PAYMENT'
+        : tpl.bankEvents[0] || 'ISSUED';
+
   // Record Bank Event — defaults to app's as_of date and selects real uploaded document ID
-  const [evType, setEvType] = useState<'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION'>(
-    tpl.bankEvents[0] || 'ISSUED',
-  );
+  const [evType, setEvType] = useState<'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION'>(defaultEventType);
   const [evDocId, setEvDocId] = useState('');
   const [evDate, setEvDate] = useState(asOf || '2027-03-24');
   const [evNote, setEvNote] = useState('');
@@ -128,7 +135,7 @@ export const CaseActionsPanel: React.FC<{
     try {
       const res = await apiFetch('/agents/explain', user.email, {
         method: 'POST',
-        body: JSON.stringify({ instrument_id: String(inst.id), deal_no: inst.deal_no, status: inst.status }),
+        body: JSON.stringify({ instrumentId: String(inst.id), deal_no: inst.deal_no, blocker: inst.status }),
       });
       setAiOut({ title: 'AI Case Explanation', text: res.explanation || res.text || 'No explanation returned.' });
     } catch (e: unknown) {
@@ -144,11 +151,9 @@ export const CaseActionsPanel: React.FC<{
       const res = await apiFetch('/agents/draft', user.email, {
         method: 'POST',
         body: JSON.stringify({
-          instrument_id: String(inst.id),
+          instrumentId: String(inst.id),
           deal_no: inst.deal_no,
-          bank: inst.bank_short,
-          counterparty: inst.counterparty_name,
-          purpose: inst.status === 'OVERDUE_FOR_CLOSURE' ? 'CANCELLATION' : 'FOLLOW_UP',
+          letterType: inst.status === 'OVERDUE_FOR_CLOSURE' || inst.status === 'IN_CLAIM_PERIOD' ? 'CANCELLATION' : inst.kind === 'RECEIVED_BG' ? 'VERIFICATION' : 'EXTENSION',
         }),
       });
       setAiOut({ title: 'Draft Bank Letter (never auto-sent)', text: res.draft || res.text || 'Draft generated.' });
@@ -236,8 +241,13 @@ export const CaseActionsPanel: React.FC<{
                 ))}
               </select>
             ) : (
-              <div style={{ fontSize: 12, color: 'var(--m-muted)', background: 'var(--m-surface-muted)', padding: '0.55rem 0.7rem', borderRadius: 8 }}>
-                No uploaded proof documents yet. Upload the matching advice in <strong>Documents</strong> first, then select it here.
+              <div style={{ fontSize: 12, color: 'var(--m-muted)', background: 'var(--m-surface-muted)', padding: '0.6rem 0.75rem', borderRadius: 8, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <span>No uploaded proof documents yet. Upload the matching advice first.</span>
+                {onGoDocs && (
+                  <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={onGoDocs}>
+                    Upload Document →
+                  </button>
+                )}
               </div>
             )}
             <input className="m-input" placeholder="Short note (optional)" value={evNote} onChange={(e) => setEvNote(e.target.value)} />

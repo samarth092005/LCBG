@@ -331,41 +331,60 @@ export const InstrumentDetailPage: React.FC<{
             </div>
           )}
 
-          {tpl.showActionCard && tpl.actionMode === 'UC1_CLOSURE' ? (
-            <div className="card">
-              <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>UC1 Closure Sign-Off (Maker ≠ Approver)</h4>
-              <div style={{ fontSize: 12.5, color: 'var(--m-muted)', marginBottom: '0.6rem' }}>
-                Step 1: {inst.uc1_workflow?.owner_confirmed_by ? `Confirmed by ${inst.uc1_workflow.owner_confirmed_by}` : 'Waiting for MAKER completion confirmation'}
-                <br />
-                Step 2: {inst.uc1_workflow?.treasury_approved_by ? `Closed by ${inst.uc1_workflow.treasury_approved_by}` : 'Waiting for APPROVER closure sign-off (R11)'}
+          {tpl.showActionCard && tpl.actionMode === 'UC1_CLOSURE' ? (() => {
+            const ownerBy = inst.uc1_workflow?.owner_confirmed_by || '';
+            const sameUser = Boolean(ownerBy && ownerBy.toLowerCase() === user.email.toLowerCase());
+            const hasCancelAdvice = (inst.docs || []).includes('CANCELLATION_ADVICE') || Boolean(inst.indemnity_approved);
+            return (
+              <div className="card">
+                <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>UC1 Closure Sign-Off (Maker ≠ Approver)</h4>
+                <div style={{ fontSize: 12.5, color: 'var(--m-muted)', marginBottom: '0.6rem', lineHeight: 1.55 }}>
+                  1. Proof: {hasCancelAdvice ? 'Cancellation advice on file ✓' : 'Bank cancellation advice missing'}
+                  <br />
+                  2. Step 1 (Maker): {ownerBy ? `Confirmed by ${ownerBy} ✓` : 'Pending confirmation'}
+                  <br />
+                  3. Step 2 (Approver): {inst.uc1_workflow?.treasury_approved_by ? `Closed by ${inst.uc1_workflow.treasury_approved_by} ✓` : 'Pending approval (R11)'}
+                </div>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+                  {!hasCancelAdvice && user.role !== 'VIEWER' && (
+                    <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType('CANCELLATION_ADVICE')}>
+                      Upload Cancellation Advice
+                    </button>
+                  )}
+                  {user.role !== 'VIEWER' && !ownerBy && (
+                    <button
+                      type="button"
+                      className="m-btn m-btn-soft m-btn-sm"
+                      onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'OWNER_CONFIRM' }) }).then(() => { onToast('Step 1 confirmation saved. Different APPROVER required for Step 2.'); load(); }).catch((e) => onToast(e.message))}
+                    >
+                      Step 1: Confirm Complete (Maker)
+                    </button>
+                  )}
+                  {['APPROVER', 'TREASURY_HEAD', 'CFO', 'ADMIN'].includes(user.role) && (
+                    <button
+                      type="button"
+                      className="m-btn m-btn-primary m-btn-sm"
+                      disabled={!ownerBy || sameUser || !hasCancelAdvice}
+                      title={!ownerBy ? 'Complete Step 1 first' : sameUser ? 'Different APPROVER user required (maker ≠ checker)' : !hasCancelAdvice ? 'Upload Cancellation Advice first (R11)' : undefined}
+                      onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'TREASURY_CLOSE' }) }).then(() => { onToast('BG closed with Approver sign-off.'); load(); }).catch((e) => onToast(e.message))}
+                    >
+                      Step 2: Approve Closure (R11)
+                    </button>
+                  )}
+                  {sameUser && (
+                    <span style={{ fontSize: 11.5, color: 'var(--m-rose)' }}>
+                      You completed Step 1 — a different APPROVER must approve Step 2.
+                    </span>
+                  )}
+                  {user.role === 'VIEWER' && (
+                    <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>
+                      Step 1 requires MAKER; Step 2 requires APPROVER (different user).
+                    </span>
+                  )}
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                {user.role !== 'VIEWER' && (
-                  <button
-                    type="button"
-                    className="m-btn m-btn-soft m-btn-sm"
-                    onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'OWNER_CONFIRM' }) }).then(() => { onToast('Contract completion confirmation saved.'); load(); }).catch((e) => onToast(e.message))}
-                  >
-                    Step 1: Confirm Complete (Maker)
-                  </button>
-                )}
-                {['APPROVER', 'TREASURY_HEAD', 'CFO', 'ADMIN'].includes(user.role) && (
-                  <button
-                    type="button"
-                    className="m-btn m-btn-primary m-btn-sm"
-                    onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'TREASURY_CLOSE' }) }).then(() => { onToast('BG closed with Approver sign-off.'); load(); }).catch((e) => onToast(e.message))}
-                  >
-                    Step 2: Approve Closure (R11)
-                  </button>
-                )}
-                {user.role === 'VIEWER' && (
-                  <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>
-                    Step 1 requires MAKER; Step 2 requires APPROVER (different user).
-                  </span>
-                )}
-              </div>
-            </div>
-          ) : tpl.showActionCard && tpl.actionMode === 'UC3_VERIFY' ? (
+            );
+          })() : tpl.showActionCard && tpl.actionMode === 'UC3_VERIFY' ? (
             <div className="card">
               <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>UC3 Bank Verification (SFMS / IFSC)</h4>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
@@ -542,7 +561,7 @@ export const InstrumentDetailPage: React.FC<{
       )}
 
       {tab === 'actions' && isOperator && (
-        <CaseActionsPanel inst={inst} user={user} asOf={view.asOf} onReload={load} onToast={onToast} />
+        <CaseActionsPanel inst={inst} user={user} asOf={view.asOf} onGoDocs={() => setTab('docs')} onReload={load} onToast={onToast} />
       )}
 
       {true && (

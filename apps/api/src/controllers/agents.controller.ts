@@ -269,10 +269,16 @@ export class AgentsController {
   }
 
   @Post('agents/explain')
-  async explainDeal(@Body() body: { instrumentId: string; blocker?: string }, @Headers('x-dev-user') email?: string) {
+  async explainDeal(
+    @Body() body: { instrumentId?: string; instrument_id?: string; deal_no?: string; blocker?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
     const user = await this.data.getUser(email);
+    const lookup = String(body.instrumentId || body.instrument_id || body.deal_no || '').trim();
     const snap = this.data.useSnapshot ? this.data.getSnapshot() : { instruments: [] };
-    const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(body.instrumentId) || i.bank_ref_no === body.instrumentId);
+    const inst = (snap.instruments || []).find(
+      (i: any) => String(i.id) === lookup || i.deal_no === lookup || i.bank_ref_no === lookup,
+    );
     if (!inst) throw new NotFoundException('Instrument not found');
     const aiGate = this.ai.assertAiAllowedForDeal(isDealSimulated(inst), 'blocker_explainer', user.email);
     if (!aiGate.allowed) {
@@ -288,23 +294,37 @@ export class AgentsController {
   }
 
   @Post('agents/draft')
-  async draftWithAi(@Body() body: { instrumentId: string; letterType: string }, @Headers('x-dev-user') email?: string) {
+  async draftWithAi(
+    @Body() body: { instrumentId?: string; instrument_id?: string; deal_no?: string; letterType?: string; purpose?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
     const user = await this.data.getUser(email);
-    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { instruments: [] };
-    const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(body.instrumentId) || i.bank_ref_no === body.instrumentId);
+    const lookup = String(body.instrumentId || body.instrument_id || body.deal_no || '').trim();
+    const letterType = body.letterType || body.purpose || 'CANCELLATION';
+    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { instruments: [], banks: [] };
+    const inst = (snap.instruments || []).find(
+      (i: any) => String(i.id) === lookup || i.deal_no === lookup || i.bank_ref_no === lookup,
+    );
     if (!inst) throw new NotFoundException('Instrument not found');
+    const buildTemplate = () => {
+      const bank = (snap.banks || []).find((b: any) => b.id === inst.bank_id || b.short_code === inst.bank_short) || { short_code: inst.bank_short };
+      return renderDraftLetter(letterType, inst, bank);
+    };
     const aiGate = this.ai.assertAiAllowedForDeal(isDealSimulated(inst), 'draft_writer', user.email);
     if (!aiGate.allowed) {
-      const bank = (snap.banks || []).find((b: any) => b.id === inst.bank_id || b.short_code === inst.bank_short) || { short_code: inst.bank_short };
-      const tpl = renderDraftLetter(body.letterType || 'CANCELLATION', inst, bank);
+      const tpl = buildTemplate();
       return { draft: `${tpl.subject}\n\n${tpl.body}`, sent: false, blockedByGuard: true, templateFallback: true, provider: 'template-fallback', model: 'template-v1', latencyMs: 0 };
     }
     const res = await this.ai.generate(
       'draft_writer',
       'Draft a concise, formal Indian corporate banking letter based strictly on the provided deal facts. Use [to be filled] for any missing details. Never say it has been sent.',
-      `Letter type: ${body.letterType}\nDeal: ${JSON.stringify({ bank_ref_no: inst.bank_ref_no, bank: inst.bank_short, counterparty: inst.counterparty_name, amount_inr: inst.amount_inr, start_date: inst.start_date, end_date: inst.end_date, claim_expiry_date: inst.claim_expiry_date, margin_fd_no: inst.margin_fd_no })}`,
+      `Letter type: ${letterType}\nDeal: ${JSON.stringify({ bank_ref_no: inst.bank_ref_no, bank: inst.bank_short, counterparty: inst.counterparty_name, amount_inr: inst.amount_inr, start_date: inst.start_date, end_date: inst.end_date, claim_expiry_date: inst.claim_expiry_date, margin_fd_no: inst.margin_fd_no })}`,
       user.email,
     );
+    if (res.provider === 'stub' || res.provider === 'stub-fallback' || res.text.includes('Stub mode active')) {
+      const tpl = buildTemplate();
+      return { draft: `${tpl.subject}\n\n${tpl.body}`, sent: false, templateFallback: true, provider: 'template-fallback', model: 'template-v1', latencyMs: res.latencyMs };
+    }
     return { draft: res.text, sent: false, provider: res.provider, model: res.model, latencyMs: res.latencyMs };
   }
 
