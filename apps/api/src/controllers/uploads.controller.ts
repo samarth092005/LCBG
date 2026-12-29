@@ -212,7 +212,7 @@ export class UploadsController {
 
   @Post('documents/extract-and-check')
   async extractAndCheckDoc(
-    @Body() body: { filename: string; text: string },
+    @Body() body: { filename: string; text: string; instrument_id?: string },
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
@@ -220,12 +220,30 @@ export class UploadsController {
     const filename = (body?.filename || 'document.txt').trim();
     const text = body?.text || '';
     const sha256 = crypto.createHash('sha256').update(text, 'utf-8').digest('hex');
+    let lcTerms: Record<string, unknown> | null = null;
+    let snapInst: any = null;
+    if (body?.instrument_id && this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      snapInst = (snap.instruments || []).find((i: any) => String(i.id) === String(body.instrument_id) || i.deal_no === body.instrument_id);
+      if (snapInst) {
+        lcTerms = {
+          lc_ref_no: snapInst.bank_ref_no || snapInst.deal_no || '',
+          lc_amount: Number(snapInst.amount_inr || 0),
+          tolerance_pct: Number(snapInst.tolerance_pct || 0),
+        };
+      }
+    }
     try {
       const parsed = await runPythonJson<Record<string, unknown>>(
-        'import json, sys; from lcbg_engine.docs.lc_pipeline import extract_and_check_document; p=json.loads(sys.stdin.read()); print(json.dumps(extract_and_check_document(p["filename"], p["text"])))',
-        { filename, text },
+        'import json, sys; from lcbg_engine.docs.lc_pipeline import extract_and_check_document; p=json.loads(sys.stdin.read()); print(json.dumps(extract_and_check_document(p["filename"], p["text"], lc_terms=p.get("lc_terms"))))',
+        { filename, text, lc_terms: lcTerms },
       );
-      return { ok: true, sha256, ...parsed };
+      const result = { ok: true, sha256, checked_at: new Date().toISOString(), checked_by: user.email, ...parsed };
+      if (snapInst) {
+        snapInst.last_doc_check = result;
+        this.data.persistSnapshot();
+      }
+      return result;
     } catch (e: unknown) {
       throw new BadRequestException(e instanceof Error ? e.message : 'Document extraction failed');
     }

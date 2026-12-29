@@ -54,6 +54,10 @@ export const InstrumentDetailPage: React.FC<{
   const [sfmsRef, setSfmsRef] = useState('');
   const [ifscCode, setIfscCode] = useState('');
   const [verifyStatus, setVerifyStatus] = useState<'PENDING' | 'CONFIRMED' | 'DENIED'>('PENDING');
+  const [checkFileName, setCheckFileName] = useState('commercial_invoice.txt');
+  const [checkText, setCheckText] = useState('');
+  const [docCheckRes, setDocCheckRes] = useState<any>(null);
+  const [checkingDoc, setCheckingDoc] = useState(false);
 
   const isOperator = OPERATOR_ROLES.has(user.role);
 
@@ -66,6 +70,7 @@ export const InstrumentDetailPage: React.FC<{
         setFdEdit(d.margin_fd_no || '');
         setSfmsRef(d.bank_verification?.sfms_ref || '');
         setIfscCode(d.bank_verification?.ifsc_code || '');
+        if (d.last_doc_check) setDocCheckRes(d.last_doc_check);
       })
       .catch(() => {});
     apiFetch(`/instruments/${id}/deal-state`, user.email)
@@ -525,16 +530,89 @@ export const InstrumentDetailPage: React.FC<{
           </div>
 
           {tab === 'docs' && (
-            <div className="card">
-              {(inst.flow?.required_documents || []).length === 0 ? <p className="card-sub">No required documents listed.</p> : (inst.flow?.required_documents || []).map((doc: any) => (
-                <div key={doc.doc_type} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
-                  <span>{doc.label}</span>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                    <span className="pill" style={{ background: doc.state === 'VERIFIED' ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: doc.state === 'VERIFIED' ? '#047857' : 'var(--m-muted)', fontSize: 10.5 }}>{doc.state}</span>
-                    <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType(doc.doc_type)}>Upload</button>
+            <div style={{ display: 'grid', gap: '1rem' }}>
+              <div className="card">
+                {(inst.flow?.required_documents || []).length === 0 ? <p className="card-sub">No required documents listed.</p> : (inst.flow?.required_documents || []).map((doc: any) => (
+                  <div key={doc.doc_type} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
+                    <span>{doc.label}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span className="pill" style={{ background: doc.state === 'VERIFIED' ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: doc.state === 'VERIFIED' ? '#047857' : 'var(--m-muted)', fontSize: 10.5 }}>{doc.state}</span>
+                      <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType(doc.doc_type)}>Upload</button>
+                    </div>
                   </div>
+                ))}
+              </div>
+
+              {!view.isBg && (
+                <div className="card">
+                  <h4 className="card-title" style={{ marginBottom: '0.35rem' }}>Run LC Document Check (DC-01 / DC-02 / DC-03 / DL-02 / DL-06)</h4>
+                  <p className="card-sub" style={{ marginBottom: '0.7rem' }}>
+                    Paste invoice, B/L, or MT700 text to classify, extract key fields, and validate against this LC&rsquo;s terms.
+                  </p>
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    <input className="m-input mono" placeholder="Filename (e.g. commercial_invoice.txt)" value={checkFileName} onChange={(e) => setCheckFileName(e.target.value)} />
+                    <textarea
+                      className="m-input mono"
+                      rows={4}
+                      placeholder={`COMMERCIAL INVOICE\nLC No: ${inst.bank_ref_no || inst.deal_no}\nTotal Amount: INR ${inst.amount_inr || ''}\nOn-Board Date: 2027-04-01`}
+                      value={checkText}
+                      onChange={(e) => setCheckText(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="m-btn m-btn-primary m-btn-sm"
+                      style={{ justifySelf: 'flex-start' }}
+                      disabled={checkingDoc || !checkText.trim()}
+                      onClick={() => {
+                        setCheckingDoc(true);
+                        apiFetch('/documents/extract-and-check', user.email, {
+                          method: 'POST',
+                          body: JSON.stringify({ filename: checkFileName, text: checkText, instrument_id: String(inst.id) }),
+                        })
+                          .then((res) => {
+                            setDocCheckRes(res);
+                            onToast(`Checked: ${res.doc_type}`);
+                          })
+                          .catch((e) => onToast(e.message))
+                          .finally(() => setCheckingDoc(false));
+                      }}
+                    >
+                      {checkingDoc ? 'Checking…' : 'Run LC Check'}
+                    </button>
+                  </div>
+
+                  {docCheckRes && (
+                    <div style={{ marginTop: '0.9rem', paddingTop: '0.75rem', borderTop: '1px solid var(--m-border)', fontSize: 12.5 }}>
+                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
+                        <span>Type: <strong className="mono">{docCheckRes.doc_type}</strong></span>
+                        <span className="pill" style={{ background: docCheckRes.injection_detected ? 'var(--m-rose-soft)' : 'var(--m-emerald-soft)', color: docCheckRes.injection_detected ? '#dc2626' : '#047857', fontSize: 10.5 }}>
+                          {docCheckRes.injection_detected ? 'PROMPT INJECTION FLAGGED' : docCheckRes.status}
+                        </span>
+                      </div>
+                      {docCheckRes.extracted_fields && Object.keys(docCheckRes.extracted_fields).length > 0 && (
+                        <div className="mono" style={{ fontSize: 11.5, color: 'var(--m-muted)', marginBottom: 8 }}>
+                          Extracted: {JSON.stringify(docCheckRes.extracted_fields)}
+                        </div>
+                      )}
+                      {(docCheckRes.dl_checks || []).map((chk: any) => (
+                        <div key={chk.rule_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0', borderBottom: '1px solid var(--m-border)', gap: 8 }}>
+                          <span><strong className="mono">{chk.rule_id}</strong> — {chk.message}</span>
+                          <span
+                            className="pill"
+                            style={{
+                              fontSize: 10.5,
+                              background: chk.status === 'PASS' ? 'var(--m-emerald-soft)' : chk.status === 'FAIL' ? 'var(--m-rose-soft)' : 'rgba(217,119,6,0.14)',
+                              color: chk.status === 'PASS' ? '#047857' : chk.status === 'FAIL' ? '#dc2626' : '#b45309',
+                            }}
+                          >
+                            {chk.status}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
-              ))}
+              )}
             </div>
           )}
 
