@@ -311,7 +311,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
       {sub === 'signoff' && (
         <div className="card">
           <h3 className="card-title" style={{ marginBottom: '0.5rem' }}>Period Sign-off History</h3>
-          <p className="card-sub" style={{ marginBottom: '1rem' }}>Finance controller can sign off a period only when zero open breaks exceed Rs 1,00,000.</p>
+          <p className="card-sub" style={{ marginBottom: '1rem' }}>APPROVER can sign off a period only when zero open breaks exceed ₹1.00 L.</p>
           {signoffs.length === 0 ? (
             <p className="card-sub">No periods signed off yet.</p>
           ) : (

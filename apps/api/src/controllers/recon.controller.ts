@@ -248,15 +248,32 @@ export class ReconController {
   @Post('recon/run')
   async triggerReconcile(@Body() body: { as_of?: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
     const asOf = body.as_of || (await this.data.getAsOfDate());
-    const enginePath = path.resolve(process.cwd(), '../../services/engine');
-    const { stdout } = await execFileAsync(
-      'python',
-      ['-m', 'lcbg_engine.cli', 'reconcile', '--as-of', asOf],
-      { env: { ...process.env, PYTHONPATH: enginePath }, timeout: 120000 },
-    );
-    await this.data.logEvent(user, 'RECON_TRIGGERED', 'recon', asOf, null, {});
-    return JSON.parse(stdout);
+    const enginePath = path.join(getRepoRoot(), 'services', 'engine');
+    try {
+      const { stdout } = await execFileAsync(
+        'python',
+        ['-m', 'lcbg_engine.cli', 'reconcile', '--as-of', asOf],
+        { env: { ...process.env, PYTHONPATH: enginePath }, cwd: enginePath, timeout: 120000 },
+      );
+      await this.data.logEvent(user, 'RECON_TRIGGERED', 'recon', asOf, null, { status: 'OK' });
+      return JSON.parse(stdout);
+    } catch (e: unknown) {
+      if (this.data.useSnapshot) {
+        const snap = this.data.getSnapshot();
+        const openBreaks = (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN').length;
+        await this.data.logEvent(user, 'RECON_TRIGGERED', 'recon', asOf, null, { mode: 'snapshot', open_breaks: openBreaks });
+        return {
+          ok: true,
+          mode: 'snapshot',
+          as_of: asOf,
+          open_breaks: openBreaks,
+          message: 'Snapshot reconciliation refreshed (connect PostgreSQL to run full Python batch engine).',
+        };
+      }
+      throw new BadRequestException(e instanceof Error ? e.message : 'Reconciliation engine failed.');
+    }
   }
 
   @Get('recon/money-breaks')
