@@ -588,7 +588,7 @@ export class InstrumentsController {
 
   @Post('requests/precheck')
   async precheckRequest(
-    @Body() body: { kind: 'IMPORT_LC' | 'ISSUED_BG'; bank: string; amount_inr: number; end_date?: string; claim_expiry_date?: string; counterparty?: string },
+    @Body() body: { kind: 'IMPORT_LC' | 'ISSUED_BG' | 'RECEIVED_BG'; bank: string; amount_inr: number; end_date?: string; claim_expiry_date?: string; counterparty?: string },
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
@@ -726,5 +726,120 @@ export class InstrumentsController {
       advance_blocked: status !== 'CONFIRMED',
       bank_verification: inst.bank_verification,
     };
+  }
+
+  @Post('instruments/:id/bank-event')
+  async recordBankEvent(
+    @Param('id') id: string,
+    @Body()
+    body: {
+      event_type: 'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION';
+      doc_ref?: string;
+      event_date?: string;
+      amount_inr?: number;
+      note?: string;
+    },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const allowed = new Set(['ISSUED', 'AMENDED', 'CHARGES', 'PAYMENT', 'CANCELLATION']);
+    if (!allowed.has(body?.event_type)) {
+      throw new BadRequestException('Invalid event_type. Expected ISSUED|AMENDED|CHARGES|PAYMENT|CANCELLATION.');
+    }
+    if (!body?.doc_ref?.trim()) {
+      throw new ConflictException('Document reference is required to record a bank event.');
+    }
+    const payload = {
+      event_type: body.event_type,
+      doc_ref: body.doc_ref.trim(),
+      event_date: body.event_date || new Date().toISOString().slice(0, 10),
+      amount_inr: body.amount_inr ?? null,
+      note: (body.note || '').trim(),
+      recorded_by: user.email,
+      recorded_at: new Date().toISOString(),
+    };
+    const docByEvent: Record<string, string> = {
+      ISSUED: 'ISSUE_ADVICE',
+      AMENDED: 'AMENDMENT_ADVICE',
+      CHARGES: 'CHARGES_ADVICE',
+      PAYMENT: 'PAYMENT_ADVICE',
+      CANCELLATION: 'CANCELLATION_ADVICE',
+    };
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const inst = (snap.instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id || i.bank_ref_no === id);
+      if (!inst) throw new NotFoundException('Instrument not found');
+      inst.bank_events = [payload, ...(inst.bank_events || [])];
+      inst.docs = Array.isArray(inst.docs) ? inst.docs : [];
+      const docType = docByEvent[body.event_type];
+      if (docType && !inst.docs.includes(docType)) inst.docs.push(docType);
+      if (body.event_type === 'ISSUED' && (inst.status === 'REQUESTED' || inst.status === 'IN_APPROVAL')) {
+        inst.status = 'ACTIVE';
+        if (!inst.bank_ref_no) inst.bank_ref_no = payload.doc_ref;
+      }
+      if (body.event_type === 'CANCELLATION') {
+        inst.status = 'READY_TO_CLOSE';
+      }
+      this.data.persistSnapshot();
+      await this.data.logEvent(user, `BANK_EVENT_${body.event_type}`, 'instrument', String(inst.id), null, payload);
+      return { ok: true, status: inst.status, event: payload };
+    }
+    await this.data.logEvent(user, `BANK_EVENT_${body.event_type}`, 'instrument', id, null, payload);
+    return { ok: true, id, event: payload };
+  }
+
+  @Post('requests/draft')
+  async createDraftRequest(
+    @Body()
+    body: {
+      kind: 'IMPORT_LC' | 'ISSUED_BG' | 'RECEIVED_BG';
+      bank: string;
+      counterparty: string;
+      amount_inr: number;
+      currency?: string;
+      end_date?: string;
+      claim_expiry_date?: string;
+      po_ref?: string;
+      note?: string;
+    },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const check = await this.precheckRequest(body, email);
+    if (!check.ok) {
+      throw new ConflictException(check.issues.join(' '));
+    }
+    const dealNo = `REQ-${Date.now().toString().slice(-6)}`;
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const newId = ((snap.instruments || []).reduce((m: number, i: any) => Math.max(m, Number(i.id || 0)), 0) || 1000) + 1;
+      const inst = {
+        id: newId,
+        deal_no: dealNo,
+        bank_short: body.bank,
+        bank_ref_no: null,
+        counterparty_name: body.counterparty,
+        kind: body.kind,
+        direction: body.kind === 'RECEIVED_BG' ? 'RECEIVED' : 'ISSUED',
+        currency: body.currency || 'INR',
+        amount: body.amount_inr,
+        amount_inr: body.amount_inr,
+        end_date: body.end_date || null,
+        claim_expiry_date: body.claim_expiry_date || null,
+        status: 'REQUESTED',
+        docs: [],
+        links: body.po_ref ? [body.po_ref] : [],
+        created_by: user.email,
+        note: body.note || '',
+      };
+      snap.instruments = [inst, ...(snap.instruments || [])];
+      this.data.persistSnapshot();
+      await this.data.logEvent(user, 'DRAFT_REQUEST_CREATED', 'instrument', String(newId), null, inst);
+      return { ok: true, deal: inst };
+    }
+    await this.data.logEvent(user, 'DRAFT_REQUEST_CREATED', 'request', dealNo, null, body);
+    return { ok: true, deal_no: dealNo };
   }
 }

@@ -54,7 +54,7 @@ export const InstrumentDetailPage: React.FC<{
   const [sfmsRef, setSfmsRef] = useState('');
   const [ifscCode, setIfscCode] = useState('');
   const [verifyStatus, setVerifyStatus] = useState<'PENDING' | 'CONFIRMED' | 'DENIED'>('PENDING');
-  const [checkFileName, setCheckFileName] = useState('commercial_invoice.txt');
+  const [checkFileName, setCheckFileName] = useState('');
   const [checkText, setCheckText] = useState('');
   const [docCheckRes, setDocCheckRes] = useState<any>(null);
   const [checkingDoc, setCheckingDoc] = useState(false);
@@ -400,7 +400,7 @@ export const InstrumentDetailPage: React.FC<{
           </>
         ) : (
           <>
-            <div className="fact-box"><div className="fk">Issued</div><div className="fv">{formatDate(inst.start_date)}</div><div className="fh">{inst.tolerance_pct ? `tolerance ±${inst.tolerance_pct * 100}%` : 'no tolerance'}</div></div>
+            <div className="fact-box"><div className="fk">Issued</div><div className="fv">{formatDate(inst.start_date)}</div><div className="fh">opening date</div></div>
             <div className={`fact-box ${view.dMat !== null && view.dMat <= 30 ? 'warn' : ''}`}><div className="fk">Payment due</div><div className="fv">{formatDate(inst.maturity_date)}</div><div className="fh">{view.dMat !== null ? `${view.dMat} days` : 'on sight'}</div></div>
             <div className="fact-box"><div className="fk">LC expiry</div><div className="fv">{formatDate(inst.end_date)}</div><div className="fh">{view.dEnd >= 0 ? `${view.dEnd} days left` : 'expired'}</div></div>
             <div className="fact-box"><div className="fk">Margin held</div><div className="fv">{view.marginShort}</div><div className="fh">{inst.margin_pct ? `${Math.round(inst.margin_pct * 100)}%` : '—'}</div></div>
@@ -431,8 +431,8 @@ export const InstrumentDetailPage: React.FC<{
               <div className="dl-mk top" style={{ left: `${Math.min(88, Math.max(25, view.pctClaim - 6))}%` }}><b>{formatDate(inst.claim_expiry_date)}</b>Claim until</div>
             </>
           )}
-          <div className="dl-today" style={{ left: `${Math.min(99, Math.max(1, view.pctToday))}%` }}>
-            <span>Today {formatDate(view.asOf).slice(0, 6)}</span>
+          <div className="dl-today" style={{ left: `${Math.min(92, Math.max(8, view.pctToday))}%`, transform: 'translateX(-50%)' }}>
+            <span style={{ whiteSpace: 'nowrap' }}>Today · {formatDate(view.asOf).slice(0, 6)}</span>
           </div>
         </div>
       </div>
@@ -486,7 +486,7 @@ export const InstrumentDetailPage: React.FC<{
                 <td className="mono">{view.amtShort}</td>
                 <td className="mono">
                   {(inst.breaks || []).some((b: any) => b.break_type === 'TERMS_DIFFER')
-                    ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Diff ✗</span>
+                    ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Terms differ ✗</span>
                     : <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>}
                 </td>
               </tr>
@@ -552,9 +552,9 @@ export const InstrumentDetailPage: React.FC<{
 
               {!view.isBg && (
                 <div className="card">
-                  <h4 className="card-title" style={{ marginBottom: '0.35rem' }}>Run LC Document Check (DC-01 / DC-02 / DC-03 / DL-02 / DL-06)</h4>
+                  <h4 className="card-title" style={{ marginBottom: '0.35rem' }}>Check LC Document</h4>
                   <p className="card-sub" style={{ marginBottom: '0.7rem' }}>
-                    Paste invoice, B/L, or MT700 text to classify, extract key fields, and validate against this LC&rsquo;s terms.
+                    Paste invoice, B/L, or MT700 text to extract key fields and validate against this LC&rsquo;s terms.
                   </p>
                   <div style={{ display: 'grid', gap: 8 }}>
                     <input className="m-input mono" placeholder="Filename (e.g. commercial_invoice.txt)" value={checkFileName} onChange={(e) => setCheckFileName(e.target.value)} />

@@ -27,6 +27,7 @@ import { PortfolioPage } from './pages/PortfolioPage';
 import { ReconcilePage } from './pages/ReconcilePage';
 import { ReportsSetupPage } from './pages/ReportsSetupPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { WorkbenchPage } from './pages/WorkbenchPage';
 
 export default function App() {
   const navigate = useNavigate();
@@ -84,7 +85,8 @@ export default function App() {
 
   const navItems = [
     { label: 'CFO Overview', path: '/', Icon: Dashboard, active: location.pathname === '/' },
-    { label: 'LC & BG Register', path: '/portfolio', Icon: ListBulleted, active: location.pathname.startsWith('/portfolio') || location.pathname.startsWith('/instruments') || location.pathname.startsWith('/deals') },
+    { label: 'My Tasks', path: '/tasks', Icon: Notification, active: location.pathname.startsWith('/tasks') || location.pathname.startsWith('/workbench') },
+    { label: 'LC & BG Register', path: '/register', Icon: ListBulleted, active: location.pathname.startsWith('/register') || location.pathname.startsWith('/portfolio') || location.pathname.startsWith('/cases') || location.pathname.startsWith('/instruments') || location.pathname.startsWith('/deals') },
     { label: 'Action Queue', path: '/alerts', Icon: Notification, active: location.pathname.startsWith('/alerts'), badge: openAlerts },
     { label: 'SAP vs Bank Check', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
     { label: 'Bank Limits & Charges', path: '/limits', Icon: Meter, active: location.pathname.startsWith('/limits') },
@@ -164,10 +166,13 @@ export default function App() {
         <main className="workspace">
           <Routes>
             <Route path="/" element={<OverviewPage user={user} onNavigate={navigate} onToast={showToast} />} />
-            <Route path="/portfolio" element={<PortfolioPage user={user} onInspect={setInspect} />} />
-            <Route path="/deals" element={<Navigate to="/portfolio?tab=deals" replace />} />
-            <Route path="/workbench" element={<Navigate to="/alerts" replace />} />
-            <Route path="/documents" element={<Navigate to="/portfolio" replace />} />
+            <Route path="/tasks" element={<WorkbenchPage user={user} onToast={showToast} />} />
+            <Route path="/register" element={<PortfolioPage user={user} onInspect={setInspect} />} />
+            <Route path="/portfolio" element={<Navigate to="/register" replace />} />
+            <Route path="/deals" element={<Navigate to="/register?tab=deals" replace />} />
+            <Route path="/workbench" element={<Navigate to="/tasks" replace />} />
+            <Route path="/documents" element={<Navigate to="/register" replace />} />
+            <Route path="/cases/:id" element={<InstrumentDetailPage user={user} onToast={showToast} />} />
             <Route path="/instruments/:id" element={<InstrumentDetailPage user={user} onToast={showToast} />} />
             <Route path="/limits" element={<LimitsPage user={user} onNavigate={navigate} />} />
             <Route path="/reconcile" element={<ReconcilePage user={user} onToast={showToast} />} />
@@ -181,7 +186,7 @@ export default function App() {
       <DetailDrawer
         inst={inspect}
         onClose={() => setInspect(null)}
-        onOpenFull={(id) => navigate(`/instruments/${id}`)}
+        onOpenFull={(id) => navigate(`/cases/${id}`)}
       />
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={cmdItems} />

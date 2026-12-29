@@ -132,8 +132,8 @@ export const PortfolioPage: React.FC<{
     <div>
       <div className="page-head">
         <div>
-          <h1 className="page-h1">Portfolio</h1>
-          <p className="page-sub">{rows.length} instruments · click any row for deal summary, proof status &amp; next step</p>
+          <h1 className="page-h1">LC &amp; BG Register</h1>
+          <p className="page-sub">{rows.length} {subTab === 'lcs' ? 'LCs' : subTab === 'bgs_issued' ? 'issued BGs' : subTab === 'bgs_received' ? 'received BGs' : 'cases'} · click any row for deal summary, proof status &amp; next step</p>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <button
@@ -279,21 +279,29 @@ export const PortfolioPage: React.FC<{
       </div>
 
       {(subTab === 'lcs' || subTab === 'bgs_issued' || subTab === 'bgs_received') && (
-        <>
-          <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.9rem', flexWrap: 'wrap' }}>
-            <input className="m-input" style={{ maxWidth: 320 }} placeholder="Search bank ref, deal no, counterparty…" value={q} onChange={(e) => setQ(e.target.value)} />
-            <select className="m-select" style={{ width: 150 }} value={bank} onChange={(e) => setBank(e.target.value)}>
-              {['ALL', 'HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => <option key={b} value={b}>{b === 'ALL' ? 'All banks' : b}</option>)}
-            </select>
-          </div>
-          <div className="chips">
-            {['', 'ACTIVE', 'EXPIRING_SOON', 'IN_CLAIM_PERIOD', 'READY_TO_CLOSE', 'OVERDUE_FOR_CLOSURE', 'PAYMENT_DUE', 'INVOKED', 'DATA_ISSUE'].map((st) => (
-              <button key={st || 'ALL'} type="button" className={`chip ${statusParam === st ? 'active' : ''}`} onClick={() => setSp(st ? { tab: subTab, status: st } : { tab: subTab })}>
-                {st ? st.replace(/_/g, ' ') : 'All'}
-              </button>
-            ))}
-          </div>
-        </>
+        <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.9rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <input className="m-input" style={{ maxWidth: 320 }} placeholder="Search bank ref, deal no, counterparty…" value={q} onChange={(e) => setQ(e.target.value)} />
+          <select className="m-select" style={{ width: 150 }} value={bank} onChange={(e) => setBank(e.target.value)}>
+            {['ALL', 'HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => <option key={b} value={b}>{b === 'ALL' ? 'All banks' : b}</option>)}
+          </select>
+          <select
+            className="m-select"
+            style={{ width: 200 }}
+            value={statusParam}
+            onChange={(e) => setSp(e.target.value ? { tab: subTab, status: e.target.value } : { tab: subTab })}
+            aria-label="Filter by status"
+          >
+            <option value="">All statuses</option>
+            <option value="ACTIVE">Active</option>
+            <option value="EXPIRING_SOON">Expiring soon</option>
+            <option value="IN_CLAIM_PERIOD">In claim period</option>
+            <option value="READY_TO_CLOSE">Ready to close</option>
+            <option value="OVERDUE_FOR_CLOSURE">Overdue for closure</option>
+            <option value="PAYMENT_DUE">Payment due</option>
+            <option value="INVOKED">Invoked</option>
+            <option value="DATA_ISSUE">Data issue</option>
+          </select>
+        </div>
       )}
 
       <div className="card" style={{ padding: '0.5rem 0.75rem' }}>

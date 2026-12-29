@@ -119,7 +119,7 @@ function getSixStages(inst: any) {
   }
   return [
     { n: 1, label: 'Asked', done: hasRef },
-    { n: 2, label: 'Opened', done: hasRef },
+    { n: 2, label: 'LC opened', done: hasRef },
     { n: 3, label: 'Shipped', done: docs.includes('DOC_ARRIVAL_ADVICE') },
     { n: 4, label: 'Checked', done: docs.includes('ACCEPTANCE_ADVICE') },
     { n: 5, label: 'Pay', done: closed },
@@ -151,9 +151,19 @@ export const DetailDrawer: React.FC<{
           <div>
             <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>{KIND_LABELS[inst.kind] || inst.kind} · {inst.counterparty_name}</div>
             <h3 className="mono" style={{ margin: '0.2rem 0 0.45rem 0', fontSize: 19, fontWeight: 600 }}>{inst.bank_ref_no || inst.deal_no}</h3>
-            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
+            <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
               <StatusPill status={inst.status} />
               <BankBadge code={inst.bank_short} />
+              {Array.isArray(inst.alerts) && inst.alerts.length > 0 && (
+                <span className="pill" style={{ background: 'var(--m-rose-soft)', color: 'var(--m-rose)', fontSize: 10.5 }}>
+                  {inst.alerts.length} alert{inst.alerts.length === 1 ? '' : 's'}
+                </span>
+              )}
+              {Array.isArray(inst.breaks) && inst.breaks.length > 0 && (
+                <span className="pill" style={{ background: 'var(--m-amber-soft, #fef3c7)', color: '#b45309', fontSize: 10.5 }}>
+                  {inst.breaks.length} break{inst.breaks.length === 1 ? '' : 's'}
+                </span>
+              )}
             </div>
           </div>
           <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={onClose} aria-label="Close"><Close size={16} /></button>
@@ -198,14 +208,14 @@ export const DetailDrawer: React.FC<{
 
         {/* Type-specific 4 key facts (never shows Claim expiry on LCs) */}
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.7rem', fontSize: 13 }}>
-          <div className="card" style={{ padding: '0.8rem 0.95rem' }}>
+          <div className="card" style={{ padding: '0.8rem 0.95rem' }} title={formatInrExact(inst.amount_inr)}>
             <div style={{ fontSize: 11, color: 'var(--m-subtle)' }}>Amount</div>
             <div className="mono" style={{ fontSize: 16, fontWeight: 600, marginTop: 2 }}>{formatInrShort(inst.amount_inr)}</div>
-            <div className="mono" style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>{formatInrExact(inst.amount_inr)}</div>
           </div>
           <div className="card" style={{ padding: '0.8rem 0.95rem' }}>
             <div style={{ fontSize: 11, color: 'var(--m-subtle)' }}>Margin held</div>
             <div className="mono" style={{ fontSize: 16, fontWeight: 600, marginTop: 2 }}>{formatInrShort(inst.required_margin_inr)}</div>
+            {inst.margin_pct != null && <div style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>{inst.margin_pct}%</div>}
           </div>
           <div className="card" style={{ padding: '0.8rem 0.95rem' }}>
             <div style={{ fontSize: 11, color: 'var(--m-subtle)' }}>{isBg ? 'Valid until' : 'LC expiry'}</div>
