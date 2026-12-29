@@ -33,7 +33,24 @@ export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
   const [dark, setDark] = useState(false);
-  const [user, setUser] = useState<SessionUser | null>(null);
+  const [user, setUser] = useState<SessionUser | null>(() => {
+    try {
+      const token = localStorage.getItem('lcbg_token');
+      const raw = localStorage.getItem('lcbg_session');
+      if (!token || !raw) return null;
+      return JSON.parse(raw) as SessionUser;
+    } catch {
+      return null;
+    }
+  });
+
+  const handleLogout = () => {
+    try {
+      localStorage.removeItem('lcbg_token');
+      localStorage.removeItem('lcbg_session');
+    } catch {}
+    setUser(null);
+  };
   const [openAlerts, setOpenAlerts] = useState(0);
   const [cmdInsts, setCmdInsts] = useState<any[]>([]);
   const [inspect, setInspect] = useState<any | null>(null);
@@ -102,9 +119,9 @@ export default function App() {
       hint: `${i.bank_short || ''} · ${i.status}`,
       action: () => navigate(`/instruments/${i.id}`),
     })),
-    { id: 'closure', label: 'Portfolio → Overdue Closure', hint: 'Recover stuck money', action: () => navigate('/portfolio?tab=closure&view=overdue') },
+    { id: 'closure', label: 'Register → Overdue Closure', hint: 'Recover stuck money', action: () => navigate('/register?status=OVERDUE_FOR_CLOSURE') },
     { id: 'theme', label: dark ? 'Switch to Light Mode' : 'Switch to Dark Mode', hint: 'Theme', action: () => setDark((d) => !d) },
-    { id: 'logout', label: 'Sign out', hint: 'Session', action: () => setUser(null) },
+    { id: 'logout', label: 'Sign out', hint: 'Session', action: handleLogout },
   ];
 
   const initials = user.name.split(' ').map((s) => s[0]).join('').slice(0, 2).toUpperCase();
@@ -136,7 +153,7 @@ export default function App() {
             <div style={{ fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</div>
             <div className="mono" style={{ fontSize: 10, color: 'var(--m-subtle)' }}>{user.role}</div>
           </div>
-          <button type="button" className="m-btn m-btn-ghost m-btn-sm" style={{ padding: '0.3rem' }} title="Sign out" onClick={() => setUser(null)}>
+          <button type="button" className="m-btn m-btn-ghost m-btn-sm" style={{ padding: '0.3rem' }} title="Sign out" onClick={handleLogout}>
             <Logout size={15} />
           </button>
         </div>
