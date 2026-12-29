@@ -18,7 +18,7 @@ from typing import Any, Dict, Iterator, List, Optional
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urljoin
 import os
-from urllib.request import ProxyHandler, Request, build_opener
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 
 from lcbg_engine.connectors.s21.config import Dataset, S21Settings
 
@@ -47,33 +47,35 @@ class S21ReadOnlyClient:
     def __init__(self, settings: S21Settings, opener=None) -> None:
         settings.require_enabled()
         self.s = settings
-        if opener is not None:
-            self._opener = opener
-        else:
-            # S21 sits on the company network: ignore HTTP(S)_PROXY unless S21_PROXY is set explicitly.
-            proxy = os.getenv("S21_PROXY")
-            handler = ProxyHandler({"http": proxy, "https": proxy} if proxy else {})
-            self._opener = build_opener(handler).open
-        token = base64.b64encode(f"{settings.username}:{settings.password}".encode()).decode("ascii")
-        self._headers = {"Accept": "application/json", "Authorization": f"Basic {token}"}
         if settings.ca_bundle:
             self._ssl = ssl.create_default_context(cafile=settings.ca_bundle)
         elif not settings.verify_tls:
             self._ssl = ssl._create_unverified_context()  # only for a test system with a self-signed cert
         else:
             self._ssl = ssl.create_default_context()
+        self._custom_opener = opener is not None
+        if opener is not None:
+            self._opener = opener
+        else:
+            # S21 sits on the company network: ignore HTTP(S)_PROXY unless S21_PROXY is set explicitly.
+            proxy = os.getenv("S21_PROXY")
+            handler = ProxyHandler({"http": proxy, "https": proxy} if proxy else {})
+            self._opener = build_opener(handler, HTTPSHandler(context=self._ssl)).open
+        token = base64.b64encode(f"{settings.username}:{settings.password}".encode()).decode("ascii")
+        self._headers = {"Accept": "application/json", "Authorization": f"Basic {token}"}
 
     # ---- low level ----------------------------------------------------------------
-    def _request(self, url: str, method: str = "GET") -> Dict[str, Any]:
+    def _request(self, url: str, method: str = "GET", accept: Optional[str] = None) -> Dict[str, Any]:
         if method.upper() not in ALLOWED_METHODS:
             raise ReadOnlyViolation(f"Blocked {method} {url}: S21 connector is read-only.")
         attempt = 0
+        headers = {**self._headers, "Accept": accept} if accept else self._headers
         while True:
             attempt += 1
-            req = Request(url, headers=self._headers, method="GET")
+            req = Request(url, headers=headers, method="GET")
             try:
                 kwargs = {"timeout": self.s.timeout_seconds}
-                if url.lower().startswith("https://"):
+                if self._custom_opener and url.lower().startswith("https://"):
                     kwargs["context"] = self._ssl
                 with self._opener(req, **kwargs) as resp:
                     raw = resp.read().decode("utf-8")
@@ -107,7 +109,7 @@ class S21ReadOnlyClient:
         """GET $metadata only — proves URL, auth and service name without reading business data."""
         params = {k: v for k, v in self._common_params().items() if k != "$format"}
         url = f"{self._service_url(ds)}/$metadata?{urlencode(params)}"
-        self._request(url)
+        self._request(url, accept="application/xml")
         return True
 
     def build_filter(self, ds: Dataset, since: Optional[str] = None) -> Optional[str]:

@@ -88,7 +88,7 @@ export default function App() {
     { label: 'Action Queue', path: '/alerts', Icon: Notification, active: location.pathname.startsWith('/alerts'), badge: openAlerts },
     { label: 'SAP vs Bank Check', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
     { label: 'Bank Limits & Charges', path: '/limits', Icon: Meter, active: location.pathname.startsWith('/limits') },
-    { label: 'Reports & Audit Trail', path: '/setup', Icon: Report, active: location.pathname.startsWith('/setup') },
+    { label: 'Reports', path: '/setup', Icon: Report, active: location.pathname.startsWith('/setup') },
     { label: 'Settings', path: '/settings', Icon: Settings, active: location.pathname.startsWith('/settings') },
   ];
 

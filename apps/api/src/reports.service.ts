@@ -7,6 +7,15 @@ export interface ReportResult {
   name: string;
   columns: string[];
   rows: Record<string, unknown>[];
+  generatedAt?: string;
+}
+
+export interface ReportCatalogItem {
+  id: string;
+  name: string;
+  audience: string;
+  category: 'Core' | 'Compliance' | 'Risk & Cost' | 'Audit';
+  essential: boolean;
 }
 
 export interface ReportInstrumentRow {
@@ -35,29 +44,131 @@ export interface ReportInstrumentRow {
   drawings?: Record<string, unknown>[];
 }
 
-export const REPORTS_CATALOG = [
-  { id: 'RP-01', name: 'BG register (issued)', audience: 'Treasury, CFO' },
-  { id: 'RP-02', name: 'Received BG register', audience: 'Purchase, projects, treasury' },
-  { id: 'RP-03', name: 'LC register', audience: 'Treasury, purchase' },
-  { id: 'RP-04', name: 'Export LC register', audience: 'Sales, treasury' },
-  { id: 'RP-05', name: 'Contingent liability statement', audience: 'Finance, auditors' },
-  { id: 'RP-06', name: 'Limit utilisation', audience: 'Treasury head, CFO' },
-  { id: 'RP-07', name: 'Cost of trade finance', audience: 'CFO, finance' },
-  { id: 'RP-08', name: 'Maturity ladder', audience: 'Treasury, cash management' },
-  { id: 'RP-09', name: 'Expiry ladder', audience: 'Treasury' },
-  { id: 'RP-10', name: 'Overdue for closure', audience: 'Treasury head' },
-  { id: 'RP-11', name: 'Money released', audience: 'CFO' },
-  { id: 'RP-12', name: 'Extension and amendment log', audience: 'Treasury, audit' },
-  { id: 'RP-13', name: 'Reconciliation break log', audience: 'Finance, audit' },
-  { id: 'RP-14', name: 'Period tie-out (sign-off)', audience: 'Finance controller, auditors' },
-  { id: 'RP-15', name: 'Commission audit', audience: 'Treasury head' },
-  { id: 'RP-16', name: 'Invocation and claims', audience: 'CFO, legal' },
-  { id: 'RP-17', name: 'BG by beneficiary / concentration', audience: 'CFO' },
-  { id: 'RP-18', name: 'Data quality', audience: 'Treasury, admin' },
-  { id: 'RP-19', name: 'Bill of Entry / realisation follow-up', audience: 'Treasury, compliance' },
-  { id: 'RP-20', name: 'Audit pack (summary)', audience: 'Auditors' },
-  { id: 'RP-21', name: 'Pipeline and sync log', audience: 'Admin' },
+export const REPORTS_CATALOG: ReportCatalogItem[] = [
+  { id: 'RP-01', name: 'BG Register (Issued)', audience: 'Treasury, CFO', category: 'Core', essential: true },
+  { id: 'RP-02', name: 'Received BG Register', audience: 'Purchase, Projects, Treasury', category: 'Compliance', essential: true },
+  { id: 'RP-03', name: 'LC Register (Import / Inland)', audience: 'Treasury, Purchase', category: 'Core', essential: true },
+  { id: 'RP-04', name: 'Export LC Register', audience: 'Sales, Treasury', category: 'Compliance', essential: true },
+  { id: 'RP-05', name: 'Contingent Liability Statement', audience: 'Finance, Auditors', category: 'Core', essential: true },
+  { id: 'RP-06', name: 'Limit Utilisation', audience: 'Treasury Head, CFO', category: 'Core', essential: true },
+  { id: 'RP-07', name: 'Cost of Trade Finance', audience: 'CFO, Finance', category: 'Risk & Cost', essential: true },
+  { id: 'RP-08', name: 'Maturity Ladder', audience: 'Treasury, Cash Management', category: 'Risk & Cost', essential: false },
+  { id: 'RP-09', name: 'Expiry Ladder', audience: 'Treasury', category: 'Risk & Cost', essential: true },
+  { id: 'RP-10', name: 'Overdue for Closure', audience: 'Treasury Head', category: 'Core', essential: true },
+  { id: 'RP-11', name: 'Money Released', audience: 'CFO', category: 'Core', essential: true },
+  { id: 'RP-12', name: 'Extension & Amendment Log', audience: 'Treasury, Audit', category: 'Audit', essential: false },
+  { id: 'RP-13', name: 'Reconciliation Break Log', audience: 'Finance, Audit', category: 'Core', essential: true },
+  { id: 'RP-14', name: 'Period Tie-Out (Sign-Off)', audience: 'Finance Controller, Auditors', category: 'Core', essential: true },
+  { id: 'RP-15', name: 'Commission Audit', audience: 'Treasury Head', category: 'Risk & Cost', essential: true },
+  { id: 'RP-16', name: 'Invocation & Claims', audience: 'CFO, Legal', category: 'Core', essential: true },
+  { id: 'RP-17', name: 'BG Concentration by Beneficiary', audience: 'CFO', category: 'Risk & Cost', essential: true },
+  { id: 'RP-18', name: 'Data Quality Exceptions', audience: 'Treasury, Admin', category: 'Compliance', essential: true },
+  { id: 'RP-19', name: 'BOE / Realisation Follow-Up', audience: 'Treasury, Compliance', category: 'Compliance', essential: true },
+  { id: 'RP-20', name: 'Audit Trail Export', audience: 'Auditors', category: 'Audit', essential: true },
+  { id: 'RP-21', name: 'Pipeline & Sync Log', audience: 'Admin (also in Admin tab)', category: 'Audit', essential: false },
 ];
+
+const HEADER_LABELS: Record<string, string> = {
+  deal_no: 'Deal No',
+  bank_ref_no: 'Bank Ref No',
+  bank_short: 'Bank',
+  counterparty_name: 'Counterparty',
+  bg_type: 'BG Type',
+  kind: 'Instrument Type',
+  currency: 'Currency',
+  amount: 'Amount',
+  amount_inr: 'Amount (INR)',
+  required_margin_inr: 'Margin (INR)',
+  commission_rate: 'Comm. Rate (%)',
+  commission_wasted_to_date: 'Wasted Comm. (INR)',
+  end_date: 'Expiry Date',
+  claim_expiry_date: 'Claim Expiry',
+  maturity_date: 'Maturity Date',
+  days_to_end: 'Days to Expiry',
+  days_overdue: 'Days Overdue',
+  status: 'Status',
+  limit_type: 'Limit Bucket',
+  sanctioned_inr: 'Sanctioned (INR)',
+  used_inr: 'Used (INR)',
+  headroom_inr: 'Headroom (INR)',
+  utilisation_pct: 'Utilisation (%)',
+  closed_on: 'Closed On',
+  limit_freed_inr: 'Limit Freed (INR)',
+  margin_released_inr: 'Margin Released (INR)',
+  yearly_commission_avoided_inr: 'Annual Comm. Saved (INR)',
+  version_no: 'Ver.',
+  change_type: 'Change',
+  field: 'Field',
+  old_value: 'Previous Value',
+  new_value: 'New Value',
+  effective_date: 'Effective Date',
+  check_id: 'Check',
+  break_type: 'Break Type',
+  sap_value: 'SAP Value',
+  bank_value: 'Bank Value',
+  diff_inr: 'Diff (INR)',
+  period: 'Period',
+  open_breaks: 'Open Breaks',
+  tm_total_inr: 'TRM Total (INR)',
+  fi_total_inr: 'FI Total (INR)',
+  bank_total_inr: 'Bank Total (INR)',
+  signed_at: 'Signed At',
+  sap_flow_id: 'Flow ID',
+  category: 'Category',
+  due_date: 'Due Date',
+  posted: 'Posted',
+  count: 'Count',
+  exposure_inr: 'Exposure (INR)',
+  rule_id: 'Rule',
+  severity: 'Severity',
+  message: 'Message',
+  presentation_no: 'Presentation #',
+  paid_date: 'Paid Date',
+  boe_no: 'BOE No',
+  boe_date: 'BOE Date',
+  realised_date: 'Realised Date',
+  occurred_at: 'Timestamp',
+  actor_type: 'Actor Type',
+  actor_id: 'User / Actor',
+  entity: 'Entity',
+  entity_id: 'Entity ID',
+  event_type: 'Event',
+  id: 'ID',
+  as_of: 'As Of',
+  source_mode: 'Source',
+  started_at: 'Started At',
+  finished_at: 'Finished At',
+  error: 'Error',
+};
+
+export function humanHeader(col: string): string {
+  return HEADER_LABELS[col] || col.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+function isMoneyCol(col: string): boolean {
+  return col.endsWith('_inr') || col === 'amount';
+}
+
+function isPctCol(col: string): boolean {
+  return col.endsWith('_pct') || col === 'commission_rate';
+}
+
+function formatCellForPdf(col: string, val: unknown): string {
+  if (val == null || val === '') return '—';
+  if (typeof val === 'boolean') return val ? 'Yes' : 'No';
+  if (typeof val === 'number' || (typeof val === 'string' && /^-?\d+(\.\d+)?$/.test(val) && (isMoneyCol(col) || isPctCol(col)))) {
+    const n = Number(val);
+    if (isMoneyCol(col)) {
+      return n.toLocaleString('en-IN', { maximumFractionDigits: 0 });
+    }
+    if (isPctCol(col)) {
+      return `${n.toFixed(2)}%`;
+    }
+  }
+  const s = String(val);
+  if (/^\d{4}-\d{2}-\d{2}T/.test(s)) return s.slice(0, 16).replace('T', ' ');
+  return s.replace(/_/g, ' ');
+}
 
 export function toCsv(columns: string[], rows: Record<string, unknown>[]): string {
   const esc = (val: unknown) => {
@@ -69,13 +180,95 @@ export function toCsv(columns: string[], rows: Record<string, unknown>[]): strin
 
 export async function toXlsxBuffer(report: ReportResult): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(report.id);
-  ws.addRow(report.columns);
-  const header = ws.getRow(1);
-  header.font = { bold: true };
-  for (const r of report.rows) {
-    ws.addRow(report.columns.map((c) => r[c] ?? ''));
-  }
+  wb.creator = 'TradeVault';
+  wb.created = new Date();
+  const ws = wb.addWorksheet(report.id, {
+    views: [{ state: 'frozen', ySplit: 4 }],
+  });
+
+  const colCount = Math.max(1, report.columns.length);
+  const generated = report.generatedAt || new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
+
+  // Title banner
+  ws.mergeCells(1, 1, 1, colCount);
+  const titleCell = ws.getCell(1, 1);
+  titleCell.value = `TradeVault — ${report.id}: ${report.name}`;
+  titleCell.font = { bold: true, size: 13, color: { argb: 'FF111827' } };
+  titleCell.alignment = { vertical: 'middle' };
+  ws.getRow(1).height = 24;
+
+  // Subtitle / metadata
+  ws.mergeCells(2, 1, 2, colCount);
+  const metaCell = ws.getCell(2, 1);
+  metaCell.value = `Generated: ${generated}   |   Rows: ${report.rows.length}   |   Read-only SAP TRM Control Tower`;
+  metaCell.font = { size: 9, color: { argb: 'FF5B6474' } };
+  ws.getRow(2).height = 18;
+
+  // Blank spacer
+  ws.getRow(3).height = 6;
+
+  // Styled header row (row 4)
+  const headerRow = ws.getRow(4);
+  headerRow.values = report.columns.map(humanHeader);
+  headerRow.height = 22;
+  headerRow.eachCell((cell) => {
+    cell.font = { bold: true, size: 10, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'left', wrapText: false };
+    cell.border = {
+      bottom: { style: 'thin', color: { argb: 'FF0F172A' } },
+    };
+  });
+
+  // Data rows
+  report.rows.forEach((r, idx) => {
+    const row = ws.addRow(
+      report.columns.map((c) => {
+        const val = r[c];
+        if (val == null || val === '') return '';
+        if (typeof val === 'string' && /^-?\d+(\.\d+)?$/.test(val) && (isMoneyCol(c) || isPctCol(c))) {
+          return Number(val);
+        }
+        return val;
+      }),
+    );
+    const isAlt = idx % 2 === 1;
+    row.eachCell((cell, colIdx) => {
+      const col = report.columns[colIdx - 1];
+      cell.font = { size: 9.5, color: { argb: 'FF1F2937' } };
+      if (isAlt) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+      }
+      cell.border = { bottom: { style: 'hair', color: { argb: 'FFE2E8F0' } } };
+      if (isMoneyCol(col) && typeof cell.value === 'number') {
+        cell.numFmt = '#,##0.00';
+        cell.alignment = { horizontal: 'right', vertical: 'middle' };
+      } else if (isPctCol(col) && typeof cell.value === 'number') {
+        cell.numFmt = '0.00';
+        cell.alignment = { horizontal: 'right', vertical: 'middle' };
+      } else {
+        cell.alignment = { vertical: 'middle' };
+      }
+    });
+  });
+
+  // Auto-filter on header row
+  ws.autoFilter = {
+    from: { row: 4, column: 1 },
+    to: { row: Math.max(4, 4 + report.rows.length), column: colCount },
+  };
+
+  // Auto-size columns cleanly (capped)
+  report.columns.forEach((col, i) => {
+    let maxLen = humanHeader(col).length + 2;
+    const sample = report.rows.slice(0, 100);
+    for (const r of sample) {
+      const len = String(r[col] ?? '').length;
+      if (len > maxLen) maxLen = len;
+    }
+    ws.getColumn(i + 1).width = Math.min(42, Math.max(11, maxLen + 2));
+  });
+
   const ab = await wb.xlsx.writeBuffer();
   return Buffer.from(ab as ArrayBuffer);
 }
@@ -85,28 +278,133 @@ export async function toPdfBuffer(report: ReportResult): Promise<Buffer> {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const PDFDocument = require('pdfkit');
   return new Promise((resolve, reject) => {
-    const doc = new PDFDocument({ margin: 36, size: 'A4', layout: 'landscape' });
+    const doc = new PDFDocument({ margin: 30, size: 'A4', layout: 'landscape', bufferPages: true });
     const chunks: Buffer[] = [];
     doc.on('data', (chunk: Buffer) => chunks.push(chunk));
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.fontSize(14).text(`${report.id} — ${report.name}`);
-    doc.fontSize(9).fillColor('#555555').text(`Rows: ${report.rows.length} | Columns: ${report.columns.join(', ')}`);
-    doc.moveDown(0.75);
-    doc.fillColor('#111111').fontSize(8);
+    const pageWidth = doc.page.width - doc.page.margins.left - doc.page.margins.right;
+    const startX = doc.page.margins.left;
+    const bottomY = doc.page.height - doc.page.margins.bottom - 20;
+    const cols = report.columns;
+    const colWidths = computePdfColWidths(cols, pageWidth);
+    const headerHeight = 20;
+    const generated = report.generatedAt || new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
-    const maxRows = Math.min(report.rows.length, 60);
-    for (let i = 0; i < maxRows; i++) {
-      const line = report.columns.map((c) => `${c}: ${report.rows[i][c] ?? ''}`).join('  |  ');
-      doc.text(line.slice(0, 175));
+    const drawBanner = () => {
+      doc.fillColor('#0F172A').font('Helvetica-Bold').fontSize(13).text(`${report.id} — ${report.name}`, startX, 26);
+      doc
+        .fillColor('#64748B')
+        .font('Helvetica')
+        .fontSize(8)
+        .text(`Generated: ${generated}  |  Total rows: ${report.rows.length}  |  TradeVault (Read-Only SAP TRM)`, startX, 43);
+      doc.moveTo(startX, 56).lineTo(startX + pageWidth, 56).strokeColor('#CBD5E1').lineWidth(0.75).stroke();
+      return 64;
+    };
+
+    const drawTableHeader = (y: number) => {
+      doc.rect(startX, y, pageWidth, headerHeight).fill('#1E293B');
+      doc.fillColor('#FFFFFF').font('Helvetica-Bold').fontSize(7);
+      let x = startX;
+      cols.forEach((col, idx) => {
+        const align = isMoneyCol(col) || isPctCol(col) ? 'right' : 'left';
+        doc.text(humanHeader(col), x + 4, y + 6, {
+          width: colWidths[idx] - 8,
+          height: headerHeight - 4,
+          align,
+          ellipsis: true,
+        });
+        x += colWidths[idx];
+      });
+      return y + headerHeight;
+    };
+
+    let y = drawBanner();
+    y = drawTableHeader(y);
+
+    if (report.rows.length === 0) {
+      doc.fillColor('#64748B').font('Helvetica').fontSize(9).text('No records found for this report.', startX + 4, y + 12);
+    } else {
+      const maxRows = Math.min(report.rows.length, 500);
+      for (let rIdx = 0; rIdx < maxRows; rIdx++) {
+        const row = report.rows[rIdx];
+        doc.font('Helvetica').fontSize(6.8);
+        let rowHeight = 16;
+        cols.forEach((col, cIdx) => {
+          const txt = formatCellForPdf(col, row[col]);
+          const h = doc.heightOfString(txt, { width: colWidths[cIdx] - 8 });
+          if (h + 7 > rowHeight) rowHeight = Math.min(44, h + 7);
+        });
+
+        if (y + rowHeight > bottomY) {
+          doc.addPage();
+          y = drawTableHeader(drawBanner());
+        }
+
+        if (rIdx % 2 === 1) {
+          doc.rect(startX, y, pageWidth, rowHeight).fill('#F8FAFC');
+        }
+        doc.fillColor('#1F2937').font('Helvetica').fontSize(6.8);
+        let x = startX;
+        cols.forEach((col, cIdx) => {
+          const txt = formatCellForPdf(col, row[col]);
+          const align = isMoneyCol(col) || isPctCol(col) ? 'right' : 'left';
+          doc.text(txt, x + 4, y + 4, {
+            width: colWidths[cIdx] - 8,
+            height: rowHeight - 4,
+            align,
+            ellipsis: true,
+          });
+          x += colWidths[cIdx];
+        });
+        doc.moveTo(startX, y + rowHeight).lineTo(startX + pageWidth, y + rowHeight).strokeColor('#E2E8F0').lineWidth(0.4).stroke();
+        y += rowHeight;
+      }
+
+      if (report.rows.length > maxRows) {
+        if (y + 20 > bottomY) {
+          doc.addPage();
+          y = drawBanner();
+        }
+        doc
+          .fillColor('#64748B')
+          .font('Helvetica-Oblique')
+          .fontSize(7.5)
+          .text(`Showing first ${maxRows} of ${report.rows.length} rows. Export XLSX or CSV for the complete dataset.`, startX, y + 6);
+      }
     }
-    if (report.rows.length > maxRows) {
-      doc.moveDown(0.5);
-      doc.fillColor('#666666').text(`… and ${report.rows.length - maxRows} more row(s). Export XLSX or CSV for the full table.`);
+
+    // Add page footers
+    const range = doc.bufferedPageRange();
+    for (let p = 0; p < range.count; p++) {
+      doc.switchToPage(range.start + p);
+      doc
+        .fillColor('#94A3B8')
+        .font('Helvetica')
+        .fontSize(7)
+        .text(`Page ${p + 1} of ${range.count}`, startX, doc.page.height - 22, { width: pageWidth, align: 'right' });
+      doc
+        .fillColor('#94A3B8')
+        .font('Helvetica')
+        .fontSize(7)
+        .text('TradeVault · Confidential Audit Extract', startX, doc.page.height - 22, { width: pageWidth / 2, align: 'left' });
     }
+
     doc.end();
   });
+}
+
+function computePdfColWidths(cols: string[], totalWidth: number): number[] {
+  const weights = cols.map((c) => {
+    if (c === 'counterparty_name' || c === 'message' || c === 'error') return 1.8;
+    if (c === 'deal_no' || c === 'bank_ref_no' || c === 'actor_id' || c === 'occurred_at') return 1.3;
+    if (c === 'bank_short' || c === 'currency' || c === 'version_no' || c === 'count' || c === 'posted') return 0.7;
+    if (c === 'severity' || c === 'rule_id' || c === 'check_id') return 0.8;
+    return 1.0;
+  });
+  const sum = weights.reduce((a, b) => a + b, 0) || 1;
+  return weights.map((w) => (w / sum) * totalWidth);
 }
 
 @Injectable()
@@ -304,7 +602,7 @@ export class ReportsService {
       case 'RP-12': {
         const rows = this.data.useSnapshot
           ? allInst.flatMap((i) => (i.versions || []).map((v) => ({ deal_no: i.deal_no, ...v })))
-          : (await this.data.prisma.instrumentVersion.findMany({ include: { instrument: true }, orderBy: { loadedAt: 'desc' }, take: 200 })).map((v) => ({
+          : (await this.data.prisma.instrumentVersion.findMany({ include: { instrument: true }, orderBy: { loadedAt: 'desc' }, take: 500 })).map((v) => ({
               deal_no: v.instrument?.dealNo,
               version_no: v.versionNo,
               change_type: v.changeType,
@@ -334,7 +632,7 @@ export class ReportsService {
                 .filter((f) => f.category === 'COMMISSION' || f.category === 'GST')
                 .map((f) => ({ deal_no: i.deal_no, ...f })),
             )
-          : (await this.data.prisma.flow.findMany({ where: { category: { in: ['COMMISSION', 'GST'] } }, include: { instrument: true }, take: 500 })).map((c) => ({
+          : (await this.data.prisma.flow.findMany({ where: { category: { in: ['COMMISSION', 'GST'] } }, include: { instrument: true }, take: 1000 })).map((c) => ({
               deal_no: c.instrument?.dealNo,
               sap_flow_id: c.sapFlowId,
               category: c.category,
@@ -369,7 +667,7 @@ export class ReportsService {
       case 'RP-18': {
         const rows = this.data.useSnapshot
           ? allInst.flatMap((i) => (i.validations || []).map((v) => ({ deal_no: i.deal_no, ...v })))
-          : (await this.data.prisma.validationResult.findMany({ include: { instrument: true }, orderBy: { createdAt: 'desc' }, take: 500 })).map((v) => ({
+          : (await this.data.prisma.validationResult.findMany({ include: { instrument: true }, orderBy: { createdAt: 'desc' }, take: 1000 })).map((v) => ({
               deal_no: v.instrument?.dealNo,
               rule_id: v.ruleId,
               severity: v.severity,
@@ -386,7 +684,7 @@ export class ReportsService {
       case 'RP-20': {
         const rows = this.data.useSnapshot
           ? ((this.data.getSnapshot().event_log || []) as Record<string, unknown>[])
-          : (await this.data.prisma.eventLog.findMany({ orderBy: { occurredAt: 'desc' }, take: 200 })).map((e) => ({
+          : (await this.data.prisma.eventLog.findMany({ orderBy: { occurredAt: 'desc' }, take: 1000 })).map((e) => ({
               occurred_at: e.occurredAt.toISOString(),
               actor_type: e.actorType,
               actor_id: e.actorId,
@@ -416,6 +714,12 @@ export class ReportsService {
   }
 
   private pack(meta: { id: string; name: string }, columns: string[], rows: unknown[]): ReportResult {
-    return serializeJson({ id: meta.id, name: meta.name, columns, rows: rows as Record<string, unknown>[] });
+    return serializeJson({
+      id: meta.id,
+      name: meta.name,
+      columns,
+      rows: rows as Record<string, unknown>[],
+      generatedAt: new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC',
+    });
   }
 }

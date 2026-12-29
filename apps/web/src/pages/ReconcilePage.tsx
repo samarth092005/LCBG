@@ -1,19 +1,43 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowRight } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 import { formatDate, formatInrShort } from '../utils/format';
 
+const BREAK_LABELS: Record<string, string> = {
+  BANK_NOT_SAP: 'In bank, missing in SAP',
+  SAP_NOT_BANK: 'In SAP, missing in bank',
+  TERMS_DIFFER: 'Terms mismatch',
+  AMOUNT_DIFFER: 'Amount mismatch',
+  EXPIRY_DIFFER: 'Expiry date mismatch',
+  COMMISSION_OVER: 'Commission overcharged',
+  COMMISSION_UNDER: 'Commission undercharged',
+  MARGIN_DIFF: 'Margin difference',
+  DUPLICATE_DEBIT: 'Duplicate bank debit',
+  UNPOSTED_FLOW: 'Unposted SAP flow',
+};
+
+function labelBreak(type?: string): string {
+  if (!type) return 'Difference';
+  return BREAK_LABELS[type] || type.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
-  const [sub, setSub] = useState<'tieout' | 'breaks' | 'statements' | 'signoff' | 'money'>('breaks');
+  const navigate = useNavigate();
+  const [sub, setSub] = useState<'tieout' | 'breaks' | 'money' | 'statements' | 'signoff'>('breaks');
   const [rows, setRows] = useState<any[]>([]);
   const [moneyBreaks, setMoneyBreaks] = useState<any[]>([]);
   const [tieouts, setTieouts] = useState<any[]>([]);
   const [signoffs, setSignoffs] = useState<any[]>([]);
   const [statements, setStatements] = useState<any[]>([]);
-  const [selected, setSelected] = useState<any>(null);
+  const [selectedId, setSelectedId] = useState<string | number | null>(null);
   const [note, setNote] = useState('');
   const [period, setPeriod] = useState('2027-03');
-  const [signoffMsg, setSignoffMsg] = useState('');
+  const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [bankFilter, setBankFilter] = useState('');
+  const [stateFilter, setStateFilter] = useState('');
+  const [q, setQ] = useState('');
 
   const load = () => {
     apiFetch('/recon/breaks', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
@@ -24,18 +48,46 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
   };
   useEffect(() => { load(); }, [user.email]);
 
+  const banks = useMemo(
+    () => [...new Set(rows.map((r) => String(r.bank || '')).filter(Boolean))].sort(),
+    [rows],
+  );
+
+  const filteredRows = useMemo(() => {
+    return rows.filter((r) => {
+      if (bankFilter && r.bank !== bankFilter) return false;
+      if (stateFilter && r.status !== stateFilter) return false;
+      if (q.trim()) {
+        const ql = q.trim().toLowerCase();
+        const hay = `${r.check_id || ''} ${r.break_type || ''} ${labelBreak(r.break_type)} ${r.bank || ''} ${r.deal_no || ''}`.toLowerCase();
+        if (!hay.includes(ql)) return false;
+      }
+      return true;
+    });
+  }, [rows, bankFilter, stateFilter, q]);
+
+  const selected = useMemo(
+    () => rows.find((r) => r.id === selectedId) || null,
+    [rows, selectedId],
+  );
+
+  const openBreakCount = rows.filter((r) => r.status === 'OPEN').length;
+
   return (
     <div>
       <div className="page-head">
-        <div><h1 className="page-h1">SAP vs Bank Check</h1><p className="page-sub">Month-end match of SAP TRM, FI books and bank statements</p></div>
+        <div>
+          <h1 className="page-h1">SAP vs Bank Check</h1>
+          <p className="page-sub">Month-end match of SAP TRM, FI books and bank statements</p>
+        </div>
         <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
           <input className="m-input mono" style={{ width: 110 }} value={period} onChange={(e) => setPeriod(e.target.value)} aria-label="Sign-off period" />
           <button
             type="button"
             className="m-btn m-btn-soft"
             onClick={() => apiFetch('/recon/run', user.email, { method: 'POST', body: JSON.stringify({}) })
-              .then(() => { setSignoffMsg('Reconciliation finished.'); onToast('Reconciliation re-run complete.'); load(); })
-              .catch((e) => setSignoffMsg(e.message))}
+              .then(() => { setStatusMsg({ kind: 'ok', text: 'Reconciliation finished.' }); onToast('Reconciliation re-run complete.'); load(); })
+              .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
           >
             Run reconcile
           </button>
@@ -43,20 +95,30 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
             type="button"
             className="m-btn m-btn-primary"
             onClick={() => apiFetch('/recon/signoffs', user.email, { method: 'POST', body: JSON.stringify({ period }) })
-              .then(() => { setSignoffMsg(`Period ${period} signed off.`); onToast(`Period ${period} signed off.`); load(); })
-              .catch((e) => setSignoffMsg(e.message))}
+              .then(() => { setStatusMsg({ kind: 'ok', text: `Period ${period} signed off.` }); onToast(`Period ${period} signed off.`); load(); })
+              .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
           >
             Sign off {period}
           </button>
         </div>
       </div>
 
-      {signoffMsg && <div className="m-error" style={{ marginBottom: '1rem' }}>{signoffMsg}</div>}
+      {statusMsg && (
+        <div
+          className={statusMsg.kind === 'err' ? 'm-error' : undefined}
+          style={statusMsg.kind === 'ok'
+            ? { marginBottom: '1rem', padding: '0.65rem 0.9rem', borderRadius: 10, background: 'var(--m-emerald-soft)', color: '#047857', fontSize: 13 }
+            : { marginBottom: '1rem' }}
+        >
+          {statusMsg.text}
+        </div>
+      )}
 
       <div className="subtabs">
+        <button type="button" className={`subtab ${sub === 'breaks' ? 'active' : ''}`} onClick={() => setSub('breaks')}>Differences ({openBreakCount})</button>
+        <button type="button" className={`subtab ${sub === 'money' ? 'active' : ''}`} onClick={() => setSub('money')}>Money Checks ({moneyBreaks.length})</button>
         <button type="button" className={`subtab ${sub === 'tieout' ? 'active' : ''}`} onClick={() => setSub('tieout')}>By bank ({tieouts.length})</button>
-        <button type="button" className={`subtab ${sub === 'breaks' ? 'active' : ''}`} onClick={() => setSub('breaks')}>Differences ({rows.filter((r) => r.status === 'OPEN').length})</button>
-        <button type="button" className={`subtab ${sub === 'statements' ? 'active' : ''}`} onClick={() => setSub('statements')}>Statements received ({statements.length})</button>
+        <button type="button" className={`subtab ${sub === 'statements' ? 'active' : ''}`} onClick={() => setSub('statements')}>Statements ({statements.length})</button>
         <button type="button" className={`subtab ${sub === 'signoff' ? 'active' : ''}`} onClick={() => setSub('signoff')}>Sign-off ({signoffs.length})</button>
       </div>
 
@@ -64,17 +126,19 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
         <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
           <div className="m-table-wrap">
             <table className="m-table">
-              <thead><tr><th>Code</th><th>Severity</th><th>Deal / Scenario</th><th>Issue</th><th>Owner</th><th style={{ textAlign: 'right' }}>Diff</th><th>Suggested Action</th></tr></thead>
+              <thead><tr><th>Code</th><th>Severity</th><th>Deal</th><th>Issue</th><th>Owner</th><th style={{ textAlign: 'right' }}>Diff</th><th>Suggested Action</th></tr></thead>
               <tbody>
-                {moneyBreaks.map((mb, idx) => (
-                  <tr key={`${mb.code}-${idx}`}>
+                {moneyBreaks.length === 0 ? (
+                  <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--m-subtle)', padding: '1.5rem' }}>No money-chain breaks found.</td></tr>
+                ) : moneyBreaks.map((mb, idx) => (
+                  <tr key={`${mb.code}-${idx}`} className={mb.deal_no ? 'clickable' : undefined} onClick={() => mb.deal_no && navigate(`/instruments/${mb.deal_no}`)}>
                     <td className="mono" style={{ fontWeight: 700 }}>{mb.code}</td>
                     <td>
                       <span className="pill" style={{ background: mb.severity === 'CRITICAL' ? 'var(--m-rose-soft)' : mb.severity === 'HIGH' ? 'var(--m-amber-soft, #fef3c7)' : 'var(--m-accent-soft)', color: mb.severity === 'CRITICAL' ? 'var(--m-rose)' : mb.severity === 'HIGH' ? '#b45309' : 'var(--m-accent)' }}>
                         {mb.severity}
                       </span>
                     </td>
-                    <td className="mono" style={{ fontSize: 11.5 }}>{mb.deal_no} · {mb.scenario_id}</td>
+                    <td className="mono" style={{ fontSize: 11.5 }}>{mb.deal_no}</td>
                     <td style={{ fontWeight: 500 }}>{mb.title}<div style={{ fontSize: 11, color: 'var(--m-muted)', fontWeight: 400 }}>{mb.detail}</div></td>
                     <td style={{ fontSize: 12 }}>{mb.owner}</td>
                     <td className="num">{formatInrShort(mb.diff_inr)}</td>
@@ -112,51 +176,109 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
       )}
 
       {sub === 'breaks' && (
-        <div className="grid-2-wide">
-          <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
-            <div className="m-table-wrap">
-              <table className="m-table">
-                <thead><tr><th>Check</th><th>Type</th><th>Bank</th><th style={{ textAlign: 'right' }}>Diff</th><th>Status</th></tr></thead>
-                <tbody>
-                  {rows.map((r) => (
-                    <tr key={r.id} className="clickable" onClick={() => setSelected(r)}>
-                      <td className="mono">{r.check_id}</td>
-                      <td style={{ fontWeight: 500 }}>{r.break_type}</td>
-                      <td>{r.bank}</td>
-                      <td className="num">{formatInrShort(r.diff_inr)}</td>
-                      <td><span className="pill" style={{ background: r.status === 'OPEN' ? 'var(--m-rose-soft)' : 'var(--m-surface-muted)', color: r.status === 'OPEN' ? 'var(--m-rose)' : 'var(--m-muted)' }}>{r.status}</span></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+          <div className="card" style={{ padding: '0.75rem 0.9rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              className="m-input"
+              placeholder="Search check, deal, bank, or issue…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              style={{ flex: 1, minWidth: 180 }}
+            />
+            <select className="m-select" value={bankFilter} onChange={(e) => setBankFilter(e.target.value)} style={{ width: 'auto' }}>
+              <option value="">All banks</option>
+              {banks.map((b) => <option key={b} value={b}>{b}</option>)}
+            </select>
+            <select className="m-select" value={stateFilter} onChange={(e) => setStateFilter(e.target.value)} style={{ width: 'auto' }}>
+              <option value="">All statuses</option>
+              <option value="OPEN">Open</option>
+              <option value="ACCEPTED">Accepted</option>
+            </select>
           </div>
 
-          <div className="card">
-            {!selected ? (
-              <p className="card-sub">Select a break to compare SAP vs Bank side by side.</p>
-            ) : (
-              <div>
-                <h3 className="card-title">{selected.check_id} · {selected.break_type}</h3>
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', margin: '1rem 0' }}>
-                  <div style={{ padding: '0.9rem', borderRadius: 10, background: 'var(--m-surface-muted)' }}>
-                    <div className="mono" style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>SAP VALUE</div>
-                    <div className="mono" style={{ fontSize: 13, marginTop: 4 }}>{selected.sap_value || 'Missing'}</div>
-                  </div>
-                  <div style={{ padding: '0.9rem', borderRadius: 10, background: 'var(--m-surface-muted)' }}>
-                    <div className="mono" style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>BANK VALUE</div>
-                    <div className="mono" style={{ fontSize: 13, marginTop: 4 }}>{selected.bank_value || 'Missing'}</div>
-                  </div>
-                </div>
-                {selected.note && <div className="card-sub" style={{ marginBottom: '0.5rem' }}><strong>Last note:</strong> {selected.note}</div>}
-                <label className="m-label">Investigation note / acceptance reason</label>
-                <textarea className="m-textarea" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
-                <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.85rem' }}>
-                  <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => apiFetch(`/recon/breaks/${selected.id}/note`, user.email, { method: 'POST', body: JSON.stringify({ note: note || 'Investigating' }) }).then(() => { setNote(''); onToast('Note saved.'); load(); }).catch((e) => setSignoffMsg(e.message))}>Save note</button>
-                  <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => apiFetch(`/recon/breaks/${selected.id}/accept`, user.email, { method: 'POST', body: JSON.stringify({ reason: note || 'Accepted by Finance' }) }).then(() => { setNote(''); onToast('Break accepted.'); load(); }).catch((e) => setSignoffMsg(e.message))}>Accept break</button>
-                </div>
+          <div className="grid-2-wide">
+            <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+              <div className="m-table-wrap">
+                <table className="m-table">
+                  <thead><tr><th>Check</th><th>Issue</th><th>Bank</th><th style={{ textAlign: 'right' }}>Diff</th><th>Status</th></tr></thead>
+                  <tbody>
+                    {filteredRows.length === 0 ? (
+                      <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--m-subtle)', padding: '1.5rem' }}>No differences match your filters.</td></tr>
+                    ) : filteredRows.map((r) => (
+                      <tr
+                        key={r.id}
+                        className="clickable"
+                        style={selectedId === r.id ? { background: 'var(--m-accent-soft)' } : undefined}
+                        onClick={() => setSelectedId(r.id)}
+                      >
+                        <td className="mono">{r.check_id}</td>
+                        <td style={{ fontWeight: 500 }}>
+                          {labelBreak(r.break_type)}
+                          {r.deal_no && <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)', fontWeight: 400 }}>{r.deal_no}</div>}
+                        </td>
+                        <td>{r.bank}</td>
+                        <td className="num">{formatInrShort(r.diff_inr)}</td>
+                        <td><span className="pill" style={{ background: r.status === 'OPEN' ? 'var(--m-rose-soft)' : 'var(--m-surface-muted)', color: r.status === 'OPEN' ? 'var(--m-rose)' : 'var(--m-muted)' }}>{r.status}</span></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            )}
+            </div>
+
+            <div className="card">
+              {!selected ? (
+                <p className="card-sub">Select a break to compare SAP vs Bank side by side.</p>
+              ) : (
+                <div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                    <h3 className="card-title" style={{ margin: 0 }}>{selected.check_id} · {labelBreak(selected.break_type)}</h3>
+                    {(selected.deal_no || selected.instrument_id) && (
+                      <button
+                        type="button"
+                        className="m-btn m-btn-ghost m-btn-sm"
+                        onClick={() => navigate(`/instruments/${selected.instrument_id || selected.deal_no}`)}
+                      >
+                        Open deal <ArrowRight size={13} />
+                      </button>
+                    )}
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', margin: '1rem 0' }}>
+                    <div style={{ padding: '0.9rem', borderRadius: 10, background: 'var(--m-surface-muted)' }}>
+                      <div className="mono" style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>SAP VALUE</div>
+                      <div className="mono" style={{ fontSize: 13, marginTop: 4 }}>{selected.sap_value || 'Missing'}</div>
+                    </div>
+                    <div style={{ padding: '0.9rem', borderRadius: 10, background: 'var(--m-surface-muted)' }}>
+                      <div className="mono" style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>BANK VALUE</div>
+                      <div className="mono" style={{ fontSize: 13, marginTop: 4 }}>{selected.bank_value || 'Missing'}</div>
+                    </div>
+                  </div>
+                  {selected.note && <div className="card-sub" style={{ marginBottom: '0.5rem' }}><strong>Last note:</strong> {selected.note}</div>}
+                  <label className="m-label">Investigation note / acceptance reason</label>
+                  <textarea className="m-textarea" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
+                  <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.85rem' }}>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-soft m-btn-sm"
+                      onClick={() => apiFetch(`/recon/breaks/${selected.id}/note`, user.email, { method: 'POST', body: JSON.stringify({ note: note || 'Investigating' }) })
+                        .then(() => { setNote(''); setStatusMsg({ kind: 'ok', text: 'Note saved.' }); onToast('Note saved.'); load(); })
+                        .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
+                    >
+                      Save note
+                    </button>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-primary m-btn-sm"
+                      onClick={() => apiFetch(`/recon/breaks/${selected.id}/accept`, user.email, { method: 'POST', body: JSON.stringify({ reason: note || 'Accepted by Finance' }) })
+                        .then(() => { setNote(''); setStatusMsg({ kind: 'ok', text: 'Break accepted.' }); onToast('Break accepted.'); load(); })
+                        .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
+                    >
+                      Accept break
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       )}
