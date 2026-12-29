@@ -1,5 +1,7 @@
 import { Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
+import { AgentOrchestratorService } from './agent-orchestrator.service';
+import { AgentToolsService } from './agent-tools.service';
 import { AiService } from './ai.service';
 import { AuthService } from './auth.service';
 import { AdminController } from './controllers/admin.controller';
@@ -38,6 +40,8 @@ import { ReportsService } from './reports.service';
     ReportsService,
     AiService,
     RagService,
+    AgentToolsService,
+    AgentOrchestratorService,
     AuthService,
     { provide: APP_GUARD, useClass: BearerAuthGuard },
   ],

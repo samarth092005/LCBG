@@ -92,4 +92,77 @@ def derive_blockers(
             fix_types=["CHASE", "UPLOAD"],
         ))
 
+    # 4. LC-specific blockers (F2)
+    if kind in ("IMPORT_LC", "INLAND_LC", "EXPORT_LC"):
+        if inputs.get("expiring_with_balance"):
+            blockers.append(Blocker(
+                id=f"{deal_no}:LC-EXP-BAL",
+                deal_no=deal_no,
+                step="S5",
+                rule_id="LC-01",
+                why="LC is expiring soon with unutilised balance remaining.",
+                whose_move="US",
+                reason_code="LC_EXPIRY_BALANCE",
+                days_waiting=0,
+                normal_days=15,
+                severity="MEDIUM",
+                fix_types=["DECIDE", "CHASE"],
+            ))
+        if inputs.get("presentation_overdue") or inputs.get("presentation_due_soon"):
+            blockers.append(Blocker(
+                id=f"{deal_no}:LC-PRES",
+                deal_no=deal_no,
+                step="S4",
+                rule_id="LC-02",
+                why="Export/Import LC presentation deadline is imminent or passed.",
+                whose_move="SELLER",
+                reason_code="PRESENTATION_DEADLINE",
+                days_waiting=int(inputs.get("presentation_days_overdue") or 0),
+                normal_days=7,
+                severity="CRITICAL" if inputs.get("presentation_overdue") else "HIGH",
+                fix_types=["CHASE", "DECIDE"],
+            ))
+        if inputs.get("discrepancy_pending") and "DISCREPANCY_WAIVED" not in events:
+            blockers.append(Blocker(
+                id=f"{deal_no}:LC-DISC",
+                deal_no=deal_no,
+                step="S4",
+                rule_id="LC-03",
+                why="Discrepant LC documents awaiting waiver/rejection decision within 2 banking days.",
+                whose_move="US",
+                reason_code="DISCREPANCY_DECISION",
+                days_waiting=int(inputs.get("discrepancy_days_waiting") or 0),
+                normal_days=2,
+                severity="CRITICAL",
+                fix_types=["DECIDE", "CONFIRM"],
+            ))
+        if inputs.get("usance_due_unfunded"):
+            blockers.append(Blocker(
+                id=f"{deal_no}:LC-USANCE",
+                deal_no=deal_no,
+                step="S6",
+                rule_id="LC-04",
+                why="Usance LC payment is due/overdue without funding confirmation.",
+                whose_move="US",
+                reason_code="USANCE_FUNDING_PENDING",
+                days_waiting=int(inputs.get("usance_days_overdue") or 0),
+                normal_days=7,
+                severity="CRITICAL" if inputs.get("usance_days_overdue", 0) > 0 else "HIGH",
+                fix_types=["CONFIRM", "DECIDE"],
+            ))
+        if kind == "IMPORT_LC" and inputs.get("boe_pending_days", 0) > 90:
+            blockers.append(Blocker(
+                id=f"{deal_no}:LC-BOE",
+                deal_no=deal_no,
+                step="S7",
+                rule_id="LC-05",
+                why=f"Bill of Entry pending for {inputs['boe_pending_days']} days (IDPMS compliance).",
+                whose_move="US",
+                reason_code="BOE_PENDING",
+                days_waiting=int(inputs["boe_pending_days"]),
+                normal_days=90,
+                severity="HIGH",
+                fix_types=["UPLOAD", "CHASE"],
+            ))
+
     return blockers

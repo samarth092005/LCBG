@@ -7,6 +7,8 @@ import {
 } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
+import { AgentOrchestratorService } from './agent-orchestrator.service';
+import { AgentToolsService, assertSafeToolName } from './agent-tools.service';
 import { AiService, isDealSimulated } from './ai.service';
 import { AuthService } from './auth.service';
 import { deriveBlockersForInstrument } from './common/blockers.util';
@@ -185,7 +187,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
       persistSnapshot: jest.fn(),
       logEvent: jest.fn(),
     } as unknown as DataService;
-    const ctrl = new AgentsController(mockData, {} as ReportsService, new AiService(), new AuthService(), {} as RagService);
+    const ctrl = new AgentsController(mockData, {} as ReportsService, new AiService(), new AuthService(), {} as RagService, {} as AgentToolsService, {} as AgentOrchestratorService);
     await expect(ctrl.approveProposal('p-1', { note: 'ok' }, 'treasury2@demo.local')).rejects.toThrow(ForbiddenException);
   });
 
@@ -329,7 +331,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
       getSnapshot: jest.fn().mockReturnValue({ banks: [{ id: 1, short_code: 'ICICI', name: 'ICICI Bank' }] }),
     } as unknown as DataService;
     const mockRag = { search: jest.fn().mockResolvedValue([]) } as unknown as RagService;
-    const ctrl = new AgentsController(mockData, {} as ReportsService, ai, new AuthService(), mockRag);
+    const ctrl = new AgentsController(mockData, {} as ReportsService, ai, new AuthService(), mockRag, {} as AgentToolsService, {} as AgentOrchestratorService);
     const res = await ctrl.draftClosureChase({ deal_no: '3000001009' }, 't1@demo.local');
     expect(res.templateFallback).toBe(true);
     expect(res.draft).toContain('ICICI-BG-2026-0106');
@@ -352,5 +354,102 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
       if (prev === undefined) delete process.env.AI_ALLOW_REAL_DATA;
       else process.env.AI_ALLOW_REAL_DATA = prev;
     }
+  });
+
+  // ---- Tests for Agent Tools & Multi-Agent Orchestrator ----
+
+  test('assertSafeToolName blocks mutating/unknown tools and permits read-only tools', () => {
+    expect(() => assertSafeToolName('get_instrument')).not.toThrow();
+    expect(() => assertSafeToolName('get_recon_breaks')).not.toThrow();
+    expect(() => assertSafeToolName('evaluate_guardrails')).not.toThrow();
+    expect(() => assertSafeToolName('sap_write_deal')).toThrow(/Forbidden/);
+    expect(() => assertSafeToolName('send_email_bank')).toThrow(/Forbidden/);
+    expect(() => assertSafeToolName('nonexistent_tool')).toThrow(/Unknown/);
+  });
+
+  test('AgentOrchestratorService routes LC, BG, and Recon questions to correct specialists', () => {
+    const orch = new AgentOrchestratorService({} as AgentToolsService, new AiService(), {} as RagService);
+    expect(orch.routeQuestion('Check UCP 600 presentation window for AXIS-LC-2026-0300').agent).toBe('LC_AGENT');
+    expect(orch.routeQuestion('Which BGs are overdue for closure and margin release?').agent).toBe('BG_AGENT');
+    expect(orch.routeQuestion('Summarise open reconciliation breaks and HDFC limit headroom').agent).toBe('RECON_AGENT');
+  });
+
+  test('AgentOrchestratorService executes read-only tools and returns grounded trace', async () => {
+    const mockInst = {
+      id: 1,
+      deal_no: '3000001009',
+      bank_ref_no: 'ICICI-BG-2026-0106',
+      kind: 'ISSUED_BG',
+      status: 'OVERDUE_FOR_CLOSURE',
+      bank_short: 'ICICI',
+      amount_inr: 60_000_000,
+      end_date: '2027-02-12',
+      source: 'SIMULATED',
+      docs: ['ISSUE_ADVICE'],
+    };
+    const mockData = {
+      useSnapshot: true,
+      getScopedInstruments: jest.fn().mockResolvedValue([mockInst]),
+      mapInstrument: (x: any) => x,
+      getSnapshot: jest.fn().mockReturnValue({ blockers: [], recon_breaks: [], bank_limits: [] }),
+    } as unknown as DataService;
+    const tools = new AgentToolsService(mockData);
+    const ai = new AiService();
+    jest.spyOn(ai, 'assertAiAllowedForDeal').mockReturnValue({ allowed: true });
+    jest.spyOn(ai, 'generate').mockResolvedValue({
+      text: 'Stub mode active',
+      provider: 'stub',
+      model: 'stub-deterministic-v1',
+      latencyMs: 1,
+      inputHash: 'hash1',
+    });
+    const rag = {
+      search: jest.fn().mockResolvedValue([{ id: '1', source: 'policy/urdg758_bg_closure', docType: 'POLICY', text: 'Require cancel advice.', score: 0.9 }]),
+    } as unknown as RagService;
+
+    const orch = new AgentOrchestratorService(tools, ai, rag);
+    const user = { email: 't1@demo.local', name: 'Tester', role: 'MAKER' as const, is_finance_controller: false, profit_centers: [] };
+    const res = await orch.run('Status of ICICI-BG-2026-0106?', user);
+
+    expect(res.agent).toBe('BG_AGENT');
+    expect(res.steps.some((s) => s.kind === 'ROUTE')).toBe(true);
+    expect(res.steps.some((s) => s.tool === 'get_instrument' && s.ok)).toBe(true);
+    expect(res.steps.some((s) => s.kind === 'RAG')).toBe(true);
+    expect(res.records[0].bank_ref_no).toBe('ICICI-BG-2026-0106');
+    expect(res.sources[0].source).toBe('policy/urdg758_bg_closure');
+    expect(res.answer).toContain('ICICI-BG-2026-0106');
+    expect(res.citationsVerified.unverified).toHaveLength(0);
+  });
+
+  test('approveProposal blocks approval when guardrail_result.overall is BLOCK', async () => {
+    const mockSnap = {
+      agent_proposals: [
+        {
+          id: 'p-blocked',
+          gate: 'CLOSURE',
+          amount_inr: 1_000_000,
+          status: 'PENDING',
+          created_by: 'maker@demo.local',
+          guardrail_result: { overall: 'BLOCK', rules: [{ rule_id: 'G9', status: 'BLOCK', message: 'Missing cancellation advice' }] },
+        },
+      ],
+    };
+    const mockData = {
+      useSnapshot: true,
+      getUser: jest.fn().mockResolvedValue({ email: 'approver@demo.local', role: 'APPROVER', profit_centers: [] }),
+      getSnapshot: jest.fn().mockReturnValue(mockSnap),
+      persistSnapshot: jest.fn(),
+      logEvent: jest.fn(),
+    } as unknown as DataService;
+    const ctrl = new AgentsController(
+      mockData,
+      {} as ReportsService,
+      new AiService(),
+      new AuthService(),
+      {} as RagService,
+      {} as AgentToolsService,
+      {} as AgentOrchestratorService,
+    );
+    await expect(ctrl.approveProposal('p-blocked', { note: 'try' }, 'approver@demo.local')).rejects.toThrow(ConflictException);
   });
 });

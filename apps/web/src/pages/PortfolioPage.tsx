@@ -1,18 +1,19 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate, useSearchParams } from 'react-router-dom';
+import { useSearchParams } from 'react-router-dom';
 import { Add, Download, Upload } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 import { BankBadge } from '../components/BankBadge';
 import { ImportDataModal } from '../components/ImportDataModal';
+import { RequestDealModal } from '../components/RequestDealModal';
 import { StatusPill } from '../components/StatusPill';
 import { formatDate, formatInrExact, formatInrShort } from '../utils/format';
 
 export const PortfolioPage: React.FC<{
   user: SessionUser;
   onInspect: (inst: any) => void;
-}> = ({ user, onInspect }) => {
-  const navigate = useNavigate();
+  onToast?: (msg: string) => void;
+}> = ({ user, onInspect, onToast }) => {
   const [sp, setSp] = useSearchParams();
   const subTab = sp.get('tab') || 'lcs';
   const statusParam = sp.get('status') || '';
@@ -23,6 +24,7 @@ export const PortfolioPage: React.FC<{
   const [rows, setRows] = useState<any[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
+  const [requestOpen, setRequestOpen] = useState(false);
 
   useEffect(() => {
     const p = new URLSearchParams();
@@ -80,7 +82,7 @@ export const PortfolioPage: React.FC<{
           <button
             type="button"
             className="m-btn m-btn-primary"
-            onClick={() => navigate('/tasks')}
+            onClick={() => setRequestOpen(true)}
           >
             <Add size={15} /> Request LC / BG
           </button>
@@ -94,6 +96,16 @@ export const PortfolioPage: React.FC<{
           <button type="button" className="m-btn m-btn-ghost" onClick={exportCsv}><Download size={15} /> Export CSV</button>
         </div>
       </div>
+
+      <RequestDealModal
+        open={requestOpen}
+        userEmail={user.email}
+        onClose={() => setRequestOpen(false)}
+        onSaved={(msg) => {
+          setReloadKey((k) => k + 1);
+          if (onToast) onToast(msg);
+        }}
+      />
 
       <ImportDataModal
         open={importOpen}

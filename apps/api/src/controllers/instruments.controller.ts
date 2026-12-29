@@ -26,7 +26,7 @@ import { promisify } from 'util';
 import type { Response } from 'express';
 import { AiService } from '../ai.service';
 import { AuthService, normalizeRole } from '../auth.service';
-import { deriveBlockersForInstrument, getRequiredDoaTier } from '../common/blockers.util';
+import { checkLegalCounterpartyName, deriveBlockersForInstrument, getRequiredDoaTier } from '../common/blockers.util';
 import {
   DOC_ALLOWED_EXT,
   FINANCE_ROLES,
@@ -604,7 +604,7 @@ export class InstrumentsController {
     this.auth.assertCanWrite(user.role);
     const settings = await this.data.getSettingsMap();
     const issues: string[] = [];
-    const checks: Record<string, { pass: boolean; detail: string }> = {};
+    const checks: Record<string, { pass: boolean; detail: string; status?: string }> = {};
 
     const amountInr = Number(body?.amount_inr || 0);
     const bankCode = String(body?.bank || '').trim().toUpperCase();
@@ -702,9 +702,35 @@ export class InstrumentsController {
       checks.R05 = { pass: true, detail: `Margin ${suppliedMarginPct}% meets policy (${defaultMarginPct}% = Rs ${requiredMarginInr}).` };
     }
 
-    // R13: DoA tier
-    const { tier: doaTier, approverRole } = getRequiredDoaTier(amountInr);
-    checks.R13 = { pass: true, detail: `Requires ${approverRole} approval (DoA tier: ${doaTier}).` };
+    // R02: Legal counterparty name check (E3)
+    const r02 = checkLegalCounterpartyName(String(body?.counterparty || ''));
+    checks.R02 = { pass: r02.status === 'OK', status: r02.status, detail: r02.detail };
+    if (r02.status !== 'OK') issues.push(r02.detail);
+
+    // R03: Import LC expiry >= latest shipment + presentation days (E4)
+    const presDays = Number((body as any)?.presentation_days ?? 21);
+    const shipDate = String((body as any)?.latest_shipment_date || '');
+    if (bucket === 'LC' && shipDate && body?.end_date) {
+      const minExpMs = Date.parse(shipDate) + presDays * 86_400_000;
+      const minExpIso = new Date(minExpMs).toISOString().slice(0, 10);
+      if (Date.parse(body.end_date) < minExpMs) {
+        checks.R03 = { pass: false, detail: `R03: LC expiry ${body.end_date} is earlier than shipment (${shipDate}) + ${presDays}d presentation (${minExpIso}).` };
+        issues.push(checks.R03.detail);
+      } else {
+        checks.R03 = { pass: true, detail: `LC expiry covers shipment + ${presDays}d presentation (${minExpIso}).` };
+      }
+    } else if (bucket === 'LC') {
+      checks.R03 = { pass: true, detail: 'No latest shipment date supplied (R03 skipped).' };
+    }
+
+    // R13: DoA tier (B3: config-driven, flags escalation above max band)
+    const { tier: doaTier, approverRole, requiresEscalation, maxLimitInr } = getRequiredDoaTier(amountInr, bucket);
+    checks.R13 = requiresEscalation
+      ? { pass: false, status: 'ESCALATION_REQUIRED', detail: `R13: Amount Rs ${amountInr} exceeds standard ${bucket} APPROVER DoA limit (Rs ${maxLimitInr}). Board/escalation approval required (${doaTier}).` }
+      : { pass: true, detail: `Requires ${approverRole} approval (DoA tier: ${doaTier}, max Rs ${maxLimitInr}).` };
+    if (requiresEscalation) {
+      issues.push(checks.R13.detail);
+    }
 
     return {
       ok: issues.length === 0,
@@ -762,12 +788,25 @@ export class InstrumentsController {
         throw new ConflictException('Contract Owner confirmation is required before Treasury closure approval.');
       }
       this.auth.assertMakerNotChecker(ownerEvent.actorId, user.email, 'UC1 closure approval');
-      const hasCancelAdvice = (dbInst.documents || []).some((d) => d.docType === 'CANCELLATION_ADVICE');
+      const confirmedCancelEvent = await this.data.prisma.eventLog.findFirst({
+        where: { instrumentId: dbInst.id, eventType: 'BANK_EVENT_CANCELLATION_CONFIRMED' },
+        orderBy: { occurredAt: 'desc' },
+      });
       const hasApprovedIndemnity = await this.data.prisma.agentProposal.findFirst({
         where: { instrumentId: dbInst.id, proposalType: 'CLOSURE_NO_ORIGINAL', status: 'APPROVED' },
       });
-      if (!hasCancelAdvice && !hasApprovedIndemnity) {
-        throw new ConflictException('R11 violation: Bank cancellation advice (or approved indemnity) is required before closing.');
+      if (!confirmedCancelEvent && !hasApprovedIndemnity) {
+        throw new ConflictException('R11/C1 violation: A second-user-confirmed CANCELLATION bank event (or approved CLOSURE_NO_ORIGINAL gate) is required before closing.');
+      }
+      // C2: Closure checklist C1-C5 must be complete unless CLOSURE_NO_ORIGINAL is approved.
+      if (!hasApprovedIndemnity) {
+        const openChecklist = await this.data.prisma.closureCheck.findMany({
+          where: { instrumentId: dbInst.id, done: false },
+        });
+        if (openChecklist.length > 0) {
+          const codes = openChecklist.map((c) => c.itemCode).join(', ');
+          throw new ConflictException(`C2 violation: Closure checklist incomplete (${codes}). Complete C1-C5 or get CLOSURE_NO_ORIGINAL approved.`);
+        }
       }
       await this.data.prisma.instrument.update({ where: { id: dbInst.id }, data: { status: 'CLOSED' } });
       await this.data.logEvent(
@@ -799,9 +838,21 @@ export class InstrumentsController {
       throw new ConflictException('Contract Owner confirmation is required before Treasury closure approval.');
     }
     this.auth.assertMakerNotChecker(inst.uc1_workflow.owner_confirmed_by, user.email, 'UC1 closure approval');
-    const docs: string[] = inst.docs || [];
-    if (!docs.includes('CANCELLATION_ADVICE') && !inst.indemnity_approved) {
-      throw new ConflictException('R11 violation: Bank cancellation advice (or approved indemnity) is required before closing.');
+    // C1: Require a second-user-confirmed CANCELLATION bank event (never raw upload alone).
+    const confirmedCancelEvent = (inst.bank_events || []).find(
+      (e: any) => e.event_type === 'CANCELLATION' && e.confirmation_status === 'CONFIRMED' && e.confirmed_by && e.confirmed_by !== e.recorded_by,
+    );
+    const hasApprovedIndemnity = Boolean(inst.indemnity_approved);
+    if (!confirmedCancelEvent && !hasApprovedIndemnity) {
+      throw new ConflictException('R11/C1 violation: A second-user-confirmed CANCELLATION bank event (or approved CLOSURE_NO_ORIGINAL gate) is required before closing.');
+    }
+    // C2: Closure checklist C1-C5 must be complete unless CLOSURE_NO_ORIGINAL is approved.
+    if (!hasApprovedIndemnity && Array.isArray(inst.closure_checks) && inst.closure_checks.length > 0) {
+      const incomplete = inst.closure_checks.filter((c: any) => !(c.done === true || String(c.status || '').toUpperCase() === 'DONE'));
+      if (incomplete.length > 0) {
+        const codes = incomplete.map((c: any) => c.item_code || c.code || c.label || 'ITEM').join(', ');
+        throw new ConflictException(`C2 violation: Closure checklist incomplete (${codes}). Complete C1-C5 or get CLOSURE_NO_ORIGINAL approved.`);
+      }
     }
     inst.uc1_workflow.treasury_approved_by = user.email;
     inst.uc1_workflow.treasury_approved_at = new Date().toISOString();
@@ -824,6 +875,18 @@ export class InstrumentsController {
     if (status === 'CONFIRMED' && normalizeRole(user.role) !== 'APPROVER') {
       throw new ForbiddenException('Only APPROVER can confirm bank verification.');
     }
+    const ifscPattern = /^[A-Z]{4}0[A-Z0-9]{6}$/;
+    const sfmsPattern = /^[A-Z0-9\-/]{6,40}$/;
+    const cleanSfms = (body.sfms_ref || '').trim().toUpperCase();
+    const cleanIfsc = (body.ifsc_code || '').trim().toUpperCase();
+
+    if (cleanSfms && !sfmsPattern.test(cleanSfms)) {
+      throw new ConflictException('D1: Invalid SFMS reference format (expected 6-40 alphanumeric chars, dashes, or slashes).');
+    }
+    if (cleanIfsc && !ifscPattern.test(cleanIfsc)) {
+      throw new ConflictException('D1: Invalid IFSC code format (expected 4 letters + 0 + 6 alphanumeric chars, e.g. HDFC0000123).');
+    }
+
     if (!this.data.useSnapshot) {
       const dbInst = await this.data.prisma.instrument.findUnique({
         where: { id: BigInt(id) },
@@ -837,17 +900,27 @@ export class InstrumentsController {
       const prevAfter = (prevEvent?.after || {}) as Record<string, unknown>;
       const prevStatus = String(prevAfter.confirmation_status || '');
       const prevMaker = String(prevAfter.submitted_by || prevEvent?.actorId || '');
+      const submittedSfms = String(prevAfter.sfms_ref || '').trim().toUpperCase();
+      const submittedIfsc = String(prevAfter.ifsc_code || '').trim().toUpperCase();
 
       if (status === 'CONFIRMED') {
         if (prevStatus !== 'SUBMITTED' || !prevMaker) {
           throw new ConflictException('Two-step gate: a user must first submit bank verification (PENDING/SUBMITTED) before another user can mark it CONFIRMED.');
         }
         this.auth.assertMakerNotChecker(prevMaker, user.email, 'UC3 bank verification confirmation');
-        if (!(body.sfms_ref || '').trim()) {
-          throw new ConflictException('SFMS reference is required before marking a received BG as CONFIRMED.');
+        const effectiveSfms = submittedSfms || cleanSfms;
+        const effectiveIfsc = submittedIfsc || cleanIfsc;
+        if (submittedSfms && cleanSfms && cleanSfms !== submittedSfms) {
+          throw new ConflictException('D2: Approver cannot change submitted SFMS reference at confirm time. Reject/return to maker instead.');
         }
-        if (!(body.ifsc_code || '').trim()) {
-          throw new ConflictException('Issuing bank IFSC code is required before marking a received BG as CONFIRMED.');
+        if (submittedIfsc && cleanIfsc && cleanIfsc !== submittedIfsc) {
+          throw new ConflictException('D2: Approver cannot change submitted IFSC code at confirm time. Reject/return to maker instead.');
+        }
+        if (!sfmsPattern.test(effectiveSfms)) {
+          throw new ConflictException('D1: Valid SFMS reference is required before marking a received BG as CONFIRMED.');
+        }
+        if (!ifscPattern.test(effectiveIfsc)) {
+          throw new ConflictException('D1: Valid issuing bank IFSC code is required before marking a received BG as CONFIRMED.');
         }
         const hasProof = (dbInst.documents || []).some(
           (d) => d.docType === 'BANK_VERIFICATION' || d.docType === 'BANK_CONFIRMATION',
@@ -858,8 +931,8 @@ export class InstrumentsController {
       }
       const nextStatus = status === 'PENDING' ? 'SUBMITTED' : status;
       const bankVerification = {
-        sfms_ref: (body.sfms_ref || '').trim(),
-        ifsc_code: (body.ifsc_code || '').trim().toUpperCase(),
+        sfms_ref: nextStatus === 'CONFIRMED' ? (submittedSfms || cleanSfms) : cleanSfms,
+        ifsc_code: nextStatus === 'CONFIRMED' ? (submittedIfsc || cleanIfsc) : cleanIfsc,
         confirmation_status: nextStatus,
         submitted_by: nextStatus === 'SUBMITTED' ? user.email : prevMaker,
         verified_by: nextStatus === 'CONFIRMED' ? user.email : null,
@@ -890,17 +963,27 @@ export class InstrumentsController {
     inst.docs = inst.docs || [];
     const prevStatus = inst.bank_verification?.confirmation_status || '';
     const prevMaker = inst.bank_verification?.submitted_by || '';
+    const submittedSfms = String(inst.bank_verification?.sfms_ref || '').trim().toUpperCase();
+    const submittedIfsc = String(inst.bank_verification?.ifsc_code || '').trim().toUpperCase();
 
     if (status === 'CONFIRMED') {
       if (prevStatus !== 'SUBMITTED' || !prevMaker) {
         throw new ConflictException('Two-step gate: a user must first submit bank verification (PENDING/SUBMITTED) before another user can mark it CONFIRMED.');
       }
       this.auth.assertMakerNotChecker(prevMaker, user.email, 'UC3 bank verification confirmation');
-      if (!(body.sfms_ref || '').trim()) {
-        throw new ConflictException('SFMS reference is required before marking a received BG as CONFIRMED.');
+      const effectiveSfms = submittedSfms || cleanSfms;
+      const effectiveIfsc = submittedIfsc || cleanIfsc;
+      if (submittedSfms && cleanSfms && cleanSfms !== submittedSfms) {
+        throw new ConflictException('D2: Approver cannot change submitted SFMS reference at confirm time. Reject/return to maker instead.');
       }
-      if (!(body.ifsc_code || '').trim()) {
-        throw new ConflictException('Issuing bank IFSC code is required before marking a received BG as CONFIRMED.');
+      if (submittedIfsc && cleanIfsc && cleanIfsc !== submittedIfsc) {
+        throw new ConflictException('D2: Approver cannot change submitted IFSC code at confirm time. Reject/return to maker instead.');
+      }
+      if (!sfmsPattern.test(effectiveSfms)) {
+        throw new ConflictException('D1: Valid SFMS reference is required before marking a received BG as CONFIRMED.');
+      }
+      if (!ifscPattern.test(effectiveIfsc)) {
+        throw new ConflictException('D1: Valid issuing bank IFSC code is required before marking a received BG as CONFIRMED.');
       }
       if (!inst.docs.includes('BANK_VERIFICATION') && !inst.docs.includes('BANK_CONFIRMATION')) {
         throw new ConflictException('Upload the bank confirmation advice (BANK_CONFIRMATION) before marking this BG as CONFIRMED.');
@@ -909,8 +992,8 @@ export class InstrumentsController {
 
     const nextStatus = status === 'PENDING' ? 'SUBMITTED' : status;
     inst.bank_verification = {
-      sfms_ref: (body.sfms_ref || '').trim(),
-      ifsc_code: (body.ifsc_code || '').trim().toUpperCase(),
+      sfms_ref: nextStatus === 'CONFIRMED' ? (submittedSfms || cleanSfms) : cleanSfms,
+      ifsc_code: nextStatus === 'CONFIRMED' ? (submittedIfsc || cleanIfsc) : cleanIfsc,
       confirmation_status: nextStatus,
       submitted_by: nextStatus === 'SUBMITTED' ? user.email : prevMaker,
       verified_by: nextStatus === 'CONFIRMED' ? user.email : null,
@@ -1025,9 +1108,13 @@ export class InstrumentsController {
         return { ok: true, status: inst.status, awaiting_second_user: true, event: payload };
       }
       if (requiredDocType && !inst.docs.includes(requiredDocType)) inst.docs.push(requiredDocType);
-      if (body.event_type === 'ISSUED' && (inst.status === 'REQUESTED' || inst.status === 'IN_APPROVAL')) {
+      if (body.event_type === 'ISSUED' && (inst.status === 'REQUESTED' || inst.status === 'IN_APPROVAL' || inst.status === 'APPROVED_CREATE_IN_SAP')) {
         inst.status = 'ACTIVE';
-        if (!inst.bank_ref_no) inst.bank_ref_no = payload.doc_ref;
+        // E5: Only set bank_ref_no from explicit bank_ref_no (MT700 field 20 / BG number), never raw file ID/name.
+        const explicitRef = String((body as any).bank_ref_no || '').trim();
+        if (explicitRef) {
+          inst.bank_ref_no = explicitRef;
+        }
       }
       this.data.persistSnapshot();
       await this.data.logEvent(user, `BANK_EVENT_${body.event_type}`, 'instrument', String(inst.id), null, payload);

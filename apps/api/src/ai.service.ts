@@ -1,7 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { PrismaService } from './prisma.service';
 
 export interface AiCallLog {
   id: number;
@@ -82,6 +83,8 @@ export class AiService {
   private envLoaded = false;
   private logLoaded = false;
   private logFilePath: string | null = null;
+
+  constructor(@Optional() private readonly prisma?: PrismaService) {}
 
   private getLogFilePath(): string {
     if (this.logFilePath) return this.logFilePath;
@@ -223,6 +226,23 @@ export class AiService {
     });
     if (this.callLog.length > 200) this.callLog.length = 200;
     this.persistCallLog();
+    if (this.prisma?.isConnected) {
+      void this.prisma.aiCallLogEntry
+        .create({
+          data: {
+            service,
+            provider,
+            model,
+            promptVersion: PROMPT_VERSION,
+            inputHash,
+            latencyMs,
+            outputPreview: text.slice(0, 220),
+            userEmail: userEmail || null,
+            blockedByGuard: service.endsWith(':BLOCKED'),
+          },
+        })
+        .catch(() => {});
+    }
   }
 
   async generate(

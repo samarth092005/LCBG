@@ -24,6 +24,8 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { Response } from 'express';
+import { AgentOrchestratorService, type SpecialistAgent } from '../agent-orchestrator.service';
+import { AgentToolsService } from '../agent-tools.service';
 import { AiService, isDealSimulated, verifyCitations } from '../ai.service';
 import { AuthService, normalizeRole } from '../auth.service';
 import { APPROVAL_GATES, getDoaLimitForRole, normalizeGateName } from '../common/blockers.util';
@@ -52,7 +54,42 @@ export class AgentsController {
     private readonly ai: AiService,
     private readonly auth: AuthService,
     private readonly rag: RagService,
+    private readonly tools: AgentToolsService,
+    private readonly orchestrator: AgentOrchestratorService,
   ) {}
+
+  @Get('agents/tools')
+  listAgentTools() {
+    return { tools: this.tools.listTools() };
+  }
+
+  @Get('agents/conversations')
+  async listConversations(@Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const rows = await this.orchestrator.listConversations(user.email);
+    return { rows };
+  }
+
+  @Get('agents/conversations/:id')
+  async getConversation(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const conv = await this.orchestrator.getConversation(id, user.email);
+    if (!conv) throw new NotFoundException('Conversation not found');
+    return conv;
+  }
+
+  @Post('agents/orchestrate')
+  async orchestrateAgent(
+    @Body() body: { question: string; history?: Array<{ role: string; text: string }>; agent?: SpecialistAgent; conversationId?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    return this.orchestrator.run(body?.question || '', user, {
+      history: body?.history,
+      agentOverride: body?.agent,
+      conversationId: body?.conversationId,
+    });
+  }
 
   @Get('rag/status')
   getRagStatus() {
@@ -187,11 +224,13 @@ export class AgentsController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
-    const aiGate = this.ai.assertAiAllowedForDeal(false, 'recon_investigator', user.email);
+    const scoped = (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
+    const isSimContext = scoped.length > 0 && scoped.every((i) => isDealSimulated(i));
+    const aiGate = this.ai.assertAiAllowedForDeal(isSimContext, 'recon_investigator', user.email);
     if (!aiGate.allowed) {
       return { status: 'BLOCKED_BY_GUARD', draftOnly: true, blockedByGuard: true, note: aiGate.reason, sources: [] };
     }
-    const ragHits = await this.rag.search(`${body?.break_type || ''} ${body?.bank || ''} commission tariff`, { topK: 3, isSimulated: false, userEmail: user.email });
+    const ragHits = await this.rag.search(`${body?.break_type || ''} ${body?.bank || ''} commission tariff`, { topK: 3, isSimulated: isSimContext, userEmail: user.email });
     const res = await this.ai.generate(
       'recon_investigator',
       'You are the Recon Break Investigator Agent (DRAFT ONLY). Explain the likely root cause of the SAP vs Bank break using the tariff/policy context, and draft a concise investigation note for Finance review.',
@@ -218,126 +257,15 @@ export class AgentsController {
 
   @Post('agents/ask')
   async askAgent(
-    @Body() body: { question: string; history?: Array<{ role: string; text: string }> },
+    @Body() body: { question: string; history?: Array<{ role: string; text: string }>; agent?: SpecialistAgent; conversationId?: string },
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
-    const scopedInsts = (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
-    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { bank_limits: [], recon_breaks: [], alerts: [], blockers: [] };
-    const insts = scopedInsts;
-    const overdue = insts.filter((i) => i.status === 'OVERDUE_FOR_CLOSURE');
-    const ready = insts.filter((i) => i.status === 'READY_TO_CLOSE');
-    const recentHistory = Array.isArray(body.history) ? body.history.slice(-6) : [];
-    const searchText = [body.question || '', ...recentHistory.map((h) => h.text || '')].join(' ').toLowerCase();
-    const qLower = searchText;
-    const matched = insts
-      .filter((i) => {
-        const ref = String(i.bank_ref_no || '').toLowerCase();
-        const deal = String(i.deal_no || '').toLowerCase();
-        const refNoDash = ref.replace(/[-/]/g, '');
-        const qNoDash = qLower.replace(/[-/]/g, '');
-        return (ref && (qLower.includes(ref) || qNoDash.includes(refNoDash))) || (deal && qLower.includes(deal));
-      })
-      .slice(0, 5)
-      .map((i) => ({
-        deal_no: i.deal_no,
-        bank_ref_no: i.bank_ref_no,
-        kind: i.kind,
-        status: i.status,
-        bank: i.bank_short,
-        counterparty: i.counterparty_name,
-        amount_inr: i.amount_inr,
-        currency: i.currency,
-        margin_inr: i.required_margin_inr,
-        start_date: i.start_date,
-        end_date: i.end_date,
-        claim_expiry_date: i.claim_expiry_date,
-        maturity_date: i.maturity_date,
-        docs_on_file: i.docs || [],
-        open_blockers: (snap.blockers || []).filter((b: any) => b.deal_no === i.deal_no && b.status !== 'RESOLVED').map((b: any) => b.why),
-        open_alerts: (snap.alerts || []).filter((a: any) => a.deal_no === i.deal_no && a.status === 'OPEN').map((a: any) => a.title),
-        commission_wasted_inr: i.commission_wasted_to_date,
-      }));
-    const asOf = await this.data.getAsOfDate();
-    const facts = {
-      as_of: asOf,
-      matched_deals: matched,
-      total_instruments: insts.length,
-      open_count: insts.filter((i) => i.status !== 'CLOSED').length,
-      overdue_count: overdue.length,
-      overdue_deals: overdue.slice(0, 12).map((i) => ({
-        bank_ref_no: i.bank_ref_no,
-        bank: i.bank_short,
-        counterparty: i.counterparty_name,
-        amount_inr: i.amount_inr,
-        margin_inr: i.required_margin_inr,
-        claim_expiry: i.claim_expiry_date,
-        commission_wasted_inr: i.commission_wasted_to_date,
-      })),
-      ready_to_close_count: ready.length,
-      ready_deals: ready.slice(0, 10).map((i) => ({ bank_ref_no: i.bank_ref_no, bank: i.bank_short, amount_inr: i.amount_inr, margin_inr: i.required_margin_inr })),
-      bank_limits: (snap.bank_limits || []).map((l: any) => ({
-        bank: l.bank_short,
-        bucket: l.limit_type,
-        sanctioned_inr: l.sanctioned_inr,
-        used_inr: l.used_inr,
-        headroom_inr: l.headroom_inr,
-        utilisation_pct: l.utilisation_pct,
-      })),
-      open_recon_breaks: (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN').slice(0, 12).map((b: any) => ({
-        bank: b.bank,
-        type: b.break_type,
-        diff_inr: b.diff_inr,
-      })),
-    };
-    const firstDeal = matched[0];
-    const isSimContext = matched.length > 0
-      ? matched.every((m) => isDealSimulated(insts.find((i) => i.deal_no === m.deal_no)))
-      : insts.length > 0 && insts.every((i) => isDealSimulated(i));
-    const aiGate = this.ai.assertAiAllowedForDeal(isSimContext, 'ask_tradevault', user.email);
-    if (!aiGate.allowed) {
-      return {
-        question: body.question,
-        answer: aiGate.reason,
-        blockedByGuard: true,
-        provider: 'guard',
-        model: 'ai-data-guard',
-        latencyMs: 0,
-        sources: [],
-        citations: [],
-      };
-    }
-    const firstDealNo = firstDeal?.deal_no;
-    const ragHits = await this.rag.search(body.question || '', { topK: 3, dealNo: firstDealNo, useEmbeddings: true, isSimulated: isSimContext, userEmail: user.email });
-    const ragBlock = ragHits.length
-      ? `Policy / Document Sources:\n${ragHits.map((h) => `[${h.source}] ${h.text}`).join('\n')}\n\n`
-      : '';
-    const historyBlock = recentHistory.length
-      ? `Recent conversation:\n${recentHistory.map((h) => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.text}`).join('\n')}\n\n`
-      : '';
-    const res = await this.ai.generate(
-      'ask_tradevault',
-      'You are Ask TradeVault, a CFO treasury assistant for an SAP TRM LC/BG Control Tower. Ground all numbers, deal details, dates, and statuses strictly in the JSON facts provided — never invent figures. Use plain-English labels (e.g. "Expiring soon" instead of EXPIRING_SOON, "Issue advice" instead of ISSUE_ADVICE). Use the recent conversation to resolve follow-ups like "this deal" or "the issue". When asked for steps to clear/resolve an issue (expiring LC/BG, overdue closure, missing docs, recon break), provide crisp practical step-by-step actions referencing the matched deal. Only say "Not in data." if asked for a specific figure or deal that is missing from the facts. Keep answers concise (3-6 bullets). Never claim to modify SAP or send bank emails.',
-      `Facts:\n${JSON.stringify(facts)}\n\n${ragBlock}${historyBlock}Question: ${body.question || ''}`,
-      user.email,
-    );
-    const allowedRefs = insts.flatMap((i) => [String(i.deal_no || ''), String(i.bank_ref_no || '')]);
-    const citationCheck = verifyCitations(res.text, allowedRefs);
-    return {
-      question: body.question,
-      answer: res.text,
-      provider: res.provider,
-      model: res.model,
-      latencyMs: res.latencyMs,
-      inputHash: res.inputHash,
-      sources: ragHits.map((h) => ({ source: h.source, docType: h.docType, dealNo: h.dealNo, score: h.score })),
-      citationsVerified: citationCheck,
-      citations: [
-        { entity: 'overdue_deals', count: overdue.length },
-        { entity: 'bank_limits', count: (snap.bank_limits || []).length },
-        { entity: 'open_recon_breaks', count: (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN').length },
-      ],
-    };
+    return this.orchestrator.run(body?.question || '', user, {
+      history: body?.history,
+      agentOverride: body?.agent,
+      conversationId: body?.conversationId,
+    });
   }
 
   @Post('agents/explain')
@@ -385,7 +313,9 @@ export class AgentsController {
     const user = await this.data.getUser(email);
     const snap = this.data.useSnapshot ? this.data.getSnapshot() : { recon_breaks: [] };
     const breaks = snap.recon_breaks || [];
-    const aiGate = this.ai.assertAiAllowedForDeal(false, 'month_end_narrative', user.email);
+    const scoped = (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
+    const isSimContext = scoped.length > 0 && scoped.every((i) => isDealSimulated(i));
+    const aiGate = this.ai.assertAiAllowedForDeal(isSimContext, 'month_end_narrative', user.email);
     if (!aiGate.allowed) {
       return { narrative: aiGate.reason, blockedByGuard: true, provider: 'guard', model: 'ai-data-guard', latencyMs: 0, summary: { total_breaks: breaks.length } };
     }
@@ -463,6 +393,11 @@ export class AgentsController {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
     const gate = normalizeGateName(body.gate || body.proposal_type || body.agent);
+    const guardrails = await this.tools.evaluateGuardrails({
+      proposal_type: body.proposal_type || gate,
+      request_amount_inr: Number(body.amount_inr || 0) || undefined,
+      approver_role: user.role,
+    });
     const proposal = {
       id: `prop-${Date.now()}`,
       gate,
@@ -473,6 +408,7 @@ export class AgentsController {
       proposal_type: body.proposal_type || gate,
       summary: body.summary || `${gate} approval awaiting review.`,
       confidence: body.confidence ?? 1.0,
+      guardrail_result: guardrails,
       status: 'PENDING',
       created_by: user.email,
       created_at: new Date().toISOString(),
@@ -494,6 +430,7 @@ export class AgentsController {
           amount_inr: proposal.amount_inr,
           created_by: user.email,
         },
+        guardrailResult: guardrails as any,
         confidence: proposal.confidence,
         status: 'PENDING',
       },
@@ -516,6 +453,9 @@ export class AgentsController {
       const snap = this.data.getSnapshot();
       const prop = (snap.agent_proposals || []).find((p: any) => String(p.id) === String(id));
       if (!prop) throw new NotFoundException('Proposal not found');
+      if (String(prop.guardrail_result?.overall || '').toUpperCase() === 'BLOCK') {
+        throw new ConflictException('Approval blocked by G1–G11 guardrails.');
+      }
       this.auth.assertMakerNotChecker(prop.created_by || '', user.email, 'approval gate');
       const amt = Number(prop.amount_inr || 0);
       if (amt > 0 && amt > doaLimit) {
@@ -525,12 +465,24 @@ export class AgentsController {
       prop.reviewed_by = user.email;
       prop.review_note = body?.note || 'Approved';
       prop.reviewed_at = new Date().toISOString();
+      // E1: Gate 1 approval moves request from REQUESTED/IN_APPROVAL -> APPROVED_CREATE_IN_SAP
+      const gateType = String(prop.gate || prop.agent || '').toUpperCase();
+      if (gateType === 'CREATION' && prop.deal_no) {
+        const reqInst = (snap.instruments || []).find((i: any) => i.deal_no === prop.deal_no);
+        if (reqInst && (reqInst.status === 'REQUESTED' || reqInst.status === 'IN_APPROVAL')) {
+          reqInst.status = 'APPROVED_CREATE_IN_SAP';
+        }
+      }
       this.data.persistSnapshot();
       await this.data.logEvent(user, 'APPROVAL_GRANTED', 'agent_proposal', id, null, { gate: prop.gate, amount_inr: amt, note: prop.review_note });
       return { ok: true, proposal: prop };
     }
     const existing = await this.data.prisma.agentProposal.findUnique({ where: { id: BigInt(id) } });
     if (!existing) throw new NotFoundException('Proposal not found');
+    const gr = (existing.guardrailResult || {}) as { overall?: string };
+    if (String(gr.overall || '').toUpperCase() === 'BLOCK') {
+      throw new ConflictException('Approval blocked by G1–G11 guardrails.');
+    }
     const payload = (existing.payload || {}) as Record<string, unknown>;
     this.auth.assertMakerNotChecker(String(payload.created_by || ''), user.email, 'approval gate');
     const amt = Number(payload.amount_inr || 0);
@@ -546,6 +498,16 @@ export class AgentsController {
         reviewedAt: new Date(),
       },
     });
+    // E1: Gate 1 approval moves request from REQUESTED/IN_APPROVAL -> APPROVED_CREATE_IN_SAP
+    if (String(existing.proposalType || existing.agent || '').toUpperCase() === 'CREATION' && existing.instrumentId) {
+      const linked = await this.data.prisma.instrument.findUnique({ where: { id: existing.instrumentId } });
+      if (linked && (linked.status === 'REQUESTED' || linked.status === 'IN_APPROVAL')) {
+        await this.data.prisma.instrument.update({
+          where: { id: linked.id },
+          data: { status: 'APPROVED_CREATE_IN_SAP' },
+        });
+      }
+    }
     await this.data.logEvent(user, 'APPROVAL_GRANTED', 'agent_proposal', id, { status: existing.status }, { status: 'APPROVED', note: body?.note || 'Approved' });
     return serializeJson({ ok: true, id, status: 'APPROVED', proposal: updated });
   }

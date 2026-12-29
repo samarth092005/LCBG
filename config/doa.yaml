@@ -1,0 +1,27 @@
+# TradeVault Delegation of Authority (DoA) Config (B3)
+# Strictly uses the 3 portal roles: MAKER, APPROVER, VIEWER.
+# Thresholds are in INR. Amounts above the highest band escalate to BOARD_REQUIRED (R13 fails if no approver band covers).
+
+bands:
+  BG:
+    - max_amount_inr: 100000000   # Up to Rs 10 cr
+      tier: APPROVER_L1
+      approver_role: APPROVER
+    - max_amount_inr: 500000000   # Up to Rs 50 cr
+      tier: APPROVER_L2
+      approver_role: APPROVER
+    - max_amount_inr: null        # Above Rs 50 cr -> escalation required
+      tier: BOARD_ESCALATION
+      approver_role: APPROVER
+      requires_escalation: true
+  LC:
+    - max_amount_inr: 150000000   # Up to Rs 15 cr
+      tier: APPROVER_L1
+      approver_role: APPROVER
+    - max_amount_inr: 500000000   # Up to Rs 50 cr
+      tier: APPROVER_L2
+      approver_role: APPROVER
+    - max_amount_inr: null        # Above Rs 50 cr -> escalation required
+      tier: BOARD_ESCALATION
+      approver_role: APPROVER
+      requires_escalation: true

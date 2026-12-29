@@ -1,39 +1,124 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { ArrowRight } from '@carbon/icons-react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ArrowRight, Checkmark, Copy, Email, Warning } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 
+type QueueTab = 'alerts' | 'blockers' | 'approvals';
+
+const VALID_TABS: QueueTab[] = ['alerts', 'blockers', 'approvals'];
+
+const DECISION_LABELS: Record<string, string> = {
+  RELEASE: 'Release / Cancel',
+  EXTEND: 'Extend validity',
+  NON_RENEWAL: 'Send non-renewal notice',
+  PAY: 'Pay / Settle',
+  HOLD: 'Hold / Escalate',
+};
+
+function decisionOptionsForRule(ruleId?: string): { value: string; label: string }[] {
+  if (ruleId === 'A15') {
+    return [
+      { value: 'NON_RENEWAL', label: DECISION_LABELS.NON_RENEWAL },
+      { value: 'EXTEND', label: 'Allow auto-renewal' },
+      { value: 'HOLD', label: DECISION_LABELS.HOLD },
+    ];
+  }
+  if (ruleId === 'A7') {
+    return [
+      { value: 'EXTEND', label: DECISION_LABELS.EXTEND },
+      { value: 'PAY', label: DECISION_LABELS.PAY },
+      { value: 'HOLD', label: DECISION_LABELS.HOLD },
+    ];
+  }
+  if (['A1', 'A2', 'A3', 'A4', 'A5', 'A6'].includes(ruleId || '')) {
+    return [
+      { value: 'RELEASE', label: DECISION_LABELS.RELEASE },
+      { value: 'EXTEND', label: DECISION_LABELS.EXTEND },
+      { value: 'HOLD', label: DECISION_LABELS.HOLD },
+    ];
+  }
+  return [
+    { value: 'RELEASE', label: DECISION_LABELS.RELEASE },
+    { value: 'EXTEND', label: DECISION_LABELS.EXTEND },
+    { value: 'NON_RENEWAL', label: DECISION_LABELS.NON_RENEWAL },
+    { value: 'PAY', label: DECISION_LABELS.PAY },
+    { value: 'HOLD', label: DECISION_LABELS.HOLD },
+  ];
+}
+
 export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<'alerts' | 'blockers' | 'timers'>('alerts');
+  const [sp, setSp] = useSearchParams();
+  const urlTab = sp.get('tab') as QueueTab | null;
+  const tab: QueueTab = urlTab && VALID_TABS.includes(urlTab) ? urlTab : 'alerts';
+  const setTab = (next: QueueTab) => setSp(next === 'alerts' ? {} : { tab: next });
+
+  // Data
   const [rows, setRows] = useState<any[]>([]);
   const [blockers, setBlockers] = useState<any[]>([]);
-  const [timers, setTimers] = useState<any[]>([]);
+  const [proposals, setProposals] = useState<any[]>([]);
+
+  // Alert filters
   const [group, setGroup] = useState<'all' | 'overdue' | 'week' | 'decisions' | 'data'>('all');
   const [sev, setSev] = useState('ALL');
   const [scope, setScope] = useState<'ALL' | 'INSTRUMENT' | 'BANK'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'OPEN' | 'ALL'>('OPEN');
   const [q, setQ] = useState('');
+
+  // Approval filters
+  const [approvalFilter, setApprovalFilter] = useState<'PENDING' | 'ALL'>('PENDING');
+
+  // Decide modal
   const [selected, setSelected] = useState<any>(null);
   const [decision, setDecision] = useState('RELEASE');
   const [note, setNote] = useState('');
+  const [extendMonths, setExtendMonths] = useState('6');
+  const [createGate, setCreateGate] = useState(true);
+  const [lastDecisionLink, setLastDecisionLink] = useState<{ dealNo: string; text: string } | null>(null);
+
+  // Blocker actions
+  const [blockerFilter, setBlockerFilter] = useState<'OPEN' | 'SAP_FLAGGED' | 'RESOLVED' | 'ALL'>('OPEN');
+  const [chaseDraft, setChaseDraft] = useState<{ blockerId: string; dealNo: string; text: string } | null>(null);
+  const [resolveTarget, setResolveTarget] = useState<any>(null);
+  const [resolveNote, setResolveNote] = useState('');
+
+  // Approvals form
+  const [propGate, setPropGate] = useState('CREATION');
+  const [propSummary, setPropSummary] = useState('');
+
+  const [busy, setBusy] = useState(false);
 
   const load = () => {
     apiFetch('/alerts', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
     apiFetch('/blockers', user.email).then((d) => setBlockers(d.rows || [])).catch(() => {});
-    apiFetch('/timers', user.email).then((d) => setTimers(d.rows || [])).catch(() => {});
+    apiFetch('/agents/proposals', user.email).then((d) => setProposals(d.rows || [])).catch(() => {});
   };
   useEffect(() => { load(); }, [user.email]);
 
-  const byStatus = statusFilter === 'ALL' ? rows : rows.filter((a) => a.status === 'OPEN');
+  const openAlerts = rows.filter((a) => a.status === 'OPEN');
+  const openBlockers = blockers.filter((b) => b.status !== 'RESOLVED');
+  const sapFlaggedBlockers = blockers.filter((b) => b.status === 'SAP_FLAGGED');
+  const resolvedBlockers = blockers.filter((b) => b.status === 'RESOLVED');
+  const shownBlockers =
+    blockerFilter === 'OPEN'
+      ? openBlockers
+      : blockerFilter === 'SAP_FLAGGED'
+        ? sapFlaggedBlockers
+        : blockerFilter === 'RESOLVED'
+          ? resolvedBlockers
+          : blockers;
+  const pendingApprovals = proposals.filter((p) => p.status === 'PENDING');
+  const shownApprovals = approvalFilter === 'PENDING' ? pendingApprovals : proposals;
+
+  const byStatus = statusFilter === 'ALL' ? rows : openAlerts;
   const bySev = sev === 'ALL' ? byStatus : byStatus.filter((a) => a.severity === sev);
   const isBankAlert = (a: any) => !a.deal_no || ['A10', 'A23', 'A24'].includes(a.rule_id);
   const byScope = scope === 'ALL' ? bySev : scope === 'BANK' ? bySev.filter(isBankAlert) : bySev.filter((a) => !isBankAlert(a));
-  const shown = byScope.filter((a) => {
+  const shownAlerts = byScope.filter((a) => {
     if (q.trim()) {
       const ql = q.trim().toLowerCase();
-      if (!`${a.title || ''} ${a.rule_id || ''} ${a.deal_no || ''} ${a.recommended_action || ''}`.toLowerCase().includes(ql)) return false;
+      if (!`${a.title || ''} ${a.rule_id || ''} ${a.deal_no || ''} ${a.recommended_action || ''} ${a.decision || ''} ${a.decision_note || ''}`.toLowerCase().includes(ql)) return false;
     }
     if (group === 'all') return true;
     const t = `${a.title || ''} ${a.rule_id || ''}`.toLowerCase();
@@ -44,7 +129,150 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
     return true;
   });
 
-  const openBlockers = blockers.filter((b) => b.status !== 'RESOLVED');
+  const openDecideModal = (alert: any) => {
+    const opts = decisionOptionsForRule(alert.rule_id);
+    setSelected(alert);
+    setDecision(alert.decision || opts[0].value);
+    setNote(alert.decision_note || '');
+  };
+
+  const requiresNote = decision === 'HOLD' || decision === 'NON_RENEWAL';
+
+  const saveDecision = async () => {
+    if (!selected) return;
+    if (requiresNote && !note.trim()) {
+      onToast('Please add a short reason note for Hold / Non-renewal.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await apiFetch(`/alerts/${selected.id}/decision`, user.email, {
+        method: 'POST',
+        body: JSON.stringify({ decision, note: note.trim() || `Decision: ${decision}` }),
+      });
+      const dealNo = selected.deal_no;
+      const amtInr = Number(selected.amount_inr || 0);
+      const extMonthsNum = Number(extendMonths || 6);
+      const estExtCost = Math.round(amtInr * 0.015 * (extMonthsNum / 12) * 1.18);
+
+      // E2: Auto-create Gate 2-5 approval proposals when triggered from decisions
+      if (createGate && dealNo) {
+        const autoGate =
+          decision === 'EXTEND' && ['A1', 'A2', 'A3', 'A7', 'A15'].includes(selected.rule_id || '')
+            ? 'AMENDMENT'
+            : decision === 'PAY' && selected.rule_id === 'A7'
+              ? 'INVOCATION'
+              : null;
+        if (autoGate) {
+          await apiFetch('/agents/proposals', user.email, {
+            method: 'POST',
+            body: JSON.stringify({
+              agent: autoGate,
+              deal_no: dealNo,
+              amount_inr: amtInr || undefined,
+              summary:
+                autoGate === 'AMENDMENT'
+                  ? `Extend ${dealNo} by ${extMonthsNum}m (est. comm+GST Rs ${estExtCost.toLocaleString('en-IN')}). ${note.trim()}`
+                  : `Invocation decision (PAY) for ${dealNo}. ${note.trim()}`,
+              confidence: 1.0,
+            }),
+          }).catch(() => {});
+        }
+      }
+
+      if (dealNo) {
+        const hint =
+          decision === 'RELEASE'
+            ? `Saved RELEASE for ${dealNo}. Open the deal to download bank cancellation draft.`
+            : decision === 'EXTEND'
+              ? `Saved EXTEND for ${dealNo}${createGate ? ' and submitted AMENDMENT approval gate' : ''}.`
+              : decision === 'PAY'
+                ? `Saved PAY for ${dealNo}${createGate && selected.rule_id === 'A7' ? ' and submitted INVOCATION approval gate' : ''}.`
+                : decision === 'NON_RENEWAL'
+                  ? `Saved NON_RENEWAL for ${dealNo}. Engine will suppress auto-renewal alerts.`
+                  : `Saved HOLD for ${dealNo}.`;
+        setLastDecisionLink({ dealNo, text: hint });
+      }
+      setSelected(null);
+      setNote('');
+      onToast(`Decision (${decision}) saved.`);
+      load();
+    } catch (e: unknown) {
+      onToast(`Failed: ${e instanceof Error ? e.message : 'Could not save decision'}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resolveBlocker = async (id: string, fixType: string, customNote: string) => {
+    setBusy(true);
+    try {
+      await apiFetch(`/blockers/${encodeURIComponent(id)}/resolve`, user.email, {
+        method: 'POST',
+        body: JSON.stringify({ fix_type: fixType, note: customNote }),
+      });
+      onToast(`Blocker updated (${fixType}).`);
+      setChaseDraft(null);
+      setResolveTarget(null);
+      setResolveNote('');
+      load();
+    } catch (e: unknown) {
+      onToast(e instanceof Error ? e.message : 'Failed to resolve blocker');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openChaseDraft = async (blocker: any) => {
+    setBusy(true);
+    try {
+      const res = await apiFetch('/agents/closure-chase', user.email, {
+        method: 'POST',
+        body: JSON.stringify({ deal_no: blocker.deal_no }),
+      });
+      setChaseDraft({ blockerId: String(blocker.id), dealNo: blocker.deal_no, text: res.draft || 'Draft ready.' });
+    } catch (e: unknown) {
+      onToast(e instanceof Error ? e.message : 'Could not draft chase letter');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const createProposal = async () => {
+    if (!propSummary.trim()) return;
+    setBusy(true);
+    try {
+      await apiFetch('/agents/proposals', user.email, {
+        method: 'POST',
+        body: JSON.stringify({ agent: propGate, summary: propSummary.trim(), confidence: 1.0 }),
+      });
+      setPropSummary('');
+      onToast('Approval proposal submitted.');
+      load();
+    } catch (e: unknown) {
+      onToast(e instanceof Error ? e.message : 'Failed to create proposal');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleApproval = async (id: string, action: 'approve' | 'reject') => {
+    setBusy(true);
+    try {
+      await apiFetch(`/agents/proposals/${encodeURIComponent(id)}/${action}`, user.email, {
+        method: 'POST',
+        body: JSON.stringify({ note: action === 'approve' ? 'Approved via Action Queue' : 'Returned via Action Queue' }),
+      });
+      onToast(action === 'approve' ? 'Approved.' : 'Returned for changes.');
+      load();
+    } catch (e: unknown) {
+      onToast(e instanceof Error ? e.message : 'Approval action failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const ruleOptions = selected ? decisionOptionsForRule(selected.rule_id) : [];
 
   return (
     <div>
@@ -52,32 +280,65 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
         <div>
           <h1 className="page-h1">Action Queue</h1>
           <p className="page-sub">
-            {rows.filter((a) => a.status === 'OPEN').length} open alerts · {openBlockers.length} blockers · {timers.length} tracked deadlines
+            {openAlerts.length} open alerts · {openBlockers.length} blockers · {pendingApprovals.length} pending approvals
           </p>
         </div>
       </div>
 
-      {/* Single clean tab row (zero nested tabs) */}
+      {/* Single unified tab row */}
       <div className="subtabs">
         <button type="button" className={`subtab ${tab === 'alerts' ? 'active' : ''}`} onClick={() => setTab('alerts')}>
-          Alerts ({rows.filter((a) => a.status === 'OPEN').length})
+          Alerts ({openAlerts.length})
         </button>
         <button type="button" className={`subtab ${tab === 'blockers' ? 'active' : ''}`} onClick={() => setTab('blockers')}>
           Blockers ({openBlockers.length})
         </button>
-        {timers.length > 0 && (
-          <button type="button" className={`subtab ${tab === 'timers' ? 'active' : ''}`} onClick={() => setTab('timers')}>
-            Deadlines ({timers.length})
-          </button>
-        )}
+        <button type="button" className={`subtab ${tab === 'approvals' ? 'active' : ''}`} onClick={() => setTab('approvals')}>
+          Approvals ({pendingApprovals.length})
+        </button>
       </div>
 
       {tab === 'alerts' && (
         <>
+          {lastDecisionLink && (
+            <div
+              className="card"
+              style={{
+                padding: '0.65rem 0.9rem',
+                marginBottom: '0.75rem',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '0.75rem',
+                background: 'var(--m-emerald-soft)',
+                color: '#047857',
+                fontSize: 13,
+              }}
+            >
+              <span>{lastDecisionLink.text}</span>
+              <div style={{ display: 'flex', gap: '0.4rem' }}>
+                <button
+                  type="button"
+                  className="m-btn m-btn-soft m-btn-sm"
+                  onClick={() => navigate(`/cases/${lastDecisionLink.dealNo}`)}
+                >
+                  Open deal <ArrowRight size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="m-btn m-btn-ghost m-btn-sm"
+                  onClick={() => setLastDecisionLink(null)}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+
           <div className="card" style={{ padding: '0.7rem 0.9rem', marginBottom: '0.75rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
             <input
               className="m-input"
-              placeholder="Search deal, rule, or alert…"
+              placeholder="Search deal, rule, alert, or decision note…"
               value={q}
               onChange={(e) => setQ(e.target.value)}
               style={{ flex: 1, minWidth: 180 }}
@@ -102,18 +363,28 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
             </select>
             <select className="m-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as any)} style={{ width: 'auto' }}>
               <option value="OPEN">Open only</option>
-              <option value="ALL">Include closed</option>
+              <option value="ALL">Include actioned</option>
             </select>
           </div>
 
           <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
             <div className="m-table-wrap">
               <table className="m-table">
-                <thead><tr><th>Rule</th><th>Severity</th><th>Title</th><th>Recommended action</th><th>Status</th><th /></tr></thead>
+                <thead>
+                  <tr>
+                    <th>Rule</th>
+                    <th>Severity</th>
+                    <th>Title</th>
+                    <th>Recommended action</th>
+                    <th>Status</th>
+                    {statusFilter === 'ALL' && <th>Decision &amp; Note</th>}
+                    <th />
+                  </tr>
+                </thead>
                 <tbody>
-                  {shown.length === 0 ? (
-                    <tr><td colSpan={6} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--m-muted)' }}>No alerts match this filter.</td></tr>
-                  ) : shown.map((a) => (
+                  {shownAlerts.length === 0 ? (
+                    <tr><td colSpan={statusFilter === 'ALL' ? 7 : 6} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--m-muted)' }}>No alerts match this filter.</td></tr>
+                  ) : shownAlerts.map((a) => (
                     <tr key={a.id}>
                       <td className="mono">{a.rule_id}</td>
                       <td>
@@ -134,8 +405,20 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                       </td>
                       <td style={{ fontSize: 12, color: 'var(--m-muted)' }}>{a.recommended_action}</td>
                       <td className="mono" style={{ fontSize: 11.5 }}>{a.status}</td>
+                      {statusFilter === 'ALL' && (
+                        <td style={{ fontSize: 12, maxWidth: 240 }}>
+                          {a.decision ? (
+                            <div>
+                              <span className="pill" style={{ background: 'var(--m-surface-muted)', fontSize: 11, marginRight: 6 }}>{a.decision}</span>
+                              {a.decision_note && <div style={{ color: 'var(--m-muted)', marginTop: 3 }}>{a.decision_note}</div>}
+                            </div>
+                          ) : <span style={{ color: 'var(--m-subtle)' }}>—</span>}
+                        </td>
+                      )}
                       <td style={{ textAlign: 'right' }}>
-                        <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setSelected(a)}>Decide</button>
+                        <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => openDecideModal(a)}>
+                          {a.decision ? 'Edit' : 'Decide'}
+                        </button>
                       </td>
                     </tr>
                   ))}
@@ -147,59 +430,158 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
       )}
 
       {tab === 'blockers' && (
-        <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
-          <div className="m-table-wrap">
-            <table className="m-table">
-              <thead><tr><th>Deal</th><th>Rule</th><th>Why blocked</th><th>Owner</th><th>Severity</th><th /></tr></thead>
-              <tbody>
-                {openBlockers.length === 0 ? (
-                  <tr><td colSpan={6} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--m-muted)' }}>No open blockers right now.</td></tr>
-                ) : openBlockers.map((b) => (
-                  <tr key={b.id}>
-                    <td className="mono" style={{ fontWeight: 600 }}>{b.deal_no}</td>
-                    <td className="mono">{b.rule_id}</td>
-                    <td>{b.why}</td>
-                    <td className="mono" style={{ fontSize: 11.5 }}>{b.whose_move}</td>
-                    <td><span className="pill" style={{ background: b.severity === 'CRITICAL' ? 'var(--m-rose-soft)' : 'var(--m-amber-soft, #fef3c7)', color: b.severity === 'CRITICAL' ? 'var(--m-rose)' : '#b45309' }}>{b.severity}</span></td>
-                    <td style={{ textAlign: 'right', display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                      <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate(`/cases/${b.deal_no}`)}>
-                        Open <ArrowRight size={12} />
-                      </button>
-                      <button
-                        type="button"
-                        className="m-btn m-btn-soft m-btn-sm"
-                        onClick={() => apiFetch(`/blockers/${b.id}/resolve`, user.email, { method: 'POST', body: JSON.stringify({ note: 'Resolved from Action Queue' }) }).then(() => { onToast('Blocker resolved.'); load(); }).catch((e) => onToast(e.message))}
-                      >
-                        Resolve
-                      </button>
-                    </td>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+          <div className="chips" style={{ marginBottom: 0 }}>
+            <button type="button" className={`chip ${blockerFilter === 'OPEN' ? 'active' : ''}`} onClick={() => setBlockerFilter('OPEN')}>
+              Open ({openBlockers.length})
+            </button>
+            <button type="button" className={`chip ${blockerFilter === 'SAP_FLAGGED' ? 'active' : ''}`} onClick={() => setBlockerFilter('SAP_FLAGGED')}>
+              SAP Flagged ({sapFlaggedBlockers.length})
+            </button>
+            <button type="button" className={`chip ${blockerFilter === 'RESOLVED' ? 'active' : ''}`} onClick={() => setBlockerFilter('RESOLVED')}>
+              Resolved / Done ({resolvedBlockers.length})
+            </button>
+            <button type="button" className={`chip ${blockerFilter === 'ALL' ? 'active' : ''}`} onClick={() => setBlockerFilter('ALL')}>
+              All ({blockers.length})
+            </button>
+          </div>
+          <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+            <div className="m-table-wrap">
+              <table className="m-table">
+                <thead>
+                  <tr>
+                    <th>Deal</th>
+                    <th>Rule</th>
+                    <th>Severity</th>
+                    <th>Why blocked</th>
+                    <th>Status</th>
+                    {blockerFilter !== 'OPEN' && <th>Resolution &amp; Note</th>}
+                    <th />
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {shownBlockers.length === 0 ? (
+                    <tr><td colSpan={blockerFilter !== 'OPEN' ? 7 : 6} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--m-muted)' }}>No blockers match this filter.</td></tr>
+                  ) : shownBlockers.map((b) => (
+                    <tr key={b.id}>
+                      <td className="mono" style={{ fontWeight: 600 }}>
+                        <button type="button" className="m-btn m-btn-ghost m-btn-sm" style={{ padding: 0 }} onClick={() => navigate(`/cases/${b.deal_no}`)}>
+                          {b.deal_no}
+                        </button>
+                      </td>
+                      <td className="mono">{b.rule_id || '—'}</td>
+                      <td>
+                        <span className="pill" style={{ background: b.severity === 'CRITICAL' ? 'var(--m-rose-soft)' : 'var(--m-amber-soft, #fef3c7)', color: b.severity === 'CRITICAL' ? 'var(--m-rose)' : '#b45309' }}>
+                          {b.severity || 'HIGH'}
+                        </span>
+                      </td>
+                      <td style={{ fontSize: 13 }}>{b.why}</td>
+                      <td>
+                        <span
+                          className="pill"
+                          style={{
+                            background: b.status === 'RESOLVED' ? 'var(--m-emerald-soft)' : b.status === 'SAP_FLAGGED' ? 'var(--m-amber-soft, #fef3c7)' : 'var(--m-surface-muted)',
+                            color: b.status === 'RESOLVED' ? '#047857' : b.status === 'SAP_FLAGGED' ? '#b45309' : 'var(--m-muted)',
+                            fontSize: 11,
+                          }}
+                        >
+                          {b.status || 'OPEN'}
+                        </span>
+                      </td>
+                      {blockerFilter !== 'OPEN' && (
+                        <td style={{ fontSize: 12, maxWidth: 240 }}>
+                          {b.fix_type_used || b.resolved_note ? (
+                            <div>
+                              {b.fix_type_used && <span className="pill" style={{ background: 'var(--m-surface-muted)', fontSize: 10.5, marginRight: 6 }}>{b.fix_type_used}</span>}
+                              {b.resolved_note && <div style={{ color: 'var(--m-muted)', marginTop: 3 }}>{b.resolved_note}</div>}
+                              {b.resolved_by && <div style={{ color: 'var(--m-subtle)', fontSize: 11, marginTop: 2 }}>{b.resolved_by}</div>}
+                            </div>
+                          ) : <span style={{ color: 'var(--m-subtle)' }}>—</span>}
+                        </td>
+                      )}
+                      <td>
+                        {b.status === 'RESOLVED' ? (
+                          <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate(`/cases/${b.deal_no}`)}>
+                            Open <ArrowRight size={12} />
+                          </button>
+                        ) : (
+                          <div style={{ display: 'flex', gap: '0.35rem', justifyContent: 'flex-end', flexWrap: 'wrap' }}>
+                            <button type="button" className="m-btn m-btn-soft m-btn-sm" disabled={busy} onClick={() => openChaseDraft(b)}>
+                              <Email size={13} /> Draft chase
+                            </button>
+                            <button type="button" className="m-btn m-btn-ghost m-btn-sm" disabled={busy} onClick={() => { setResolveTarget(b); setResolveNote(''); }}>
+                              <Checkmark size={13} /> Resolve
+                            </button>
+                            <button type="button" className="m-btn m-btn-ghost m-btn-sm" disabled={busy} onClick={() => resolveBlocker(b.id, 'FLAG_SAP', 'Flagged for SAP correction')}>
+                              <Warning size={13} /> Flag SAP
+                            </button>
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
 
-      {tab === 'timers' && (
-        <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
-          <div className="m-table-wrap">
-            <table className="m-table">
-              <thead><tr><th>Timer</th><th>Deal</th><th>Bank</th><th>Rule Pack</th><th>Due Date</th><th>Basis</th><th>State</th></tr></thead>
-              <tbody>
-                {timers.slice(0, 120).map((t, idx) => (
-                  <tr key={`${t.instrument_id}-${t.code}-${idx}`}>
-                    <td className="mono" style={{ fontWeight: 700 }}>{t.code}</td>
-                    <td className="mono">{t.deal_no}</td>
-                    <td>{t.bank_short}</td>
-                    <td className="mono" style={{ fontSize: 11 }}>{t.rule_pack}</td>
-                    <td className="mono">{t.due_date || '—'}</td>
-                    <td style={{ fontSize: 12, color: 'var(--m-muted)' }}>{t.basis_text}</td>
-                    <td><span className="pill" style={{ background: t.state === 'OVERDUE' ? 'var(--m-rose-soft)' : t.state === 'DUE_SOON' ? 'var(--m-amber-soft, #fef3c7)' : t.state === 'MET' ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: t.state === 'OVERDUE' ? 'var(--m-rose)' : t.state === 'DUE_SOON' ? '#b45309' : t.state === 'MET' ? '#047857' : 'var(--m-muted)' }}>{t.state}</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      {tab === 'approvals' && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+          {user.role !== 'VIEWER' && (
+            <div className="card" style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', padding: '0.8rem 1rem' }}>
+              <select className="m-select" style={{ width: 200 }} value={propGate} onChange={(e) => setPropGate(e.target.value)}>
+                <option value="CREATION">Gate 1: Creation</option>
+                <option value="AMENDMENT">Gate 2: Increase / Extension</option>
+                <option value="WAIVER">Gate 3: Discrepancy Waiver</option>
+                <option value="INVOCATION">Gate 4: Invocation</option>
+                <option value="CLOSURE_NO_ORIGINAL">Gate 5: Closure w/o Original</option>
+              </select>
+              <input className="m-input" style={{ flex: 1, minWidth: 200 }} placeholder="Proposal summary (deal ref, amount, reason)…" value={propSummary} onChange={(e) => setPropSummary(e.target.value)} />
+              <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={busy || !propSummary.trim()} onClick={createProposal}>
+                Submit for Approval
+              </button>
+            </div>
+          )}
+          <div className="chips" style={{ marginBottom: 0 }}>
+            <button type="button" className={`chip ${approvalFilter === 'PENDING' ? 'active' : ''}`} onClick={() => setApprovalFilter('PENDING')}>
+              Pending ({pendingApprovals.length})
+            </button>
+            <button type="button" className={`chip ${approvalFilter === 'ALL' ? 'active' : ''}`} onClick={() => setApprovalFilter('ALL')}>
+              All / History ({proposals.length})
+            </button>
+          </div>
+          <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+            <div className="m-table-wrap">
+              <table className="m-table">
+                <thead>
+                  <tr><th>Gate / Source</th><th>Summary</th><th>Confidence</th><th>Status</th><th>Decision</th></tr>
+                </thead>
+                <tbody>
+                  {shownApprovals.length === 0 ? (
+                    <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--m-muted)', padding: '1.5rem' }}>{approvalFilter === 'PENDING' ? 'No pending approvals right now.' : 'No approval history yet.'}</td></tr>
+                  ) : shownApprovals.map((p) => (
+                    <tr key={p.id}>
+                      <td className="mono">{p.agent || 'APPROVAL'}</td>
+                      <td>{p.summary}</td>
+                      <td className="mono">{p.confidence != null ? `${Math.round(p.confidence * 100)}%` : '—'}</td>
+                      <td><span className="pill" style={{ background: 'var(--m-surface-muted)' }}>{p.status}</span></td>
+                      <td>
+                        {p.status === 'PENDING' ? (
+                          <div style={{ display: 'flex', gap: '0.35rem' }}>
+                            <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={busy} onClick={() => handleApproval(p.id, 'approve')}>Approve</button>
+                            <button type="button" className="m-btn m-btn-ghost m-btn-sm" disabled={busy} onClick={() => handleApproval(p.id, 'reject')}>Return</button>
+                          </div>
+                        ) : (
+                          <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>{p.reviewed_by || 'Reviewed'}</span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}
@@ -208,24 +590,128 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
         <div className="modal-center" onClick={() => setSelected(null)}>
           <div className="modal-box" onClick={(e) => e.stopPropagation()}>
             <h3 style={{ margin: '0 0 0.35rem 0' }}>{selected.title}</h3>
-            <p className="card-sub" style={{ marginBottom: '1rem' }}>{selected.recommended_action}</p>
+            <p className="card-sub" style={{ marginBottom: '0.9rem' }}>
+              <span className="mono" style={{ marginRight: 6 }}>{selected.rule_id}</span>
+              {selected.recommended_action}
+            </p>
             <label className="m-label">Decision</label>
             <select className="m-select" style={{ marginBottom: '0.75rem' }} value={decision} onChange={(e) => setDecision(e.target.value)}>
-              <option value="RELEASE">Release / Cancel</option>
-              <option value="EXTEND">Extend validity</option>
-              <option value="PAY">Pay / Settle</option>
-              <option value="HOLD">Hold / Escalate</option>
+              {ruleOptions.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
             </select>
-            <label className="m-label">Decision note</label>
-            <textarea className="m-textarea" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
+            {/* C5: Cost comparison preview for Extend vs Release */}
+            {selected.amount_inr > 0 && ['A1', 'A2', 'A3', 'A7', 'A15'].includes(selected.rule_id || '') && (
+              <div style={{ background: 'var(--m-surface-muted)', borderRadius: 10, padding: '0.7rem 0.85rem', marginBottom: '0.75rem', fontSize: 12.5 }}>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>Cost Comparison (est., incl. 18% GST)</div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                  <span>
+                    <strong>Extend</strong> by{' '}
+                    <select className="m-select" style={{ width: 'auto', padding: '0.15rem 0.35rem', fontSize: 12, display: 'inline-block' }} value={extendMonths} onChange={(e) => setExtendMonths(e.target.value)}>
+                      <option value="3">3 mo</option>
+                      <option value="6">6 mo</option>
+                      <option value="12">12 mo</option>
+                    </select>
+                  </span>
+                  <span className="mono" style={{ fontWeight: 600 }}>
+                    ₹{Math.round(Number(selected.amount_inr) * 0.015 * (Number(extendMonths || 6) / 12) * 1.18).toLocaleString('en-IN')}
+                  </span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', color: '#047857' }}>
+                  <span><strong>Release / Cancel</strong> (stops commission)</span>
+                  <span className="mono">₹0 extra</span>
+                </div>
+                {(decision === 'EXTEND' || (decision === 'PAY' && selected.rule_id === 'A7')) && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 8, fontSize: 12, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={createGate} onChange={(e) => setCreateGate(e.target.checked)} />
+                    Auto-submit {decision === 'EXTEND' ? 'Gate 2 (AMENDMENT)' : 'Gate 4 (INVOCATION)'} approval proposal
+                  </label>
+                )}
+              </div>
+            )}
+            <label className="m-label">
+              Decision note {requiresNote ? <span style={{ color: 'var(--m-rose)' }}>*</span> : '(optional)'}
+            </label>
+            <textarea
+              className="m-textarea"
+              rows={3}
+              placeholder={
+                decision === 'HOLD'
+                  ? 'Why are we holding / who needs to approve?'
+                  : decision === 'NON_RENEWAL'
+                    ? 'Non-renewal notice reference or bank communication date…'
+                    : 'Context for audit trail…'
+              }
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
               <button type="button" className="m-btn m-btn-ghost" onClick={() => setSelected(null)}>Cancel</button>
+              <button type="button" className="m-btn m-btn-primary" disabled={busy} onClick={saveDecision}>
+                Save decision
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {chaseDraft && (
+        <div className="modal-center" onClick={() => setChaseDraft(null)}>
+          <div className="modal-box" style={{ maxWidth: 640, width: '94vw' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', gap: '0.5rem' }}>
+              <h3 style={{ margin: 0 }}>Draft Chase Letter · {chaseDraft.dealNo}</h3>
+              <span className="pill" style={{ background: 'var(--m-surface-muted)', fontSize: 11 }}>Draft only · Never auto-sent</span>
+            </div>
+            <textarea
+              className="m-textarea"
+              rows={8}
+              value={chaseDraft.text}
+              onChange={(e) => setChaseDraft({ ...chaseDraft, text: e.target.value })}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                className="m-btn m-btn-soft"
+                onClick={() => { navigator.clipboard?.writeText(chaseDraft.text); onToast('Draft copied to clipboard.'); }}
+              >
+                <Copy size={13} /> Copy text
+              </button>
               <button
                 type="button"
                 className="m-btn m-btn-primary"
-                onClick={() => apiFetch(`/alerts/${selected.id}/decision`, user.email, { method: 'POST', body: JSON.stringify({ decision, note: note || `Decision: ${decision}` }) }).then(() => { setSelected(null); setNote(''); onToast(`Decision (${decision}) saved.`); load(); }).catch((e) => onToast(`Failed: ${e.message}`))}
+                disabled={busy}
+                onClick={() => resolveBlocker(chaseDraft.blockerId, 'CHASE', 'Chase letter drafted & marked sent by user')}
               >
-                Save decision
+                <Checkmark size={13} /> Mark sent by me
+              </button>
+              <button type="button" className="m-btn m-btn-ghost" onClick={() => setChaseDraft(null)}>
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {resolveTarget && (
+        <div className="modal-center" onClick={() => setResolveTarget(null)}>
+          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 0.35rem 0' }}>Resolve Blocker · {resolveTarget.deal_no}</h3>
+            <p className="card-sub" style={{ marginBottom: '0.9rem' }}>{resolveTarget.why}</p>
+            <label className="m-label">Resolution note</label>
+            <textarea
+              className="m-textarea"
+              rows={3}
+              placeholder="What was done to clear this blocker?"
+              value={resolveNote}
+              onChange={(e) => setResolveNote(e.target.value)}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
+              <button type="button" className="m-btn m-btn-ghost" onClick={() => setResolveTarget(null)}>Cancel</button>
+              <button
+                type="button"
+                className="m-btn m-btn-primary"
+                disabled={busy}
+                onClick={() => resolveBlocker(resolveTarget.id, 'CONFIRM', resolveNote.trim() || 'Resolved via Action Queue')}
+              >
+                Confirm resolved
               </button>
             </div>
           </div>

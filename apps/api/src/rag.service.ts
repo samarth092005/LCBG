@@ -4,6 +4,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { AiService } from './ai.service';
 import { getRepoRoot } from './common/python-runner';
+import { PrismaService } from './prisma.service';
 
 export interface RagChunk {
   id: string;
@@ -66,7 +67,30 @@ export class RagService {
   private chunks: RagChunk[] = [];
   private loaded = false;
 
-  constructor(private readonly ai: AiService) {}
+  private pgvectorChecked = false;
+  private pgvectorAvailable = false;
+
+  constructor(
+    private readonly ai: AiService,
+    private readonly prisma?: PrismaService,
+  ) {}
+
+  private async hasPgvector(): Promise<boolean> {
+    if (!this.prisma?.isConnected) return false;
+    if (this.pgvectorChecked) return this.pgvectorAvailable;
+    this.pgvectorChecked = true;
+    try {
+      const rows = await this.prisma.$queryRaw<Array<{ exists: boolean }>>`
+        SELECT EXISTS (
+          SELECT 1 FROM information_schema.tables WHERE table_name = 'document_chunks'
+        ) AS exists
+      `;
+      this.pgvectorAvailable = Boolean(rows?.[0]?.exists);
+    } catch {
+      this.pgvectorAvailable = false;
+    }
+    return this.pgvectorAvailable;
+  }
 
   private getIndexPath(): string {
     return path.join(getRepoRoot(), 'data', 'rag', 'index.json');
@@ -176,6 +200,8 @@ export class RagService {
       totalChunks: this.chunks.length,
       embeddedChunks: embeddedCount,
       byType,
+      backend: this.pgvectorAvailable ? 'pgvector' : 'json-local',
+      pgvectorActive: this.pgvectorAvailable,
       indexPath: 'data/rag/index.json',
       pgvectorSchema: 'infra/db/rag_pgvector.sql',
     };
@@ -204,6 +230,37 @@ export class RagService {
         ? (await this.ai.embed(txt, { isSimulated: input.isSimulated, userEmail: input.userEmail })) || undefined
         : undefined;
       this.chunks.push({ id, source: input.source, docType, dealNo: input.dealNo, text: txt, embedding, createdAt: now });
+      if (await this.hasPgvector()) {
+        try {
+          if (embedding?.length) {
+            const vecLiteral = `[${embedding.join(',')}]`;
+            await this.prisma!.$executeRawUnsafe(
+              `INSERT INTO document_chunks (id, source, doc_type, deal_no, content, embedding)
+               VALUES ($1, $2, $3, $4, $5, $6::vector)
+               ON CONFLICT (id) DO UPDATE SET content = EXCLUDED.content, embedding = EXCLUDED.embedding`,
+              id,
+              input.source,
+              docType,
+              input.dealNo || null,
+              txt,
+              vecLiteral,
+            );
+          } else {
+            await this.prisma!.$executeRawUnsafe(
+              `INSERT INTO document_chunks (id, source, doc_type, deal_no, content)
+               VALUES ($1, $2, $3, $4, $5)
+               ON CONFLICT (id) DO NOTHING`,
+              id,
+              input.source,
+              docType,
+              input.dealNo || null,
+              txt,
+            );
+          }
+        } catch {
+          // Graceful fallback to local JSON index
+        }
+      }
       added += 1;
     }
     if (added > 0) this.persist();
@@ -221,9 +278,42 @@ export class RagService {
     const dealNoUpper = (opts?.dealNo || '').toUpperCase();
 
     const hasEmbeddings = this.chunks.some((c) => Boolean(c.embedding?.length));
-    const qVec = opts?.useEmbeddings && hasEmbeddings
+    const qVec = opts?.useEmbeddings && (hasEmbeddings || (await this.hasPgvector()))
       ? await this.ai.embed(query, { isSimulated: opts?.isSimulated, userEmail: opts?.userEmail })
       : null;
+
+    // Fast path: PostgreSQL + pgvector HNSW cosine search when table & query embedding are available
+    if (qVec?.length && (await this.hasPgvector())) {
+      try {
+        const vecLiteral = `[${qVec.join(',')}]`;
+        const rows = await this.prisma!.$queryRawUnsafe<
+          Array<{ id: string; source: string; doc_type: RagChunk['docType']; deal_no: string | null; content: string; sim: number }>
+        >(
+          `SELECT id, source, doc_type, deal_no, content,
+                  1 - (embedding <=> $1::vector) AS sim
+           FROM document_chunks
+           WHERE embedding IS NOT NULL
+             AND ($2::text IS NULL OR deal_no = $2::text OR deal_no IS NULL)
+           ORDER BY embedding <=> $1::vector
+           LIMIT $3`,
+          vecLiteral,
+          dealNoUpper || null,
+          topK,
+        );
+        if (rows.length > 0) {
+          return rows.map((r) => ({
+            id: r.id,
+            source: r.source,
+            docType: r.doc_type,
+            dealNo: r.deal_no || undefined,
+            text: r.content,
+            score: Math.round(Math.max(0, Number(r.sim || 0)) * 1000) / 1000,
+          }));
+        }
+      } catch {
+        // Fall through to local BM25 + cosine hybrid index
+      }
+    }
 
     const scored: RagHit[] = [];
     for (const c of this.chunks) {

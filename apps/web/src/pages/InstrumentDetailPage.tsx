@@ -389,6 +389,37 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       )}
 
+      {/* C6: Money Freed summary card for CLOSED deals */}
+      {inst.status === 'CLOSED' && (
+        <div
+          className="card"
+          style={{
+            marginBottom: '1rem',
+            background: 'var(--m-emerald-soft)',
+            borderColor: 'rgba(4,120,87,0.2)',
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
+            gap: '0.85rem',
+          }}
+        >
+          <div>
+            <div className="fk" style={{ color: '#047857' }}>Limit Released</div>
+            <div className="fv" style={{ color: '#065f46' }}>{view.amtShort}</div>
+            <div className="fh" style={{ color: '#047857' }}>{formatInrExact(inst.amount_inr)}</div>
+          </div>
+          <div>
+            <div className="fk" style={{ color: '#047857' }}>Margin FD to Break</div>
+            <div className="fv" style={{ color: '#065f46' }}>{view.marginShort}</div>
+            <div className="fh" style={{ color: '#047857' }}>{inst.margin_fd_no ? `FD ${inst.margin_fd_no}` : 'Check bank FD receipt'}</div>
+          </div>
+          <div>
+            <div className="fk" style={{ color: '#047857' }}>Commission Stops From</div>
+            <div className="fv" style={{ color: '#065f46' }}>{formatDate(inst.cancellation_date || inst.release_date || inst.end_date)}</div>
+            <div className="fh" style={{ color: '#047857' }}>Zero ongoing fee accrual</div>
+          </div>
+        </div>
+      )}
+
       {/* 3. Five type-specific key facts */}
       <div className="facts-5">
         <div className="fact-box"><div className="fk">Amount</div><div className="fv">{view.amtShort}</div><div className="fh">{inst.currency || 'INR'}</div></div>

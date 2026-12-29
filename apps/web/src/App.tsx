@@ -27,7 +27,6 @@ import { PortfolioPage } from './pages/PortfolioPage';
 import { ReconcilePage } from './pages/ReconcilePage';
 import { ReportsSetupPage } from './pages/ReportsSetupPage';
 import { SettingsPage } from './pages/SettingsPage';
-import { WorkbenchPage } from './pages/WorkbenchPage';
 
 export default function App() {
   const navigate = useNavigate();
@@ -208,15 +207,15 @@ export default function App() {
               element={
                 user.role === 'VIEWER'
                   ? <OverviewPage user={user} onNavigate={navigate} onToast={showToast} />
-                  : <Navigate to="/tasks" replace />
+                  : <Navigate to="/alerts" replace />
               }
             />
             <Route path="/overview" element={<OverviewPage user={user} onNavigate={navigate} onToast={showToast} />} />
-            <Route path="/tasks" element={<WorkbenchPage user={user} onToast={showToast} />} />
-            <Route path="/register" element={<PortfolioPage user={user} onInspect={setInspect} />} />
+            <Route path="/tasks" element={<Navigate to="/alerts" replace />} />
+            <Route path="/register" element={<PortfolioPage user={user} onInspect={setInspect} onToast={showToast} />} />
             <Route path="/portfolio" element={<Navigate to="/register" replace />} />
             <Route path="/deals" element={<Navigate to="/register?tab=deals" replace />} />
-            <Route path="/workbench" element={<Navigate to="/tasks" replace />} />
+            <Route path="/workbench" element={<Navigate to="/alerts" replace />} />
             <Route path="/documents" element={<Navigate to="/register" replace />} />
             <Route path="/cases/:id" element={<InstrumentDetailPage user={user} onToast={showToast} />} />
             <Route path="/instruments/:id" element={<InstrumentDetailPage user={user} onToast={showToast} />} />

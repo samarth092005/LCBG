@@ -779,3 +779,70 @@ model Blocker {
   @@index([dealNo, status])
   @@map("blocker")
 }
+
+model AgentConversation {
+  id        String         @id @default(cuid())
+  userEmail String         @map("user_email")
+  title     String
+  agent     String?
+  createdAt DateTime       @default(now()) @map("created_at") @db.Timestamptz
+  updatedAt DateTime       @updatedAt @map("updated_at") @db.Timestamptz
+  messages  AgentMessage[]
+
+  @@index([userEmail, updatedAt])
+  @@map("agent_conversation")
+}
+
+model AgentMessage {
+  id                String            @id @default(cuid())
+  conversationId    String            @map("conversation_id")
+  role              String
+  content           String
+  agent             String?
+  provider          String?
+  model             String?
+  latencyMs         Int?              @map("latency_ms")
+  sourcesJson       Json?             @map("sources_json")
+  citationsJson     Json?             @map("citations_json")
+  recordsJson       Json?             @map("records_json")
+  stepsJson         Json?             @map("steps_json")
+  blockedByGuard    Boolean           @default(false) @map("blocked_by_guard")
+  createdAt         DateTime          @default(now()) @map("created_at") @db.Timestamptz
+  conversation      AgentConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  toolRuns          AgentToolRun[]
+
+  @@index([conversationId, createdAt])
+  @@map("agent_message")
+}
+
+model AgentToolRun {
+  id         String       @id @default(cuid())
+  messageId  String       @map("message_id")
+  toolName   String       @map("tool_name")
+  argsJson   Json?        @map("args_json")
+  summary    String?
+  ok         Boolean      @default(true)
+  durationMs Int          @default(0) @map("duration_ms")
+  createdAt  DateTime     @default(now()) @map("created_at") @db.Timestamptz
+  message    AgentMessage @relation(fields: [messageId], references: [id], onDelete: Cascade)
+
+  @@index([messageId])
+  @@map("agent_tool_run")
+}
+
+model AiCallLogEntry {
+  id             BigInt   @id @default(autoincrement())
+  service        String
+  provider       String
+  model          String
+  promptVersion  String   @map("prompt_version")
+  inputHash      String   @map("input_hash")
+  latencyMs      Int      @map("latency_ms")
+  outputPreview  String   @map("output_preview")
+  userEmail      String?  @map("user_email")
+  blockedByGuard Boolean  @default(false) @map("blocked_by_guard")
+  occurredAt     DateTime @default(now()) @map("occurred_at") @db.Timestamptz
+
+  @@index([occurredAt])
+  @@map("ai_call_log")
+}

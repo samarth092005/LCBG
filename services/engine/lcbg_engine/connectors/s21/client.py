@@ -20,7 +20,9 @@ from urllib.parse import urlencode, urljoin
 import os
 from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 
+from datetime import date
 from lcbg_engine.connectors.s21.config import Dataset, S21Settings
+from lcbg_engine.connectors.s21.helpers import build_parameterized_entity_url
 
 log = logging.getLogger("lcbg.s21")
 
@@ -141,7 +143,22 @@ class S21ReadOnlyClient:
                 url = next_url if next_url.startswith("http") else urljoin(self._service_url(ds) + "/", next_url)
             else:
                 q = dict(params, **{"$top": str(top), "$skip": str(skip)})
-                url = f"{self._service_url(ds)}/{ds.entity_set}?{urlencode(q)}"
+                # H2: For parameterized CDS entity sets ending in 'Results' (e.g. C_FinTransactionManageResults),
+                # automatically use build_parameterized_entity_url with P_KeyDate when needed.
+                if ds.entity_set.endswith("Results") and "(" not in ds.entity_set:
+                    base_entity = ds.entity_set[: -len("Results")]
+                    key_date = date.fromisoformat(since[:10]) if since else date.today()
+                    param_url = build_parameterized_entity_url(
+                        self.s.base_url,
+                        ds.service.strip("/"),
+                        base_entity,
+                        {"P_KeyDate": key_date},
+                        sap_client=self.s.sap_client or "200",
+                    )
+                    extra = {k: v for k, v in q.items() if k not in ("$format", "sap-client")}
+                    url = f"{param_url}&{urlencode(extra)}" if extra else param_url
+                else:
+                    url = f"{self._service_url(ds)}/{ds.entity_set}?{urlencode(q)}"
             payload = self._request(url)
             rows, nxt = _extract_rows(payload)
             first = json.dumps(rows[0], sort_keys=True, default=str) if rows else None

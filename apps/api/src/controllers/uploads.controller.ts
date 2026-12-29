@@ -23,6 +23,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import { extractAndVerifyAdvice } from '../common/doc-extractor.util';
 import type { Response } from 'express';
 import { AiService, isDealSimulated } from '../ai.service';
 import { AuthService } from '../auth.service';
@@ -221,11 +222,18 @@ export class UploadsController {
       const snapInst = (snap.instruments || []).find((i: any) => String(i.id) === String(instrumentId) || i.deal_no === instrumentId);
       if (!snapInst) throw new NotFoundException('Instrument not found');
       snapInst.docs = snapInst.docs || [];
-      if (!snapInst.docs.includes(docType)) {
+      // C1: CANCELLATION_ADVICE must NEVER count as verified on raw upload.
+      // Only a confirmed CANCELLATION bank event (by a second user) adds it to docs.
+      if (String(docType).toUpperCase() !== 'CANCELLATION_ADVICE' && !snapInst.docs.includes(docType)) {
         snapInst.docs.push(docType);
       }
       const safeName = `${snapInst.deal_no}_${docType}_${path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
       const docId = `doc-${Date.now()}-${sha256.slice(0, 6)}`;
+      // C4 & D3: Inspect content on advice / verification uploads
+      const needsContentCheck = ['CANCELLATION_ADVICE', 'BANK_CONFIRMATION', 'BANK_VERIFICATION'].includes(String(docType).toUpperCase());
+      const extraction = needsContentCheck
+        ? extractAndVerifyAdvice(file.buffer, file.originalname, docType, snapInst)
+        : null;
       snapInst.uploaded_documents = Array.isArray(snapInst.uploaded_documents) ? snapInst.uploaded_documents : [];
       snapInst.uploaded_documents.push({
         id: docId,
@@ -236,6 +244,8 @@ export class UploadsController {
         uploaded_by: user.email,
         uploaded_at: new Date().toISOString(),
         note: note || null,
+        extraction_status: extraction?.status || null,
+        extraction_issues: extraction?.issues || [],
       });
       this.data.persistSnapshot();
       await this.data.logEvent(user, 'DOCUMENT_UPLOADED', 'document', docId, null, { instrumentId, docType, fileName: safeName, sha256 });

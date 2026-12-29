@@ -25,17 +25,68 @@ export const APPROVAL_GATES = new Set([
   'CLOSURE_NO_ORIGINAL',
 ]);
 
-export function getDoaLimitForRole(role: string): number {
+export interface DoaBand {
+  max_amount_inr: number | null;
+  tier: string;
+  approver_role: string;
+  requires_escalation?: boolean;
+}
+
+// B3: Config-driven DoA bands by instrument bucket (LC / BG), keeping strictly 3 roles (MAKER, APPROVER, VIEWER).
+export const DEFAULT_DOA_BANDS: Record<'LC' | 'BG', DoaBand[]> = {
+  BG: [
+    { max_amount_inr: 100_000_000, tier: 'APPROVER_L1', approver_role: 'APPROVER' },
+    { max_amount_inr: 500_000_000, tier: 'APPROVER_L2', approver_role: 'APPROVER' },
+    { max_amount_inr: null, tier: 'BOARD_ESCALATION', approver_role: 'APPROVER', requires_escalation: true },
+  ],
+  LC: [
+    { max_amount_inr: 150_000_000, tier: 'APPROVER_L1', approver_role: 'APPROVER' },
+    { max_amount_inr: 500_000_000, tier: 'APPROVER_L2', approver_role: 'APPROVER' },
+    { max_amount_inr: null, tier: 'BOARD_ESCALATION', approver_role: 'APPROVER', requires_escalation: true },
+  ],
+};
+
+export function getDoaLimitForRole(role: string, bucket: 'LC' | 'BG' = 'BG'): number {
   const up = (role || '').toUpperCase();
-  if (up === 'APPROVER' || up === 'CFO' || up === 'ADMIN' || up === 'TREASURY_HEAD') {
-    return 500_000_000;
+  if (up === 'APPROVER') {
+    const capped = DEFAULT_DOA_BANDS[bucket].filter((b) => b.max_amount_inr != null && !b.requires_escalation);
+    return capped.length ? Math.max(...capped.map((b) => b.max_amount_inr!)) : 500_000_000;
   }
   return 0;
 }
 
-export function getRequiredDoaTier(amountInr: number): { tier: string; approverRole: string } {
-  if (amountInr > 500_000_000) return { tier: 'BOARD', approverRole: 'APPROVER' };
-  return { tier: 'APPROVER', approverRole: 'APPROVER' };
+export function getRequiredDoaTier(
+  amountInr: number,
+  bucket: 'LC' | 'BG' = 'BG',
+): { tier: string; approverRole: string; requiresEscalation: boolean; maxLimitInr: number } {
+  const bands = DEFAULT_DOA_BANDS[bucket] || DEFAULT_DOA_BANDS.BG;
+  const maxLimitInr = getDoaLimitForRole('APPROVER', bucket);
+  for (const band of bands) {
+    if (band.max_amount_inr == null || amountInr <= band.max_amount_inr) {
+      return {
+        tier: band.tier,
+        approverRole: band.approver_role,
+        requiresEscalation: Boolean(band.requires_escalation),
+        maxLimitInr,
+      };
+    }
+  }
+  return { tier: 'BOARD_ESCALATION', approverRole: 'APPROVER', requiresEscalation: true, maxLimitInr };
+}
+
+// E3: Basic legal counterparty name validation (flags abbreviations like "NHAI" unless full legal form / matched).
+export function checkLegalCounterpartyName(name: string): { status: 'OK' | 'NEEDS_REVIEW'; detail: string } {
+  const clean = (name || '').trim();
+  if (!clean) return { status: 'NEEDS_REVIEW', detail: 'Counterparty legal name is required (R02).' };
+  const words = clean.split(/\s+/).filter(Boolean);
+  const legalSuffix = /\b(ltd|limited|pvt|private|llp|inc|corp|corporation|authority|ministry|department|board|trust|bank|gmbh|sa|bv|plc)\b/i;
+  if (clean.length < 6 || (words.length === 1 && !legalSuffix.test(clean))) {
+    return {
+      status: 'NEEDS_REVIEW',
+      detail: `R02: "${clean}" looks like a short abbreviation — enter the exact legal name matching Business Partner master.`,
+    };
+  }
+  return { status: 'OK', detail: `Legal name looks complete: "${clean}".` };
 }
 
 function daysBetween(fromIso: string | null | undefined, toIso: string): number {

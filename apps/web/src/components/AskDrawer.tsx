@@ -3,11 +3,43 @@ import { Close, Send, TrashCan } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from './AuthView';
 
+interface OrchestratorStep {
+  step: number;
+  kind: 'ROUTE' | 'TOOL' | 'RAG' | 'LLM' | 'GUARD';
+  label: string;
+  tool?: string;
+  durationMs: number;
+  ok: boolean;
+  summary: string;
+}
+
+interface RagSource {
+  source: string;
+  docType?: string;
+  dealNo?: string;
+  score?: number;
+}
+
+interface CitationsVerified {
+  cited: string[];
+  unverified: string[];
+}
+
 interface ChatMessage {
   id: string;
   role: 'user' | 'assistant';
   text: string;
   isError?: boolean;
+  agent?: string;
+  routeReason?: string;
+  steps?: OrchestratorStep[];
+  records?: Array<Record<string, unknown>>;
+  sources?: RagSource[];
+  citationsVerified?: CitationsVerified;
+  provider?: string;
+  model?: string;
+  latencyMs?: number;
+  blockedByGuard?: boolean;
 }
 
 const SUGGESTIONS = [
@@ -88,6 +120,243 @@ function FormattedAnswer({ text }: { text: string }) {
   return <div style={{ fontSize: 13 }}>{blocks}</div>;
 }
 
+function AgentBadge({ agent }: { agent: string }) {
+  const styles: Record<string, { bg: string; color: string; label: string }> = {
+    LC_AGENT: { bg: 'rgba(59,130,246,0.12)', color: '#1d4ed8', label: 'LC Agent' },
+    BG_AGENT: { bg: 'rgba(16,185,129,0.12)', color: '#047857', label: 'BG Agent' },
+    RECON_AGENT: { bg: 'rgba(245,158,11,0.15)', color: '#b45309', label: 'Recon Agent' },
+  };
+  const s = styles[agent] || { bg: 'var(--m-surface-muted)', color: 'var(--m-muted)', label: agent };
+  return (
+    <span className="pill" style={{ background: s.bg, color: s.color, fontSize: 10.5, fontWeight: 600 }}>
+      {s.label}
+    </span>
+  );
+}
+
+interface ProposalState {
+  id: string;
+  status: string;
+  guardrailOverall?: string;
+  busy?: boolean;
+  error?: string;
+}
+
+function RecordCard({
+  rec,
+  user,
+}: {
+  rec: Record<string, unknown>;
+  user: SessionUser;
+}) {
+  const [proposal, setProposal] = useState<ProposalState | null>(null);
+  const ref = String(rec.bank_ref_no || rec.deal_no || rec.id || '');
+  const canCreate = user.role !== 'VIEWER';
+  const canApprove = user.role === 'APPROVER';
+
+  const createDraftProposal = async () => {
+    if (!canCreate || proposal?.busy) return;
+    setProposal({ id: '', status: 'CREATING', busy: true });
+    try {
+      const gate = rec.status === 'OVERDUE_FOR_CLOSURE' || rec.status === 'READY_TO_CLOSE' ? 'CLOSURE' : 'EXTENSION';
+      const res: { proposal?: { id: string; status: string; guardrail_result?: { overall?: string } } } =
+        await apiFetch('/agents/proposals', user.email, {
+          method: 'POST',
+          body: JSON.stringify({
+            gate,
+            instrument_id: rec.id != null ? String(rec.id) : undefined,
+            deal_no: rec.deal_no ? String(rec.deal_no) : undefined,
+            amount_inr: Number(rec.amount_inr || 0),
+            summary: `AI Workbench draft ${gate.toLowerCase()} proposal for ${ref}.`,
+          }),
+        });
+      setProposal({
+        id: res.proposal?.id || '',
+        status: res.proposal?.status || 'PENDING',
+        guardrailOverall: res.proposal?.guardrail_result?.overall,
+      });
+    } catch (e: unknown) {
+      setProposal({ id: '', status: 'ERROR', error: e instanceof Error ? e.message : 'Failed to create proposal' });
+    }
+  };
+
+  const decideProposal = async (decision: 'approve' | 'reject') => {
+    if (!proposal?.id || proposal.busy) return;
+    setProposal({ ...proposal, busy: true, error: undefined });
+    try {
+      const res: { status?: string; proposal?: { status?: string } } = await apiFetch(
+        `/agents/proposals/${encodeURIComponent(proposal.id)}/${decision}`,
+        user.email,
+        { method: 'POST', body: JSON.stringify({ note: `${decision}d via AI Workbench` }) },
+      );
+      setProposal({
+        ...proposal,
+        status: res.status || res.proposal?.status || (decision === 'approve' ? 'APPROVED' : 'REJECTED'),
+        busy: false,
+      });
+    } catch (e: unknown) {
+      setProposal({ ...proposal, busy: false, error: e instanceof Error ? e.message : 'Decision failed' });
+    }
+  };
+  if (rec.break_type) {
+    return (
+      <div
+        style={{
+          fontSize: 11.5,
+          padding: '0.4rem 0.55rem',
+          borderRadius: 8,
+          background: 'var(--m-surface-muted)',
+          border: '1px solid var(--m-border)',
+          display: 'flex',
+          justifyContent: 'space-between',
+          gap: '0.5rem',
+        }}
+      >
+        <span>
+          <strong>{String(rec.bank || 'FI')}</strong> · {String(rec.break_type)}
+        </span>
+        <span className="mono" style={{ color: 'var(--m-rose)', whiteSpace: 'nowrap' }}>
+          INR {Math.round(Math.abs(Number(rec.diff_inr || 0))).toLocaleString('en-IN')}
+        </span>
+      </div>
+    );
+  }
+  if (rec.limit_type) {
+    return (
+      <div
+        style={{
+          fontSize: 11.5,
+          padding: '0.4rem 0.55rem',
+          borderRadius: 8,
+          background: 'var(--m-surface-muted)',
+          border: '1px solid var(--m-border)',
+          display: 'flex',
+          justifyContent: 'space-between',
+          gap: '0.5rem',
+        }}
+      >
+        <span>
+          <strong>{String(rec.bank_short || '')}</strong> · {String(rec.limit_type)}
+        </span>
+        <span className="mono" style={{ whiteSpace: 'nowrap' }}>
+          {Number(rec.utilisation_pct || 0).toFixed(1)}% used
+        </span>
+      </div>
+    );
+  }
+  return (
+    <div
+      style={{
+        fontSize: 11.5,
+        padding: '0.45rem 0.55rem',
+        borderRadius: 8,
+        background: 'var(--m-surface-muted)',
+        border: '1px solid var(--m-border)',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: '0.35rem',
+      }}
+    >
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+        <div style={{ minWidth: 0 }}>
+          <div className="mono" style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {ref}
+          </div>
+          <div style={{ color: 'var(--m-subtle)', fontSize: 10.5 }}>
+            {String(rec.bank || 'N/A')} · {String(rec.status || '')}
+            {rec.end_date ? ` · End ${String(rec.end_date)}` : ''}
+          </div>
+        </div>
+        {rec.amount_inr != null && (
+          <span className="mono" style={{ whiteSpace: 'nowrap', fontWeight: 500 }}>
+            INR {Math.round(Number(rec.amount_inr)).toLocaleString('en-IN')}
+          </span>
+        )}
+      </div>
+
+      {/* Inline Proposal / Approval workflow */}
+      {canCreate && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+          {!proposal && (
+            <button
+              type="button"
+              className="m-btn m-btn-ghost m-btn-sm"
+              style={{ fontSize: 10.5, padding: '2px 8px' }}
+              onClick={createDraftProposal}
+            >
+              Create draft proposal
+            </button>
+          )}
+          {proposal && proposal.status === 'CREATING' && (
+            <span style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>Running guardrails & creating draft…</span>
+          )}
+          {proposal && proposal.id && (
+            <>
+              <span
+                className="pill"
+                style={{
+                  fontSize: 10,
+                  background:
+                    proposal.status === 'APPROVED'
+                      ? 'var(--m-emerald-soft)'
+                      : proposal.status === 'REJECTED'
+                        ? 'var(--m-rose-soft)'
+                        : 'rgba(59,130,246,0.12)',
+                  color:
+                    proposal.status === 'APPROVED'
+                      ? '#047857'
+                      : proposal.status === 'REJECTED'
+                        ? 'var(--m-rose)'
+                        : '#1d4ed8',
+                }}
+              >
+                {proposal.status}
+              </span>
+              {proposal.guardrailOverall && (
+                <span
+                  className="pill"
+                  style={{
+                    fontSize: 10,
+                    background: proposal.guardrailOverall === 'BLOCK' ? 'var(--m-rose-soft)' : 'var(--m-emerald-soft)',
+                    color: proposal.guardrailOverall === 'BLOCK' ? 'var(--m-rose)' : '#047857',
+                  }}
+                >
+                  G1–G11: {proposal.guardrailOverall}
+                </span>
+              )}
+              {proposal.status === 'PENDING' && canApprove && (
+                <>
+                  <button
+                    type="button"
+                    className="m-btn m-btn-primary m-btn-sm"
+                    disabled={proposal.busy || proposal.guardrailOverall === 'BLOCK'}
+                    style={{ fontSize: 10, padding: '2px 7px' }}
+                    onClick={() => decideProposal('approve')}
+                  >
+                    Approve
+                  </button>
+                  <button
+                    type="button"
+                    className="m-btn m-btn-ghost m-btn-sm"
+                    disabled={proposal.busy}
+                    style={{ fontSize: 10, padding: '2px 7px', color: 'var(--m-rose)' }}
+                    onClick={() => decideProposal('reject')}
+                  >
+                    Reject
+                  </button>
+                </>
+              )}
+            </>
+          )}
+          {proposal?.error && (
+            <span style={{ fontSize: 10, color: 'var(--m-rose)' }}>{proposal.error}</span>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export const AskDrawer: React.FC<{
   open: boolean;
   onClose: () => void;
@@ -97,6 +366,7 @@ export const AskDrawer: React.FC<{
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [conversationId, setConversationId] = useState<string | undefined>(undefined);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -120,11 +390,43 @@ export const AskDrawer: React.FC<{
     setMessages((m) => [...m, userMsg]);
     try {
       const isNarr = q.toLowerCase().includes('narrative');
-      const res: { narrative?: string; answer?: string } = isNarr
+      const res: {
+        narrative?: string;
+        answer?: string;
+        agent?: string;
+        routeReason?: string;
+        steps?: OrchestratorStep[];
+        records?: Array<Record<string, unknown>>;
+        sources?: RagSource[];
+        citationsVerified?: CitationsVerified;
+        provider?: string;
+        model?: string;
+        latencyMs?: number;
+        blockedByGuard?: boolean;
+        conversationId?: string;
+      } = isNarr
         ? await apiFetch('/agents/narrative', user.email, { method: 'POST', body: JSON.stringify({}) })
-        : await apiFetch('/agents/ask', user.email, { method: 'POST', body: JSON.stringify({ question: q, history }) });
+        : await apiFetch('/agents/ask', user.email, { method: 'POST', body: JSON.stringify({ question: q, history, conversationId }) });
+      if (res.conversationId) setConversationId(res.conversationId);
       const answer = (isNarr ? res.narrative : res.answer) || 'Not in data.';
-      setMessages((m) => [...m, { id: `a-${Date.now()}`, role: 'assistant', text: answer }]);
+      setMessages((m) => [
+        ...m,
+        {
+          id: `a-${Date.now()}`,
+          role: 'assistant',
+          text: answer,
+          agent: res.agent,
+          routeReason: res.routeReason,
+          steps: res.steps,
+          records: res.records,
+          sources: res.sources,
+          citationsVerified: res.citationsVerified,
+          provider: res.provider,
+          model: res.model,
+          latencyMs: res.latencyMs,
+          blockedByGuard: res.blockedByGuard,
+        },
+      ]);
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Something went wrong.';
       setMessages((m) => [...m, { id: `e-${Date.now()}`, role: 'assistant', text: msg, isError: true }]);
@@ -164,7 +466,7 @@ export const AskDrawer: React.FC<{
                 type="button"
                 className="m-btn m-btn-ghost m-btn-sm"
                 title="Clear chat"
-                onClick={() => setMessages([])}
+                onClick={() => { setMessages([]); setConversationId(undefined); }}
               >
                 <TrashCan size={15} />
               </button>
@@ -220,15 +522,102 @@ export const AskDrawer: React.FC<{
                 <div key={m.id} style={{ display: 'flex', justifyContent: 'flex-start' }}>
                   <div
                     style={{
-                      maxWidth: '92%',
+                      maxWidth: '94%',
                       background: m.isError ? 'var(--m-rose-soft)' : 'var(--m-surface)',
                       color: m.isError ? 'var(--m-rose)' : 'var(--m-ink)',
                       border: `1px solid ${m.isError ? 'rgba(239,68,68,0.25)' : 'var(--m-border)'}`,
                       padding: '0.7rem 0.9rem',
                       borderRadius: '14px 14px 14px 4px',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.5rem',
                     }}
                   >
+                    {/* Header metadata: routed specialist + citation verification + latency */}
+                    {(m.agent || m.provider || m.citationsVerified) && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+                        {m.agent && <AgentBadge agent={m.agent} />}
+                        {m.citationsVerified && (m.citationsVerified.cited.length > 0 || m.citationsVerified.unverified.length > 0) && (
+                          <span
+                            className="pill"
+                            style={{
+                              fontSize: 10,
+                              background: m.citationsVerified.unverified.length === 0 ? 'var(--m-emerald-soft)' : 'rgba(245,158,11,0.16)',
+                              color: m.citationsVerified.unverified.length === 0 ? '#047857' : '#b45309',
+                            }}
+                          >
+                            {m.citationsVerified.unverified.length === 0
+                              ? `${m.citationsVerified.cited.length} refs verified`
+                              : `${m.citationsVerified.unverified.length} unverified ref`}
+                          </span>
+                        )}
+                        {m.blockedByGuard && (
+                          <span className="pill" style={{ fontSize: 10, background: 'var(--m-rose-soft)', color: 'var(--m-rose)' }}>
+                            Guard blocked
+                          </span>
+                        )}
+                        {m.provider && (
+                          <span style={{ fontSize: 10, color: 'var(--m-subtle)', marginLeft: 'auto' }}>
+                            {m.provider}
+                            {m.latencyMs != null ? ` · ${m.latencyMs}ms` : ''}
+                          </span>
+                        )}
+                      </div>
+                    )}
+
                     <FormattedAnswer text={m.text} />
+
+                    {/* Matched LC/BG/Limit/Break records */}
+                    {m.records && m.records.length > 0 && (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem', paddingTop: '0.25rem' }}>
+                        <div style={{ fontSize: 10.5, fontWeight: 600, color: 'var(--m-muted)', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                          Evidence Records ({m.records.length})
+                        </div>
+                        {m.records.slice(0, 5).map((rec, ri) => (
+                          <RecordCard key={`${m.id}-rec-${ri}`} rec={rec} user={user} />
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Policy / RAG Sources */}
+                    {m.sources && m.sources.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', alignItems: 'center' }}>
+                        <span style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>Sources:</span>
+                        {m.sources.map((src, si) => (
+                          <span
+                            key={`${m.id}-src-${si}`}
+                            className="mono"
+                            style={{
+                              fontSize: 10,
+                              padding: '1px 6px',
+                              borderRadius: 6,
+                              background: 'var(--m-surface-muted)',
+                              border: '1px solid var(--m-border)',
+                              color: 'var(--m-muted)',
+                            }}
+                          >
+                            {src.source}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Collapsible Execution Trace */}
+                    {m.steps && m.steps.length > 0 && (
+                      <details style={{ fontSize: 11, color: 'var(--m-muted)', borderTop: '1px solid var(--m-border)', paddingTop: '0.35rem' }}>
+                        <summary style={{ cursor: 'pointer', userSelect: 'none', fontWeight: 500 }}>
+                          Execution trace ({m.steps.length} steps)
+                        </summary>
+                        <ol style={{ margin: '0.35rem 0 0', paddingLeft: '1.1rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
+                          {m.steps.map((st) => (
+                            <li key={`${m.id}-st-${st.step}`} style={{ lineHeight: 1.4 }}>
+                              <strong>[{st.kind}]</strong> {st.label} — <span style={{ color: st.ok ? 'var(--m-subtle)' : 'var(--m-rose)' }}>{st.summary}</span>{' '}
+                              <span style={{ color: 'var(--m-subtle)' }}>({st.durationMs}ms)</span>
+                            </li>
+                          ))}
+                        </ol>
+                      </details>
+                    )}
                   </div>
                 </div>
               ),
