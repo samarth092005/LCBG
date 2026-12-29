@@ -92,9 +92,23 @@ export class AdminController {
     return this.data.getSettingsMap();
   }
 
+  private static readonly ALLOWED_SETTING_KEYS = new Set([
+    'signoff_max_open_break_inr',
+    'dlp_days',
+    'default_bg_margin_pct',
+    'agents_enabled',
+    'alert_expiry_days',
+    'alert_claim_days',
+    'recon_tolerance_inr',
+  ]);
+
   @Put('admin/settings/:key')
   async updateSetting(@Param('key') key: string, @Body() body: { value: any }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
+    this.auth.assertApprover(user.role, 'updating system settings');
+    if (!AdminController.ALLOWED_SETTING_KEYS.has(key)) {
+      throw new BadRequestException(`Setting key '${key}' is not in the allow-list.`);
+    }
     const prev = await this.data.prisma.setting.findUnique({ where: { key } });
     const row = await this.data.prisma.setting.upsert({
       where: { key },
@@ -128,6 +142,7 @@ export class AdminController {
   @Post('pipeline/run')
   async triggerPipeline(@Body() body: { as_of?: string; source?: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
+    this.auth.assertApprover(user.role, 'running the data pipeline');
     const asOf = body.as_of || (await this.data.getAsOfDate());
     const source = body.source === 'odata' ? 'odata' : 'excel';
     const enginePath = path.resolve(process.cwd(), '../../services/engine');

@@ -37,6 +37,7 @@ import {
 import { getRepoRoot, runPythonJson } from '../common/python-runner';
 import { assertFileValid, getDataDir, sha256Buffer } from '../common/upload.util';
 import { DataService, serializeJson } from '../data.service';
+import { EngineClientService } from '../engine-client.service';
 import { renderDraftLetter } from '../mail/templates';
 import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from '../reports.service';
 
@@ -50,6 +51,7 @@ export class AuthController {
     private readonly reports: ReportsService,
     private readonly ai: AiService,
     private readonly auth: AuthService,
+    private readonly engine: EngineClientService,
   ) {}
 
   @Public()
@@ -63,9 +65,27 @@ export class AuthController {
   }
 
   @Public()
+  @Get('ready')
+  async getReady() {
+    const engineHealth = await this.engine.checkHealth();
+    return {
+      status: engineHealth.ok ? 'ready' : 'degraded',
+      dbConnected: this.data.prisma.isConnected,
+      demoSnapshot: this.data.useSnapshot,
+      engine: engineHealth,
+    };
+  }
+
+  @Public()
   @Post('auth/login')
   login(@Body() body: { email?: string; password?: string }) {
     return this.auth.login(body?.email || '', body?.password || '');
+  }
+
+  @Post('auth/logout')
+  logout(@Headers('authorization') authHeader?: string) {
+    this.auth.revokeToken(authHeader);
+    return { ok: true };
   }
 
   @Get('auth/me')

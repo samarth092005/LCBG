@@ -181,6 +181,10 @@ export class ReconController {
   @Post('recon/signoffs')
   async createSignoff(@Body() body: { period: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
+    this.auth.assertApprover(user.role, 'month-end period sign-off');
+    if (!body?.period || !String(body.period).trim()) {
+      throw new BadRequestException('period is required for sign-off.');
+    }
     const settings = await this.data.getSettingsMap();
     const maxInr = Number(settings.signoff_max_open_break_inr || 100000);
     if (this.data.useSnapshot) {

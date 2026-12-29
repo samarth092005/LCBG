@@ -16,6 +16,7 @@ import { ReportsController } from './controllers/reports.controller';
 import { UploadsController } from './controllers/uploads.controller';
 import { BearerAuthGuard } from './common/auth.guard';
 import { DataService } from './data.service';
+import { EngineClientService } from './engine-client.service';
 import { OidcGuard } from './oidc.guard';
 import { PrismaService } from './prisma.service';
 import { RagService } from './rag.service';
@@ -42,6 +43,7 @@ import { ReportsService } from './reports.service';
     RagService,
     AgentToolsService,
     AgentOrchestratorService,
+    EngineClientService,
     AuthService,
     { provide: APP_GUARD, useClass: BearerAuthGuard },
   ],

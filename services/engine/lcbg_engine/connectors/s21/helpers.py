@@ -17,6 +17,11 @@ def build_parameterized_entity_url(
 ) -> str:
     """Build a read-only SAP Gateway OData V2 URL for parameterized CDS views (e.g. P_KeyDate)."""
     clean_base = base_url.rstrip("/")
+    # Avoid duplicating /sap/opu/odata/sap when base_url already includes the OData root path.
+    if "/sap/opu/odata/" in clean_base.lower():
+        service_root = clean_base
+    else:
+        service_root = f"{clean_base}/sap/opu/odata/sap"
     formatted = []
     for k, v in params.items():
         if isinstance(v, date):
@@ -26,7 +31,7 @@ def build_parameterized_entity_url(
         else:
             formatted.append(f"{k}='{v}'")
     param_str = ",".join(formatted)
-    return f"{clean_base}/sap/opu/odata/sap/{service}/{entity_set}({param_str})/{results_nav}?sap-client={sap_client}&$format=json"
+    return f"{service_root}/{service}/{entity_set}({param_str})/{results_nav}?sap-client={sap_client}&$format=json"
 
 
 def build_field_availability_report(

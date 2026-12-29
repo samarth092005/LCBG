@@ -36,6 +36,10 @@ datasets:
     company_code_field: CompanyCode
     product_type_field: FinancialInstrumentProductType
     output_prefix: deals
+    # P0-03 TODO (ABAP/CDS confirmation required before live S21 rule execution):
+    # Standard C_FINTRANSACTIONMANAGE_CDS metadata currently lacks these required business fields:
+    #   amount, currency, start_date, end_date, claim_expiry_date, tolerance_pct, beneficiary, place_of_expiry.
+    # Confirm exact CDS property names with Basis/ABAP (or expose via custom CDS view) and map them below.
     fields:                          # Verified S21 OData field  ->  our column
       CompanyCode: company_code
       FinancialTransaction: deal_no

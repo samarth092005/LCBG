@@ -2,7 +2,7 @@ name: LCBG CI
 
 on:
   push:
-    branches: [main, test-01]
+    branches: [main, test-01, test-02]
   pull_request:
 
 jobs:
@@ -43,3 +43,5 @@ jobs:
         run: npm run test:web
       - name: Build Web
         run: npm --workspace apps/web run build
+      - name: Dependency audit (advisory)
+        run: npm audit --audit-level=high || true

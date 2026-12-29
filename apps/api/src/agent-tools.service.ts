@@ -1,8 +1,8 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import { isDealSimulated } from './ai.service';
 import { normalizeGateName } from './common/blockers.util';
-import { runPythonJson } from './common/python-runner';
 import { DataService, type DevUser } from './data.service';
+import { EngineClientService } from './engine-client.service';
 
 export interface AgentToolDefinition {
   name: string;
@@ -138,28 +138,19 @@ export function assertSafeToolName(name: string): void {
 
 @Injectable()
 export class AgentToolsService {
-  constructor(private readonly data: DataService) {}
+  constructor(
+    private readonly data: DataService,
+    @Optional() private readonly engine?: EngineClientService,
+  ) {}
 
   listTools(): AgentToolDefinition[] {
     return AGENT_TOOL_DEFINITIONS;
   }
 
   async evaluateGuardrails(context: Record<string, unknown>): Promise<GuardrailEvalResult> {
-    const script = [
-      'import json, sys',
-      'from datetime import date',
-      'from lcbg_engine.agents.guardrails import evaluate_guardrails',
-      'ctx = json.load(sys.stdin)',
-      'for k in ("lc_end_date","latest_shipment_date","bg_end_date","contract_end_date","claim_expiry_date"):',
-      '    v = ctx.get(k)',
-      '    if isinstance(v, str) and len(v) >= 10:',
-      '        try: ctx[k] = date.fromisoformat(v[:10])',
-      '        except Exception: pass',
-      'print(json.dumps(evaluate_guardrails(ctx)))',
-    ].join('\n');
-
     try {
-      const res = await runPythonJson<GuardrailEvalResult>(script, context, 10000);
+      const client = this.engine || new EngineClientService();
+      const res = await client.evaluateGuardrails<GuardrailEvalResult>(context);
       return {
         overall: res.overall || 'PASS',
         rules: Array.isArray(res.rules) ? res.rules : [],

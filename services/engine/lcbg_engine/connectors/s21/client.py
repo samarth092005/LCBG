@@ -126,7 +126,13 @@ class S21ReadOnlyClient:
             parts.append(f"{ds.delta_field} ge {_odata_date(since, self.s.odata_version)}")
         return " and ".join(parts) if parts else None
 
-    def iter_rows(self, ds: Dataset, since: Optional[str] = None, max_rows: Optional[int] = None) -> Iterator[Dict[str, Any]]:
+    def iter_rows(
+        self,
+        ds: Dataset,
+        since: Optional[str] = None,
+        max_rows: Optional[int] = None,
+        as_of: Optional[str] = None,
+    ) -> Iterator[Dict[str, Any]]:
         params = self._common_params()
         flt = self.build_filter(ds, since)
         if flt:
@@ -147,7 +153,8 @@ class S21ReadOnlyClient:
                 # automatically use build_parameterized_entity_url with P_KeyDate when needed.
                 if ds.entity_set.endswith("Results") and "(" not in ds.entity_set:
                     base_entity = ds.entity_set[: -len("Results")]
-                    key_date = date.fromisoformat(since[:10]) if since else date.today()
+                    # P0-02: Use explicit pipeline as_of date for P_KeyDate (never delta 'since' date).
+                    key_date = date.fromisoformat(as_of[:10]) if as_of else date.today()
                     param_url = build_parameterized_entity_url(
                         self.s.base_url,
                         ds.service.strip("/"),

@@ -162,6 +162,7 @@ def merge_deals(
     inserted = 0
     updated = 0
     versions_created = 0
+    duplicates_quarantined = 0
     seen_keys: Set[Tuple[str, str]] = set()
 
     for d in deals:
@@ -170,6 +171,18 @@ def merge_deals(
         if not dn:
             continue
         key = (cc, dn)
+        # P0-08: Never silently overwrite a deal when a duplicate (company_code, deal_no) appears in the same batch.
+        if key in seen_keys:
+            duplicates_quarantined += 1
+            session.add(EventLog(
+                actor_type="PIPELINE",
+                actor_id=source,
+                entity="instrument",
+                entity_id=f"{cc}:{dn}",
+                event_type="DUPLICATE_DEAL_QUARANTINED",
+                after={"company_code": cc, "deal_no": dn, "amount": _str_val(d.get("amount")), "source_ref": d.get("source_ref")},
+            ))
+            continue
         seen_keys.add(key)
 
         bank = bank_by_bp.get(d.get("bank_bp_no") or "")
@@ -305,15 +318,29 @@ def merge_deals(
     missing_marked = 0
     if full_snapshot and deals:
         for key, inst in existing.items():
-            if key not in seen_keys and inst.status != "CLOSED" and not inst.source_missing:
+            if key not in seen_keys and inst.status not in ("CLOSED", "MISSING_IN_SAP"):
+                prev_status = inst.status
                 inst.source_missing = True
+                # P0-09: Transition deleted-in-SAP deals out of ACTIVE so exposure is not overstated.
+                inst.status = "MISSING_IN_SAP"
                 missing_marked += 1
+                session.add(EventLog(
+                    actor_type="PIPELINE",
+                    actor_id=source,
+                    instrument_id=inst.id,
+                    entity="instrument",
+                    entity_id=str(inst.id),
+                    event_type="DEAL_MISSING_IN_SAP",
+                    before={"status": prev_status, "source_missing": False},
+                    after={"status": "MISSING_IN_SAP", "source_missing": True},
+                ))
 
     session.flush()
     return {
         "inserted": inserted,
         "updated": updated,
         "versions_created": versions_created,
+        "duplicates_quarantined": duplicates_quarantined,
         "source_missing": missing_marked,
     }
 

@@ -1,4 +1,4 @@
-import { Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/common';
+import { Injectable, UnauthorizedException, ForbiddenException, HttpException, HttpStatus } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -74,6 +74,10 @@ function makeAccount(email: string, name: string, role: AppRole, doaLimitInr: nu
 @Injectable()
 export class AuthService {
   private readonly accounts: Map<string, AuthAccount>;
+  private readonly loginAttempts = new Map<string, number[]>();
+  private readonly revokedTokens = new Set<string>();
+  private static readonly LOGIN_WINDOW_MS = 5 * 60 * 1000;
+  private static readonly MAX_LOGIN_ATTEMPTS = 10;
 
   constructor() {
     loadDotEnvOnce();
@@ -108,15 +112,28 @@ export class AuthService {
     if (this.accounts.size === 0) {
       throw new UnauthorizedException('Login disabled: set DEMO_USER_PASSWORD and AUTH_TOKEN_SECRET in .env.');
     }
-    const acct = this.accounts.get((email || '').trim().toLowerCase());
+    const key = (email || '').trim().toLowerCase();
+    // SEC-06: Sliding-window rate limit per account (10 attempts / 5 min)
+    const now = Date.now();
+    const recent = (this.loginAttempts.get(key) || []).filter((t) => now - t < AuthService.LOGIN_WINDOW_MS);
+    if (recent.length >= AuthService.MAX_LOGIN_ATTEMPTS) {
+      throw new HttpException('Too many login attempts. Please try again in a few minutes.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+    recent.push(now);
+    this.loginAttempts.set(key, recent);
+
+    const acct = this.accounts.get(key);
     if (!acct) {
       throw new UnauthorizedException('Invalid email or password.');
     }
-    const candidate = hashPassword(password || '', acct.salt);
-    const ok = crypto.timingSafeEqual(Buffer.from(candidate, 'hex'), Buffer.from(acct.passwordHash, 'hex'));
+    const candidate = Buffer.from(hashPassword(password || '', acct.salt), 'hex');
+    const expected = Buffer.from(acct.passwordHash, 'hex');
+    // SEC-13: Guard timingSafeEqual against mismatched buffer lengths
+    const ok = candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
     if (!ok) {
       throw new UnauthorizedException('Invalid email or password.');
     }
+    this.loginAttempts.delete(key);
     const payload = Buffer.from(
       JSON.stringify({
         email: acct.email,
@@ -131,9 +148,16 @@ export class AuthService {
     return { token: `${payload}.${sig}`, user: pub };
   }
 
+  revokeToken(authHeader?: string): void {
+    if (!authHeader || !authHeader.startsWith('Bearer ')) return;
+    const raw = authHeader.slice(7).trim();
+    if (raw) this.revokedTokens.add(raw);
+  }
+
   verifyToken(authHeader?: string): { email: string; role: AppRole; name: string; companyCode: string } | null {
     if (!authHeader || !authHeader.startsWith('Bearer ')) return null;
     const raw = authHeader.slice(7).trim();
+    if (this.revokedTokens.has(raw)) return null;
     const parts = raw.split('.');
     if (parts.length !== 2) return null;
     const [payload, sig] = parts;

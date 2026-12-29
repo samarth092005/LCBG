@@ -1,0 +1,112 @@
+"""AR-3 / SEC-10 / DO-3: Engine HTTP service (zero external deps, FastAPI-compatible JSON contracts).
+
+Exposes deterministic engine operations over HTTP so the NestJS API does not need fragile
+`python -c` subprocess spawns. Start with:
+    python -m lcbg_engine.http_service --host 0.0.0.0 --port 8001
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import logging
+import sys
+import time
+from datetime import date, datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any, Dict
+
+from lcbg_engine.agents.guardrails import evaluate_guardrails
+from lcbg_engine.exceptions import evaluate_daily_exceptions
+
+logging.basicConfig(level=logging.INFO, format="%(message)s")
+log = logging.getLogger("lcbg.engine.http")
+
+
+def _log_json(event: str, **fields: Any) -> None:
+    payload = {"ts": datetime.now(timezone.utc).isoformat(), "service": "lcbg-engine", "event": event, **fields}
+    log.info(json.dumps(payload, default=str))
+
+
+def _coerce_dates(ctx: Dict[str, Any]) -> Dict[str, Any]:
+    out = dict(ctx)
+    for k in ("lc_end_date", "latest_shipment_date", "bg_end_date", "contract_end_date", "claim_expiry_date", "as_of"):
+        v = out.get(k)
+        if isinstance(v, str) and len(v) >= 10:
+            try:
+                out[k] = date.fromisoformat(v[:10])
+            except ValueError:
+                pass
+    return out
+
+
+class EngineHandler(BaseHTTPRequestHandler):
+    def _send_json(self, status: int, body: Dict[str, Any]) -> None:
+        raw = json.dumps(body, default=str).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+        return  # Replaced by structured JSON logging
+
+    def do_GET(self) -> None:  # noqa: N802
+        t0 = time.perf_counter()
+        if self.path in ("/health", "/ready"):
+            self._send_json(200, {"status": "ok", "service": "lcbg-engine", "ts": datetime.now(timezone.utc).isoformat()})
+            _log_json("http_request", method="GET", path=self.path, status=200, ms=round((time.perf_counter() - t0) * 1000, 2))
+            return
+        self._send_json(404, {"error": f"Unknown route: {self.path}"})
+
+    def do_POST(self) -> None:  # noqa: N802
+        t0 = time.perf_counter()
+        length = int(self.headers.get("Content-Length") or "0")
+        raw = self.rfile.read(length) if length > 0 else b"{}"
+        try:
+            body = json.loads(raw.decode("utf-8"))
+        except json.JSONDecodeError as e:
+            self._send_json(400, {"error": f"Invalid JSON: {e}"})
+            return
+
+        try:
+            if self.path == "/guardrails":
+                res = evaluate_guardrails(_coerce_dates(body if isinstance(body, dict) else {}))
+                self._send_json(200, res)
+            elif self.path == "/exceptions":
+                deals = body.get("deals") if isinstance(body, dict) else []
+                as_of_raw = body.get("as_of") if isinstance(body, dict) else None
+                as_of = date.fromisoformat(str(as_of_raw)[:10]) if as_of_raw else date.today()
+                self._send_json(200, {"as_of": as_of.isoformat(), "exceptions": evaluate_daily_exceptions(deals or [], as_of)})
+            else:
+                self._send_json(404, {"error": f"Unknown route: {self.path}"})
+                return
+            _log_json("http_request", method="POST", path=self.path, status=200, ms=round((time.perf_counter() - t0) * 1000, 2))
+        except Exception as e:  # pragma: no cover - defensive boundary
+            _log_json("http_error", method="POST", path=self.path, error=str(e))
+            self._send_json(500, {"error": str(e)})
+
+
+def create_server(host: str = "127.0.0.1", port: int = 8001) -> ThreadingHTTPServer:
+    return ThreadingHTTPServer((host, port), EngineHandler)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="LCBG Python Engine HTTP service")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8001)
+    args = parser.parse_args(argv)
+    srv = create_server(args.host, args.port)
+    _log_json("engine_http_started", host=args.host, port=args.port)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

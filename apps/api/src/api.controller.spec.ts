@@ -48,7 +48,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
 
   test('createSignoff returns 409 when blocking open break exceeds threshold', async () => {
     const mockData = {
-      getUser: jest.fn().mockResolvedValue({ id: '1', email: 'finance@demo.local', role: 'FINANCE', profit_centers: [] }),
+      getUser: jest.fn().mockResolvedValue({ id: '1', email: 'finance@demo.local', role: 'APPROVER', profit_centers: [] }),
       getSettingsMap: jest.fn().mockResolvedValue({ signoff_max_open_break_inr: 100000 }),
       prisma: {
         reconBreak: { findMany: jest.fn().mockResolvedValue([{ id: BigInt(1), diffInr: 250000 }]) },
@@ -298,7 +298,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
     expect(res.checks.R01.pass).toBe(false);
     expect(res.checks.R04.pass).toBe(false);
     expect(res.checks.R05.pass).toBe(false);
-    expect(res.doa_tier).toBe('BOARD');
+    expect(res.doa_tier).toBe('BOARD_ESCALATION');
   });
 
   test('Fix #7: closure-chase falls back to template letter when AI is in stub mode', async () => {
@@ -451,5 +451,77 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
       {} as AgentOrchestratorService,
     );
     await expect(ctrl.approveProposal('p-blocked', { note: 'try' }, 'approver@demo.local')).rejects.toThrow(ConflictException);
+  });
+
+  // ---- P0 Security Auth Holes Tests (P0-05, P0-06, P0-07) ----
+
+  test('P0-05: updateSetting rejects non-APPROVER and non-allowlisted keys', async () => {
+    const { AdminController } = await import('./controllers/admin.controller');
+    const mockViewer = {
+      getUser: jest.fn().mockResolvedValue({ email: 'viewer@demo.local', role: 'VIEWER', profit_centers: [] }),
+      prisma: { setting: { findUnique: jest.fn(), upsert: jest.fn() } },
+      logEvent: jest.fn(),
+    } as unknown as DataService;
+    const ctrlV = new AdminController(mockViewer, {} as ReportsService, new AiService(), new AuthService());
+    await expect(ctrlV.updateSetting('signoff_max_open_break_inr', { value: 999999 }, 'viewer@demo.local')).rejects.toThrow(ForbiddenException);
+
+    const mockApprover = {
+      getUser: jest.fn().mockResolvedValue({ email: 'approver@demo.local', role: 'APPROVER', profit_centers: [] }),
+      prisma: { setting: { findUnique: jest.fn(), upsert: jest.fn() } },
+      logEvent: jest.fn(),
+    } as unknown as DataService;
+    const ctrlA = new AdminController(mockApprover, {} as ReportsService, new AiService(), new AuthService());
+    await expect(ctrlA.updateSetting('arbitrary_evil_key', { value: true }, 'approver@demo.local')).rejects.toThrow();
+  });
+
+  test('P0-06: createSignoff rejects non-APPROVER users', async () => {
+    const mockData = {
+      getUser: jest.fn().mockResolvedValue({ id: '1', email: 'maker@demo.local', role: 'MAKER', profit_centers: [] }),
+      getSettingsMap: jest.fn().mockResolvedValue({ signoff_max_open_break_inr: 100000 }),
+    } as unknown as DataService;
+    const ctrl = new ReconController(mockData, {} as ReportsService, new AiService(), new AuthService());
+    await expect(ctrl.createSignoff({ period: '2027-03' }, 'maker@demo.local')).rejects.toThrow(ForbiddenException);
+  });
+
+  test('P0-07: triggerPipeline rejects non-APPROVER users', async () => {
+    const { AdminController } = await import('./controllers/admin.controller');
+    const mockData = {
+      getUser: jest.fn().mockResolvedValue({ email: 'viewer@demo.local', role: 'VIEWER', profit_centers: [] }),
+    } as unknown as DataService;
+    const ctrl = new AdminController(mockData, {} as ReportsService, new AiService(), new AuthService());
+    await expect(ctrl.triggerPipeline({ as_of: '2027-03-24' }, 'viewer@demo.local')).rejects.toThrow(ForbiddenException);
+  });
+
+  // ---- Phase 1 Security Tests (SEC-04, SEC-06, SEC-07, SEC-13) ----
+
+  test('SEC-04: MAKER role is no longer in FINANCE_ROLES', async () => {
+    const { FINANCE_ROLES } = await import('./common/constants');
+    expect(FINANCE_ROLES.has('MAKER')).toBe(false);
+    expect(FINANCE_ROLES.has('APPROVER')).toBe(true);
+    expect(FINANCE_ROLES.has('FINANCE')).toBe(true);
+  });
+
+  test('SEC-06 & SEC-07: AuthService rate-limits brute force logins and revokes tokens on logout', () => {
+    const prevSecret = process.env.AUTH_TOKEN_SECRET;
+    const prevPw = process.env.DEMO_USER_PASSWORD;
+    process.env.AUTH_TOKEN_SECRET = 'test-secret-for-unit-test-1234567890';
+    process.env.DEMO_USER_PASSWORD = 'correct-password';
+    try {
+      const auth = new AuthService();
+      const loginRes = auth.login('approver@demo.local', 'correct-password');
+      expect(auth.verifyToken(`Bearer ${loginRes.token}`)).not.toBeNull();
+      auth.revokeToken(`Bearer ${loginRes.token}`);
+      expect(auth.verifyToken(`Bearer ${loginRes.token}`)).toBeNull();
+
+      for (let i = 0; i < 10; i++) {
+        expect(() => auth.login('bruteforce@demo.local', 'wrong')).toThrow();
+      }
+      expect(() => auth.login('bruteforce@demo.local', 'wrong')).toThrow(/Too many login attempts/);
+    } finally {
+      if (prevSecret === undefined) delete process.env.AUTH_TOKEN_SECRET;
+      else process.env.AUTH_TOKEN_SECRET = prevSecret;
+      if (prevPw === undefined) delete process.env.DEMO_USER_PASSWORD;
+      else process.env.DEMO_USER_PASSWORD = prevPw;
+    }
   });
 });
