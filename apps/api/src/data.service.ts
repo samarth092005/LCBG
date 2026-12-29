@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
+import type { InstrumentDto, SnapshotInstrument, SnapshotPayload, SnapshotUser } from './common/types';
 import { PrismaService } from './prisma.service';
 
 export interface DevUser {
@@ -12,6 +13,57 @@ export interface DevUser {
   profit_centers: string[];
 }
 
+interface PrismaInstrumentLike {
+  id: bigint | number;
+  companyCode: string | null;
+  dealNo: string;
+  kind: string;
+  bgType: string | null;
+  bgStructure: string | null;
+  direction: string;
+  bankId: bigint | number | null;
+  bank?: { shortCode?: string | null; name?: string | null; swiftBic?: string | null } | null;
+  bankRefNo: string | null;
+  counterpartyId: bigint | number | null;
+  counterparty?: { legalName?: string | null } | null;
+  amount: unknown;
+  currency: string;
+  amountInr: unknown;
+  tolerancePct: unknown;
+  startDate: Date | null;
+  endDate: Date | null;
+  claimExpiryDate: Date | null;
+  latestShipmentDate: Date | null;
+  maturityDate: Date | null;
+  releaseDate: Date | null;
+  cancellationDate: Date | null;
+  contractEndDate: Date | null;
+  profitCenter: string | null;
+  costCenter: string | null;
+  business: string | null;
+  marginPct: unknown;
+  commissionRate: unknown;
+  marginFdNo: string | null;
+  requiredMarginInr: unknown;
+  firstDemand: boolean;
+  autoRenewal: boolean;
+  eBg: boolean;
+  neslEbgId: string | null;
+  status: string;
+  milestone: string | null;
+  versionNo: number;
+  daysToEnd: number | null;
+  daysToClaimExpiry: number | null;
+  daysOverdue: number | null;
+  commissionWastedToDate: unknown;
+  closureItemsDone: number;
+  closureItemsTotal: number;
+  dataIssue: boolean;
+  sourceMissing: boolean;
+  links?: { refNo: string }[];
+  documents?: { docType: string }[];
+}
+
 export function serializeJson<T>(value: T): T {
   return JSON.parse(
     JSON.stringify(value, (_k, v) => (typeof v === 'bigint' ? v.toString() : v)),
@@ -20,12 +72,12 @@ export function serializeJson<T>(value: T): T {
 
 @Injectable()
 export class DataService {
-  private cachedSnapshot: any = null;
+  private cachedSnapshot: SnapshotPayload | null = null;
   private snapshotPath: string | null = null;
 
   constructor(readonly prisma: PrismaService) {}
 
-  getSnapshot(): any | null {
+  getSnapshot(): SnapshotPayload {
     if (this.cachedSnapshot) return this.cachedSnapshot;
     const candidates = [
       path.resolve(process.cwd(), '../../data/inbox/sap/engine_snapshot.json'),
@@ -33,9 +85,9 @@ export class DataService {
       '/data/inbox/sap/engine_snapshot.json',
     ];
     const found = candidates.find((p) => fs.existsSync(p));
-    if (!found) return null;
+    if (!found) return {};
     this.snapshotPath = found;
-    this.cachedSnapshot = JSON.parse(fs.readFileSync(found, 'utf-8'));
+    this.cachedSnapshot = JSON.parse(fs.readFileSync(found, 'utf-8')) as SnapshotPayload;
     return this.cachedSnapshot;
   }
 
@@ -50,17 +102,19 @@ export class DataService {
   }
 
   get useSnapshot(): boolean {
-    return !this.prisma.isConnected && Boolean(this.getSnapshot());
+    if (this.prisma.isConnected) return false;
+    const snap = this.getSnapshot();
+    return Object.keys(snap).length > 0;
   }
 
   async getUser(emailHeader?: string): Promise<DevUser> {
     const email = emailHeader?.trim();
     if (this.useSnapshot) {
-      const users: any[] = this.getSnapshot().users || [];
+      const users: SnapshotUser[] = this.getSnapshot().users || [];
       const u = users.find((x) => x.email === email) || users.find((x) => x.role === 'CFO');
       if (u) {
         return {
-          id: String(u.id),
+          id: String(u.id ?? ''),
           email: u.email,
           name: u.name,
           role: u.role,
@@ -121,48 +175,49 @@ export class DataService {
     return new Date().toISOString().slice(0, 10);
   }
 
-  async getSettingsMap(): Promise<Record<string, any>> {
+  async getSettingsMap(): Promise<Record<string, unknown>> {
     if (this.useSnapshot) {
       return { ...(this.getSnapshot().settings || {}) };
     }
     const rows = await this.prisma.setting.findMany();
-    const map: Record<string, any> = {};
+    const map: Record<string, unknown> = {};
     for (const r of rows) {
       map[r.key] = r.value;
     }
     return map;
   }
 
-  async getScopedInstruments(user: DevUser, business?: string) {
+  async getScopedInstruments(user: DevUser, business?: string): Promise<SnapshotInstrument[]> {
     if (this.useSnapshot) {
-      let rows: any[] = this.getSnapshot().instruments || [];
+      let rows: SnapshotInstrument[] = this.getSnapshot().instruments || [];
       if (user.role === 'BUSINESS' && user.profit_centers.length > 0) {
-        rows = rows.filter((i) => user.profit_centers.includes(i.profit_center));
+        rows = rows.filter((i) => Boolean(i.profit_center && user.profit_centers.includes(i.profit_center)));
       }
       if (business && business !== 'All') {
         rows = rows.filter((i) => i.business === business);
       }
       return rows;
     }
-    const where: any = {};
+    const where: { profitCenter?: { in: string[] }; business?: string } = {};
     if (user.role === 'BUSINESS' && user.profit_centers.length > 0) {
       where.profitCenter = { in: user.profit_centers };
     }
     if (business && business !== 'All') {
       where.business = business;
     }
-    return this.prisma.instrument.findMany({
+    return (await this.prisma.instrument.findMany({
       where,
       include: { bank: true, counterparty: true, links: true, documents: true },
       orderBy: [{ endDate: 'asc' }, { id: 'asc' }],
-    });
+    })) as unknown as SnapshotInstrument[];
   }
 
   /** Pure row mapper — NEVER re-derives status, milestones, or limits (engine is sole source of truth). */
-  mapInstrument(i: any) {
-    if (this.useSnapshot && !i.bankId && 'bank_short' in i) {
-      return i;
+  mapInstrument(raw: SnapshotInstrument | PrismaInstrumentLike): InstrumentDto {
+    if (this.useSnapshot && !('bankId' in raw) && 'bank_short' in raw) {
+      return raw as unknown as InstrumentDto;
     }
+    const i = raw as PrismaInstrumentLike;
     return {
       id: Number(i.id),
       company_code: i.companyCode,
@@ -212,8 +267,8 @@ export class DataService {
       closure_items_total: i.closureItemsTotal,
       data_issue: i.dataIssue,
       source_missing: i.sourceMissing,
-      links: (i.links || []).map((l: any) => l.refNo),
-      docs: (i.documents || []).map((d: any) => d.docType),
+      links: (i.links || []).map((l) => l.refNo),
+      docs: (i.documents || []).map((d) => d.docType),
     };
   }
 
@@ -222,13 +277,14 @@ export class DataService {
     eventType: string,
     entity: string,
     entityId: string,
-    before: any,
-    after: any,
+    before: unknown,
+    after: unknown,
     instrumentId?: bigint | null,
   ) {
     if (this.useSnapshot) {
+      const snap = this.getSnapshot();
       const ev = {
-        id: (this.getSnapshot().event_log?.length || 0) + 1,
+        id: (snap.event_log?.length || 0) + 1,
         occurred_at: new Date().toISOString(),
         actor_type: 'USER',
         actor_id: actor.email,
@@ -238,7 +294,7 @@ export class DataService {
         before,
         after,
       };
-      this.getSnapshot().event_log = [ev, ...(this.getSnapshot().event_log || [])];
+      snap.event_log = [ev, ...(snap.event_log || [])];
       this.persistSnapshot();
       return ev;
     }
@@ -250,8 +306,8 @@ export class DataService {
         entity,
         entityId,
         eventType,
-        before: before ? serializeJson(before) : undefined,
-        after: after ? serializeJson(after) : undefined,
+        before: before ? (serializeJson(before) as object) : undefined,
+        after: after ? (serializeJson(after) as object) : undefined,
       },
     });
   }

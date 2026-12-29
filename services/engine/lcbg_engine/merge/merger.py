@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 from sqlalchemy import select
@@ -53,7 +53,7 @@ def _change_type(field: str, old_v: Any, new_v: Any) -> str:
                 return "REDUCE"
             if Decimal(str(new_v)) > Decimal(str(old_v)):
                 return "INCREASE"
-        except Exception:
+        except (InvalidOperation, ValueError, TypeError):
             pass
         return "AMEND"
     return "AMEND"

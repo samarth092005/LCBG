@@ -12,7 +12,7 @@ Every step is DONE only when its required evidence is VERIFIED and all applicabl
 from __future__ import annotations
 
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from difflib import SequenceMatcher
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -60,7 +60,7 @@ def verify_document_fields(
             max_allowed = inst_amt * (Decimal("1") + tol)
             if amt > max_allowed:
                 return "REJECTED", f"Amount {amt} exceeds available {max_allowed} (incl. tolerance)"
-        except Exception:
+        except (InvalidOperation, ValueError, TypeError):
             return "REJECTED", f"Invalid numeric amount: {doc_amt}"
 
     doc_party = (doc_fields.get("party_name") or "").strip()
@@ -76,8 +76,8 @@ def verify_document_fields(
             doc_dt = doc_dt_raw if isinstance(doc_dt_raw, date) else date.fromisoformat(str(doc_dt_raw))
             if doc_dt > window_end:
                 return "REJECTED", f"Document date {doc_dt.isoformat()} is after deadline {window_end.isoformat()}"
-        except Exception:
-            pass
+        except (ValueError, TypeError):
+            return "REJECTED", f"Invalid document date: {doc_dt_raw}"
 
     return "VERIFIED", None
 

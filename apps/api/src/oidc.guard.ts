@@ -1,12 +1,19 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  Injectable,
+  NotImplementedException,
+  UnauthorizedException,
+} from '@nestjs/common';
+
+const PUBLIC_PATHS = new Set(['/api/v1/health', '/api/v1/auth/login']);
 
 /**
- * OIDC / SSO authentication guard scaffold for production deployments (Issue #28).
+ * OIDC / SSO authentication guard.
  *
- * - When OIDC_ENABLED !== 'true' (local dev / SQLite), falls through and lets
- *   the X-Dev-User persona header continue working seamlessly.
- * - When OIDC_ENABLED === 'true', requires a valid Bearer JWT issued by OIDC_ISSUER
- *   matching OIDC_AUDIENCE (plug in `jose` JWKS verification when rolling out SSO).
+ * - When OIDC_ENABLED !== 'true' (local dev / SQLite), allows requests through.
+ * - When OIDC_ENABLED === 'true', fails closed until real JWKS signature
+ *   verification (issuer, audience, expiry) is configured.
  */
 @Injectable()
 export class OidcGuard implements CanActivate {
@@ -15,12 +22,17 @@ export class OidcGuard implements CanActivate {
       return true;
     }
     const req = context.switchToHttp().getRequest();
+    const path: string = (req.url || '').split('?')[0];
+    if (PUBLIC_PATHS.has(path)) {
+      return true;
+    }
     const auth: string = req.headers?.authorization || '';
     if (!auth.startsWith('Bearer ') || auth.length < 20) {
       throw new UnauthorizedException('OIDC Bearer token required when OIDC_ENABLED=true');
     }
-    // Production hook: verify RS256 signature against `${process.env.OIDC_ISSUER}/.well-known/openid-configuration`
-    // and populate req.user from verified email/roles claims.
-    return true;
+    // Fail closed: never accept unverified bearer tokens in production.
+    throw new NotImplementedException(
+      'OIDC JWKS verification is not configured yet. Configure JWKS verification before enabling OIDC_ENABLED=true.',
+    );
   }
 }

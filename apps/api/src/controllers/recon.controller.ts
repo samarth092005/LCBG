@@ -1,0 +1,358 @@
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiConsumes, ApiTags } from '@nestjs/swagger';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import type { Response } from 'express';
+import { AiService } from '../ai.service';
+import { AuthService } from '../auth.service';
+import {
+  DOC_ALLOWED_EXT,
+  FINANCE_ROLES,
+  MAX_UPLOAD_BYTES,
+  SAP_ALLOWED_EXT,
+  STMT_ALLOWED_EXT,
+} from '../common/constants';
+import { getRepoRoot, runPythonJson } from '../common/python-runner';
+import { assertFileValid, getDataDir, sha256Buffer } from '../common/upload.util';
+import { DataService, serializeJson } from '../data.service';
+import { renderDraftLetter } from '../mail/templates';
+import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from '../reports.service';
+
+const execFileAsync = promisify(execFile);
+
+@ApiTags('Reconciliation')
+@Controller()
+export class ReconController {
+  constructor(
+    private readonly data: DataService,
+    private readonly reports: ReportsService,
+    private readonly ai: AiService,
+    private readonly auth: AuthService,
+  ) {}
+
+  @Get('recon/summary')
+  async getReconSummary() {
+    const asOf = await this.data.getAsOfDate();
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const all = snap.recon_breaks || [];
+      return {
+        asOf,
+        totalBreaks: all.length,
+        openBreaks: all.filter((b: any) => b.status === 'OPEN' || b.status === 'IN_PROGRESS').length,
+        statements: snap.statements || 0,
+      };
+    }
+    const totalBreaks = await this.data.prisma.reconBreak.count();
+    const openBreaks = await this.data.prisma.reconBreak.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } });
+    const statements = await this.data.prisma.bankStatement.count();
+    return { asOf, totalBreaks, openBreaks, statements };
+  }
+
+  @Get('recon/breaks')
+  async getBreaks() {
+    const asOf = await this.data.getAsOfDate();
+    if (this.data.useSnapshot) {
+      return { asOf, rows: this.data.getSnapshot().recon_breaks || [] };
+    }
+    const rows = await this.data.prisma.reconBreak.findMany({
+      include: { bank: true, instrument: true, owner: true },
+      orderBy: [{ openedAt: 'desc' }],
+    });
+    const nowMs = new Date(asOf).getTime();
+    return serializeJson({
+      asOf,
+      rows: rows.map((b) => ({
+        id: Number(b.id),
+        check_id: b.checkId,
+        break_type: b.breakType,
+        bank: b.bank?.shortCode || 'FI',
+        deal_no: b.instrument?.dealNo || null,
+        bank_ref_no: b.instrument?.bankRefNo || null,
+        field: b.field,
+        sap_value: b.sapValue,
+        bank_value: b.bankValue,
+        diff_inr: Number(b.diffInr || 0),
+        age_days: b.openedAt ? Math.max(0, Math.floor((nowMs - b.openedAt.getTime()) / 86400000)) : 0,
+        status: b.status,
+        owner: b.owner?.name || null,
+        note: b.note,
+        accepted_reason: b.acceptedReason,
+      })),
+    });
+  }
+
+  @Post('recon/breaks/:id/note')
+  async noteBreak(@Param('id') id: string, @Body() body: { note: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const brk = (this.data.getSnapshot().recon_breaks || []).find((b: any) => String(b.id) === id);
+      if (!brk) throw new NotFoundException('Break not found');
+      const prev = brk.note;
+      brk.note = body.note;
+      brk.status = 'IN_PROGRESS';
+      await this.data.logEvent(user, 'BREAK_NOTE', 'recon_break', id, { note: prev }, { note: body.note });
+      return brk;
+    }
+    const brk = await this.data.prisma.reconBreak.findUnique({ where: { id: BigInt(id) } });
+    if (!brk) throw new NotFoundException('Break not found');
+    const updated = await this.data.prisma.reconBreak.update({
+      where: { id: brk.id },
+      data: { note: body.note, status: 'IN_PROGRESS' },
+    });
+    await this.data.logEvent(user, 'BREAK_NOTE', 'recon_break', id, { note: brk.note }, { note: body.note }, brk.instrumentId);
+    return serializeJson(updated);
+  }
+
+  @Post('recon/breaks/:id/accept')
+  async acceptBreak(@Param('id') id: string, @Body() body: { reason: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    if (!FINANCE_ROLES.has(user.role)) throw new ForbiddenException('Only FINANCE or TREASURY_HEAD can accept breaks');
+    if (this.data.useSnapshot) {
+      const brk = (this.data.getSnapshot().recon_breaks || []).find((b: any) => String(b.id) === id);
+      if (!brk) throw new NotFoundException('Break not found');
+      brk.accepted_reason = body.reason;
+      brk.status = 'ACCEPTED';
+      await this.data.logEvent(user, 'BREAK_ACCEPTED', 'recon_break', id, null, { reason: body.reason });
+      return brk;
+    }
+    const brk = await this.data.prisma.reconBreak.findUnique({ where: { id: BigInt(id) } });
+    if (!brk) throw new NotFoundException('Break not found');
+    const updated = await this.data.prisma.reconBreak.update({
+      where: { id: brk.id },
+      data: { acceptedReason: body.reason, status: 'ACCEPTED', closedAt: new Date() },
+    });
+    await this.data.logEvent(user, 'BREAK_ACCEPTED', 'recon_break', id, { status: brk.status }, { status: 'ACCEPTED', reason: body.reason }, brk.instrumentId);
+    return serializeJson(updated);
+  }
+
+  @Get('recon/statements')
+  async getStatements() {
+    if (this.data.useSnapshot) {
+      return { rows: this.data.getSnapshot().statement_rows || [] };
+    }
+    const rows = await this.data.prisma.bankStatement.findMany({
+      include: { bank: true },
+      orderBy: { statementDate: 'desc' },
+    });
+    return serializeJson({
+      rows: rows.map((s) => ({
+        id: Number(s.id),
+        bank_short: s.bank?.shortCode || null,
+        statement_date: s.statementDate.toISOString().slice(0, 10),
+        file_name: s.fileName,
+        limit_used_inr: Number(s.limitUsedInr || 0),
+        status: s.status,
+      })),
+    });
+  }
+
+  @Get('recon/signoffs')
+  async getSignoffs() {
+    if (this.data.useSnapshot) {
+      return { rows: this.data.getSnapshot().signoffs || [] };
+    }
+    const rows = await this.data.prisma.periodSignoff.findMany({ orderBy: { signedAt: 'desc' } });
+    return serializeJson({ rows });
+  }
+
+  @Post('recon/signoffs')
+  async createSignoff(@Body() body: { period: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const settings = await this.data.getSettingsMap();
+    const maxInr = Number(settings.signoff_max_open_break_inr || 100000);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const openBreaks = (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN');
+      const blocking = openBreaks.filter((b: any) => Math.abs(Number(b.diff_inr || 0)) > maxInr);
+      if (blocking.length > 0) {
+        throw new ConflictException(`Cannot sign off ${body.period}: ${blocking.length} open break(s) exceed Rs ${maxInr}`);
+      }
+      const row = {
+        id: (snap.signoffs?.length || 0) + 1,
+        period: body.period,
+        open_breaks: openBreaks.length,
+        signed_by: user.name,
+        signed_at: new Date().toISOString(),
+      };
+      snap.signoffs = [row, ...(snap.signoffs || [])];
+      await this.data.logEvent(user, 'PERIOD_SIGNOFF', 'period_signoff', body.period, null, row);
+      return row;
+    }
+    const openBreaks = await this.data.prisma.reconBreak.findMany({ where: { status: 'OPEN' } });
+    const blocking = openBreaks.filter((b) => Math.abs(Number(b.diffInr || 0)) > maxInr);
+    if (blocking.length > 0) {
+      throw new ConflictException(`Cannot sign off ${body.period}: ${blocking.length} open break(s) exceed Rs ${maxInr}`);
+    }
+    const row = await this.data.prisma.periodSignoff.create({
+      data: {
+        period: body.period,
+        openBreaks: openBreaks.length,
+        signedBy: user.id ? BigInt(user.id) : null,
+      },
+    });
+    await this.data.logEvent(user, 'PERIOD_SIGNOFF', 'period_signoff', body.period, null, serializeJson(row));
+    return serializeJson(row);
+  }
+
+  @Get('closure')
+  async getClosure(@Query('view') view = 'overdue') {
+    const asOf = await this.data.getAsOfDate();
+    const filterMap: Record<string, string> = { overdue: 'OVERDUE_FOR_CLOSURE', ready: 'READY_TO_CLOSE', closed: 'CLOSED' };
+    const status = filterMap[view] || 'OVERDUE_FOR_CLOSURE';
+    if (this.data.useSnapshot) {
+      const rows = (this.data.getSnapshot().instruments || [])
+        .filter((i: any) => i.status === status)
+        .sort((a: any, b: any) => (b.commission_wasted_to_date || 0) - (a.commission_wasted_to_date || 0));
+      return { asOf, view, rows };
+    }
+    const rows = await this.data.prisma.instrument.findMany({
+      where: { status },
+      include: { bank: true, counterparty: true, links: true, documents: true },
+      orderBy: { commissionWastedToDate: 'desc' },
+    });
+    return { asOf, view, rows: rows.map((i) => this.data.mapInstrument(i)) };
+  }
+
+  @Get('closure/money-released')
+  async getMoneyReleased() {
+    const rows = await this.data.prisma.moneyReleased.findMany({
+      include: { bank: true, instrument: true },
+      orderBy: { closedOn: 'desc' },
+    });
+    return serializeJson({ rows });
+  }
+
+  @Post('recon/run')
+  async triggerReconcile(@Body() body: { as_of?: string }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const asOf = body.as_of || (await this.data.getAsOfDate());
+    const enginePath = path.resolve(process.cwd(), '../../services/engine');
+    const { stdout } = await execFileAsync(
+      'python',
+      ['-m', 'lcbg_engine.cli', 'reconcile', '--as-of', asOf],
+      { env: { ...process.env, PYTHONPATH: enginePath }, timeout: 120000 },
+    );
+    await this.data.logEvent(user, 'RECON_TRIGGERED', 'recon', asOf, null, {});
+    return JSON.parse(stdout);
+  }
+
+  @Get('recon/money-breaks')
+  async getMoneyBreaks(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      return { rows: snap.money_breaks || [] };
+    }
+    return { rows: [] };
+  }
+
+  @Get('recon/tieout')
+  async getPeriodTieout(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      return { rows: snap.period_tieouts || [] };
+    }
+    return { rows: [] };
+  }
+
+  @Get('blockers')
+  async listBlockers(@Query('deal_no') dealNo?: string, @Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const rows: any[] = snap.blockers || [];
+      return {
+        total: rows.length,
+        rows: dealNo ? rows.filter((b) => b.deal_no === dealNo) : rows,
+      };
+    }
+    return { total: 0, rows: [] };
+  }
+
+  @Post('blockers/:id/resolve')
+  async resolveBlocker(
+    @Param('id') id: string,
+    @Body() body: { note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    const note = (body?.note || '').trim() || 'Cleared by Treasury';
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      snap.blockers = snap.blockers || [];
+      const b = snap.blockers.find((x: any) => String(x.id) === String(id));
+      if (!b) throw new NotFoundException('Blocker not found');
+      b.status = 'RESOLVED';
+      b.resolved_by = user.email;
+      b.resolved_note = note;
+      b.resolved_at = new Date().toISOString();
+      this.data.persistSnapshot();
+      return { ok: true, blocker: b };
+    }
+    await this.data.logEvent(user, 'BLOCKER_RESOLVED', 'blocker', id, null, { note });
+    return { ok: true, id, status: 'RESOLVED', resolved_by: user.email, resolved_note: note };
+  }
+
+  @Get('recon/coverage')
+  async getReconCoverage(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    const banks = ['HDFC', 'ICICI', 'SBI', 'AXIS', 'KOTAK'];
+    const periods = ['2026-12', '2027-01', '2027-02', '2027-03'];
+    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { bank_statements: [] };
+    const seen = new Set<string>(
+      (snap.bank_statements || []).map((s: any) => `${String(s.bank_short || s.bank || '').toUpperCase()}|${String(s.statement_date || '').slice(0, 7)}`),
+    );
+    return {
+      periods,
+      rows: banks.map((bank) => {
+        const statusByPeriod: Record<string, string> = {};
+        let missing = 0;
+        for (const p of periods) {
+          const ok = seen.has(`${bank}|${p}`);
+          statusByPeriod[p] = ok ? 'RECEIVED' : 'MISSING';
+          if (!ok) missing += 1;
+        }
+        return { bank, periods: statusByPeriod, missing_count: missing };
+      }),
+    };
+  }
+
+  @Get('recon/outstanding-tieout')
+  async getOutstandingTieout(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { instruments: [], bank_limits: [] };
+    const open = (snap.instruments || []).filter((i: any) => i.status !== 'CLOSED' && i.direction !== 'RECEIVED');
+    const trmTotal = open.reduce((s: number, i: any) => s + Number(i.amount_inr || 0), 0);
+    const expiredOpen = open.filter((i: any) => i.status === 'OVERDUE_FOR_CLOSURE').length;
+    return {
+      checks: [
+        { check_id: 'RC-1', label: 'TRM outstanding vs Bank outstanding statement', sap_value: trmTotal, bank_value: null, status: 'AWAITING_BANK_STMT' },
+        { check_id: 'RC-2', label: 'TRM outstanding vs FI contingent liability', sap_value: trmTotal, fi_value: trmTotal, status: 'MATCH' },
+        { check_id: 'RC-5', label: 'Expired instruments still open past claim period', sap_value: expiredOpen, bank_value: 0, status: expiredOpen === 0 ? 'MATCH' : 'BREAK' },
+      ],
+    };
+  }
+}

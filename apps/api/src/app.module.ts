@@ -1,13 +1,42 @@
 import { Module } from '@nestjs/common';
+import { APP_GUARD } from '@nestjs/core';
 import { AiService } from './ai.service';
-import { ApiController } from './api.controller';
 import { AuthService } from './auth.service';
+import { AdminController } from './controllers/admin.controller';
+import { AgentsController } from './controllers/agents.controller';
+import { AlertsController } from './controllers/alerts.controller';
+import { AuthController } from './controllers/auth.controller';
+import { DashboardController } from './controllers/dashboard.controller';
+import { InstrumentsController } from './controllers/instruments.controller';
+import { LimitsController } from './controllers/limits.controller';
+import { ReconController } from './controllers/recon.controller';
+import { ReportsController } from './controllers/reports.controller';
+import { UploadsController } from './controllers/uploads.controller';
 import { DataService } from './data.service';
+import { OidcGuard } from './oidc.guard';
 import { PrismaService } from './prisma.service';
 import { ReportsService } from './reports.service';
 
 @Module({
-  controllers: [ApiController],
-  providers: [PrismaService, DataService, ReportsService, AiService, AuthService],
+  controllers: [
+    AuthController,
+    DashboardController,
+    InstrumentsController,
+    LimitsController,
+    ReconController,
+    AlertsController,
+    UploadsController,
+    ReportsController,
+    AgentsController,
+    AdminController,
+  ],
+  providers: [
+    PrismaService,
+    DataService,
+    ReportsService,
+    AiService,
+    AuthService,
+    { provide: APP_GUARD, useClass: OidcGuard },
+  ],
 })
 export class AppModule {}

@@ -85,14 +85,21 @@ class TestExcelLoaderEdgeCases(unittest.TestCase):
 
 class TestPipelineEndToEnd(unittest.TestCase):
     def setUp(self) -> None:
+        self._engines = []
         self.tmp = Path(tempfile.mkdtemp(prefix="lcbg_test_"))
         self.inbox = self.tmp / "inbox"
         self.db_path = self.tmp / "test.db"
         self.db_url = f"sqlite:///{self.db_path.as_posix()}"
         write_dummy_bundle(self.inbox, as_of=date(2027, 3, 24), seed=42)
 
+    def _get_engine(self):
+        eng = get_engine(self.db_url)
+        self._engines.append(eng)
+        return eng
+
     def tearDown(self) -> None:
-        get_engine(self.db_url).dispose()
+        for eng in self._engines:
+            eng.dispose()
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_dummy_bundle_writes_all_sap_files(self) -> None:
@@ -125,7 +132,7 @@ class TestPipelineEndToEnd(unittest.TestCase):
         )
         self.assertEqual(res["status"], "SUCCESS")
 
-        engine = get_engine(self.db_url)
+        engine = self._get_engine()
         with session_scope(engine) as s:
             self.assertGreater(s.scalar(select(func.count()).select_from(Instrument)), 90)
             self.assertGreater(s.scalar(select(func.count()).select_from(Flow)), 100)
@@ -220,7 +227,7 @@ class TestPipelineEndToEnd(unittest.TestCase):
         )
         run_pipeline(as_of=date(2027, 3, 24), source_mode="excel", inbox_dir=mini, database_url=self.db_url)
 
-        engine = get_engine(self.db_url)
+        engine = self._get_engine()
         with session_scope(engine) as s:
             d1 = s.execute(select(Instrument).where(Instrument.deal_no == "D1")).scalar_one()
             self.assertEqual(d1.version_no, 1)

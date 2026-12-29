@@ -15,11 +15,13 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install engine dependencies
-        run: pip install -e services/engine
+        run: pip install -e services/engine ruff
+      - name: Lint engine (Ruff)
+        run: ruff check services/engine/lcbg_engine
       - name: Run engine, pipeline, scenario & OData tests
         env:
           PYTHONPATH: services/engine
-        run: python -m unittest discover -s services/engine/tests -v
+        run: python -W error::ResourceWarning -m unittest discover -s services/engine/tests -v
 
   api-and-web:
     name: API & Web Build + Tests (Node)
@@ -37,5 +39,7 @@ jobs:
         run: npm --workspace apps/api run build
       - name: Run API tests
         run: npm --workspace apps/api test
+      - name: Typecheck Web
+        run: npm run test:web
       - name: Build Web
         run: npm --workspace apps/web run build

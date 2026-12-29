@@ -1,0 +1,296 @@
+import {
+  BadRequestException,
+  Body,
+  ConflictException,
+  Controller,
+  ForbiddenException,
+  Get,
+  Headers,
+  NotFoundException,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Res,
+  UploadedFile,
+  UseInterceptors,
+} from '@nestjs/common';
+import { FileInterceptor } from '@nestjs/platform-express';
+import { ApiConsumes, ApiTags } from '@nestjs/swagger';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+import { execFile } from 'child_process';
+import { promisify } from 'util';
+import type { Response } from 'express';
+import { AiService } from '../ai.service';
+import { AuthService } from '../auth.service';
+import {
+  DOC_ALLOWED_EXT,
+  FINANCE_ROLES,
+  MAX_UPLOAD_BYTES,
+  SAP_ALLOWED_EXT,
+  STMT_ALLOWED_EXT,
+} from '../common/constants';
+import { getRepoRoot, runPythonJson } from '../common/python-runner';
+import { assertFileValid, getDataDir, sha256Buffer } from '../common/upload.util';
+import { DataService, serializeJson } from '../data.service';
+import { renderDraftLetter } from '../mail/templates';
+import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from '../reports.service';
+
+const execFileAsync = promisify(execFile);
+
+@ApiTags('Dashboard')
+@Controller()
+export class DashboardController {
+  constructor(
+    private readonly data: DataService,
+    private readonly reports: ReportsService,
+    private readonly ai: AiService,
+    private readonly auth: AuthService,
+  ) {}
+
+  @Get('dashboard/summary')
+  async getDashboard(@Headers('x-dev-user') email?: string, @Query('business') business?: string) {
+    const user = await this.data.getUser(email);
+    const asOf = await this.data.getAsOfDate();
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const insts = await this.data.getScopedInstruments(user, business);
+      const open = insts.filter((i: any) => i.status !== 'CLOSED' && i.status !== 'DATA_ISSUE' && i.direction === 'ISSUED');
+      const bgs = open.filter((i: any) => i.kind === 'ISSUED_BG' || i.kind === 'SBLC');
+      const lcs = open.filter((i: any) => i.kind.includes('LC'));
+      const overdue = open.filter((i: any) => i.status === 'OVERDUE_FOR_CLOSURE');
+      const payDue = open.filter((i: any) => i.status === 'PAYMENT_DUE');
+      const limits: any[] = snap.bank_limits || [];
+      const totals = limits.filter((l) => l.limit_type === 'TOTAL');
+      const sumSanctioned = totals.reduce((a, b) => a + Number(b.sanctioned_inr || 0), 0);
+      const sumUsed = totals.reduce((a, b) => a + Number(b.used_inr || 0), 0);
+      const topSub = limits.filter((l) => l.limit_type !== 'TOTAL').sort((a, b) => Number(b.utilisation_pct || 0) - Number(a.utilisation_pct || 0))[0];
+      const releasedRows: any[] = snap.money_released || [];
+      const openBreaks = (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN' || b.status === 'IN_PROGRESS');
+      const statusCounts: Record<string, number> = {};
+      for (const i of insts) statusCounts[i.status] = (statusCounts[i.status] || 0) + 1;
+      const latestRun = (snap.pipeline_runs || [])[0];
+      return {
+        asOf,
+        lastSyncAt: latestRun?.finished_at || null,
+        tiles: {
+          openExposure: {
+            lcCount: lcs.length,
+            lcValueInr: lcs.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0),
+            bgCount: bgs.length,
+            bgValueInr: bgs.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0),
+          },
+          limitUsed: {
+            overallPct: sumSanctioned > 0 ? Math.round((sumUsed / sumSanctioned) * 1000) / 10 : 0,
+            topSubLimit: topSub ? { bank: topSub.bank_short, type: topSub.limit_type, pct: Number(topSub.utilisation_pct || 0) } : null,
+          },
+          overdueForClosure: {
+            count: overdue.length,
+            valueInr: overdue.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0),
+            commissionWastedInr: overdue.reduce((a: number, b: any) => a + Number(b.commission_wasted_to_date || 0), 0),
+          },
+          moneyReleasedYtd: {
+            limitInr: releasedRows.reduce((a, b) => a + Number(b.limit_freed_inr || 0), 0),
+            marginInr: releasedRows.reduce((a, b) => a + Number(b.margin_released_inr || 0), 0),
+            yearlyCommissionInr: releasedRows.reduce((a, b) => a + Number(b.yearly_commission_avoided_inr || 0), 0),
+          },
+          reconciliation: {
+            openBreaks: openBreaks.length,
+            valueInr: openBreaks.reduce((a: number, b: any) => a + Math.abs(Number(b.diff_inr || 0)), 0),
+            oldestDays: 0,
+          },
+          paymentsDue30d: {
+            count: payDue.length,
+            valueInr: payDue.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0),
+          },
+        },
+        exposureByBank: (snap.banks || []).map((b: any) => {
+          const lc = limits.find((l) => l.bank_id === b.id && l.limit_type === 'LC');
+          const bg = limits.find((l) => l.bank_id === b.id && l.limit_type === 'BG');
+          return {
+            bank: b.short_code,
+            lcUsedInr: Number(lc?.used_inr || 0),
+            bgUsedInr: Number(bg?.used_inr || 0),
+            lcLimitInr: Number(lc?.sanctioned_inr || 0),
+            bgLimitInr: Number(bg?.sanctioned_inr || 0),
+          };
+        }),
+        statusMix: Object.entries(statusCounts).map(([status, count]) => ({ status, count })).sort((a, b) => b.count - a.count),
+        expiryLadder: (() => {
+          const base = new Date(asOf).getTime();
+          return Array.from({ length: 10 }, (_, idx) => {
+            const startDay = idx * 7;
+            const endDay = startDay + 7;
+            let bg = 0;
+            let lc = 0;
+            for (const i of open) {
+              if (!i.end_date) continue;
+              const diffDays = Math.floor((new Date(i.end_date).getTime() - base) / 86400000);
+              if (diffDays >= startDay && diffDays < endDay) {
+                const cr = Number(i.amount_inr || 0) / 1e7;
+                if (String(i.kind).includes('LC')) lc += cr;
+                else bg += cr;
+              }
+            }
+            return { w: `W${idx + 1}`, bg: Math.round(bg * 10) / 10, lc: Math.round(lc * 10) / 10 };
+          });
+        })(),
+        todaysActions: (snap.alerts || []).filter((a: any) => a.status === 'OPEN').slice(0, 10),
+      };
+    }
+    const insts = (await this.data.getScopedInstruments(user, business)).map((i) => this.data.mapInstrument(i));
+    const open = insts.filter((i) => i.status !== 'CLOSED' && i.status !== 'DATA_ISSUE' && i.direction === 'ISSUED');
+    const bgs = open.filter((i) => i.kind === 'ISSUED_BG' || i.kind === 'SBLC');
+    const lcs = open.filter((i) => i.kind.includes('LC'));
+    const overdue = open.filter((i) => i.status === 'OVERDUE_FOR_CLOSURE');
+    const payDue = open.filter((i) => i.status === 'PAYMENT_DUE');
+
+    const latestRun = await this.data.prisma.pipelineRun.findFirst({
+      where: { status: 'SUCCESS' },
+      orderBy: { finishedAt: 'desc' },
+    });
+    const latestSnapDate = await this.data.prisma.limitSnapshot.findFirst({ orderBy: { asOf: 'desc' } });
+    const limits = latestSnapDate
+      ? await this.data.prisma.limitSnapshot.findMany({ where: { asOf: latestSnapDate.asOf }, include: { bank: true } })
+      : [];
+    const totals = limits.filter((l) => l.limitType === 'TOTAL');
+    const sumSanctioned = totals.reduce((a, b) => a + Number(b.sanctionedInr || 0), 0);
+    const sumUsed = totals.reduce((a, b) => a + Number(b.usedInr || 0), 0);
+    const topSub = limits
+      .filter((l) => l.limitType !== 'TOTAL')
+      .sort((a, b) => Number(b.utilisationPct || 0) - Number(a.utilisationPct || 0))[0];
+
+    const releasedRows = await this.data.prisma.moneyReleased.findMany();
+    const openBreaks = await this.data.prisma.reconBreak.findMany({
+      where: { status: { in: ['OPEN', 'IN_PROGRESS'] } },
+    });
+    const nowMs = new Date(asOf).getTime();
+    const openAlerts = await this.data.prisma.alert.findMany({
+      where: { status: 'OPEN' },
+      include: { instrument: true },
+      orderBy: [{ openedAt: 'desc' }],
+      take: 10,
+    });
+    const banks = await this.data.prisma.bank.findMany({ orderBy: { id: 'asc' } });
+
+    const statusCounts: Record<string, number> = {};
+    for (const i of insts) statusCounts[i.status] = (statusCounts[i.status] || 0) + 1;
+
+    return serializeJson({
+      asOf,
+      lastSyncAt: latestRun?.finishedAt?.toISOString() || null,
+      tiles: {
+        openExposure: {
+          lcCount: lcs.length,
+          lcValueInr: lcs.reduce((a, b) => a + Number(b.amount_inr || 0), 0),
+          bgCount: bgs.length,
+          bgValueInr: bgs.reduce((a, b) => a + Number(b.amount_inr || 0), 0),
+        },
+        limitUsed: {
+          overallPct: sumSanctioned > 0 ? Math.round((sumUsed / sumSanctioned) * 1000) / 10 : 0,
+          topSubLimit: topSub ? { bank: topSub.bank?.shortCode, type: topSub.limitType, pct: Number(topSub.utilisationPct || 0) } : null,
+        },
+        overdueForClosure: {
+          count: overdue.length,
+          valueInr: overdue.reduce((a, b) => a + Number(b.amount_inr || 0), 0),
+          commissionWastedInr: overdue.reduce((a, b) => a + Number(b.commission_wasted_to_date || 0), 0),
+        },
+        moneyReleasedYtd: {
+          limitInr: releasedRows.reduce((a, b) => a + Number(b.limitFreedInr || 0), 0),
+          marginInr: releasedRows.reduce((a, b) => a + Number(b.marginReleasedInr || 0), 0),
+          yearlyCommissionInr: releasedRows.reduce((a, b) => a + Number(b.yearlyCommissionAvoided || 0), 0),
+        },
+        reconciliation: {
+          openBreaks: openBreaks.length,
+          valueInr: openBreaks.reduce((a, b) => a + Math.abs(Number(b.diffInr || 0)), 0),
+          oldestDays: openBreaks.reduce(
+            (a, b) => Math.max(a, b.openedAt ? Math.max(0, Math.floor((nowMs - b.openedAt.getTime()) / 86400000)) : 0),
+            0,
+          ),
+        },
+        paymentsDue30d: {
+          count: payDue.length,
+          valueInr: payDue.reduce((a, b) => a + Number(b.amount_inr || 0), 0),
+        },
+      },
+      exposureByBank: banks.map((b) => {
+        const lc = limits.find((l) => l.bankId === b.id && l.limitType === 'LC');
+        const bg = limits.find((l) => l.bankId === b.id && l.limitType === 'BG');
+        return {
+          bank: b.shortCode,
+          lcUsedInr: Number(lc?.usedInr || 0),
+          bgUsedInr: Number(bg?.usedInr || 0),
+          lcLimitInr: Number(lc?.sanctionedInr || 0),
+          bgLimitInr: Number(bg?.sanctionedInr || 0),
+        };
+      }),
+      statusMix: Object.entries(statusCounts)
+        .map(([status, count]) => ({ status, count }))
+        .sort((a, b) => b.count - a.count),
+      todaysActions: openAlerts.map((a) => ({
+        id: Number(a.id),
+        rule_id: a.ruleId,
+        severity: a.severity,
+        title: a.title,
+        deal_no: a.instrument?.dealNo || null,
+        bank_ref_no: a.instrument?.bankRefNo || null,
+        status: a.status,
+        recommended_action: a.recommendedAction,
+      })),
+    });
+  }
+
+  @Get('metrics/trend')
+  async getMetricsTrend() {
+    const rows = await this.data.prisma.dailyExposureSnapshot.findMany({ orderBy: { asOf: 'asc' } });
+    return serializeJson({ rows });
+  }
+
+  @Get('cfo/flow-summary')
+  async getCfoFlowSummary(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      return snap.cfo_flow_summary || {
+        waiting: { bank: { count: 0, amount_inr: 0, margin_inr: 0 }, us: { count: 0, amount_inr: 0, margin_inr: 0 }, counterparty: { count: 0, amount_inr: 0, margin_inr: 0 } },
+        by_step: [],
+        top_stuck: [],
+      };
+    }
+    return {
+      waiting: { bank: { count: 0, amount_inr: 0, margin_inr: 0 }, us: { count: 0, amount_inr: 0, margin_inr: 0 }, counterparty: { count: 0, amount_inr: 0, margin_inr: 0 } },
+      by_step: [],
+      top_stuck: [],
+    };
+  }
+
+  @Get('timers')
+  async getTimers(@Query('state') state?: string, @Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      let rows: any[] = [];
+      for (const i of snap.instruments || []) {
+        for (const t of i.timers || []) {
+          rows.push({ ...t, instrument_id: i.id, deal_no: i.deal_no, bank_short: i.bank_short, kind: i.kind, rule_pack: i.rule_pack });
+        }
+      }
+      if (state) rows = rows.filter((r) => r.state === state);
+      return { total: rows.length, rows: rows.slice(0, 200) };
+    }
+    return { total: 0, rows: [] };
+  }
+
+  @Get('tasks')
+  async getTasks(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      return { total: (snap.tasks || []).length, rows: (snap.tasks || []).slice(0, 150) };
+    }
+    return { total: 0, rows: [] };
+  }
+}

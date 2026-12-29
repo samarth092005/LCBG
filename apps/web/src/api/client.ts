@@ -1,11 +1,17 @@
 const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1';
 
+function readToken(): string | null {
+  try {
+    return localStorage.getItem('lcbg_token');
+  } catch {
+    return null;
+  }
+}
+
 function authHeaders(userEmail: string): Record<string, string> {
   const hdrs: Record<string, string> = {};
-  try {
-    const token = localStorage.getItem('lcbg_token');
-    if (token) hdrs['Authorization'] = `Bearer ${token}`;
-  } catch {}
+  const token = readToken();
+  if (token) hdrs['Authorization'] = `Bearer ${token}`;
   if (userEmail) hdrs['X-Dev-User'] = userEmail;
   return hdrs;
 }

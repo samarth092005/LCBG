@@ -1,7 +1,7 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { BrowserRouter } from 'react-router-dom';
-import '@ibm/plex/css/ibm-plex.min.css';
+import './fonts.css';
 import './styles.scss';
 import App from './App';
 
