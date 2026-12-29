@@ -20,8 +20,12 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
   const [reqType, setReqType] = useState<'BG' | 'LC'>('BG');
   const [reqAmt, setReqAmt] = useState(60000000);
   const [result, setResult] = useState<any>(null);
+  const [limBank, setLimBank] = useState('HDFC');
+  const [limType, setLimType] = useState<'TOTAL' | 'BG' | 'LC'>('TOTAL');
+  const [limAmt, setLimAmt] = useState('');
+  const [limMsg, setLimMsg] = useState('');
 
-  useEffect(() => {
+  const reload = () => {
     apiFetch('/limits', user.email)
       .then((d) => {
         setLimits(d.limits || []);
@@ -31,7 +35,30 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
     apiFetch('/instruments', user.email)
       .then((d) => setInstruments(d.rows || []))
       .catch(() => {});
-  }, [user.email]);
+  };
+
+  useEffect(() => { reload(); }, [user.email]);
+
+  const saveLimit = async () => {
+    setLimMsg('');
+    const bankObj = banks.find((b) => b.short_code === limBank);
+    try {
+      await apiFetch('/facility-limits', user.email, {
+        method: 'POST',
+        body: JSON.stringify({
+          bank_id: bankObj?.id,
+          bank_short: limBank,
+          limit_type: limType,
+          sanctioned_inr: Number(limAmt || 0),
+        }),
+      });
+      setLimMsg(`Saved ${limBank} ${limType} limit: ${formatInrShort(Number(limAmt || 0))}.`);
+      setLimAmt('');
+      reload();
+    } catch (e: unknown) {
+      setLimMsg(e instanceof Error ? e.message : 'Failed to save limit');
+    }
+  };
 
   const summary = useMemo(() => {
     const totals = limits.filter((l) => l.limit_type === 'TOTAL');
@@ -156,6 +183,34 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
         <button type="button" className={`subtab ${sub === 'whatif' ? 'active' : ''}`} onClick={() => setSub('whatif')}>
           What-If Simulator
         </button>
+      </div>
+
+      {/* Inline Facility Limit Editor */}
+      <div className="card" style={{ marginBottom: '1rem', padding: '0.85rem 1rem' }}>
+        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+          <div>
+            <label className="m-label">Bank</label>
+            <select className="m-select" style={{ width: 120 }} value={limBank} onChange={(e) => setLimBank(e.target.value)}>
+              {['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => <option key={b}>{b}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="m-label">Bucket</label>
+            <select className="m-select" style={{ width: 110 }} value={limType} onChange={(e) => setLimType(e.target.value as 'TOTAL' | 'BG' | 'LC')}>
+              <option value="TOTAL">TOTAL</option>
+              <option value="BG">BG</option>
+              <option value="LC">LC</option>
+            </select>
+          </div>
+          <div>
+            <label className="m-label">Sanctioned Limit (INR)</label>
+            <input className="m-input mono" type="number" placeholder="e.g. 500000000" value={limAmt} onChange={(e) => setLimAmt(e.target.value)} style={{ width: 180 }} />
+          </div>
+          <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={!limAmt} onClick={saveLimit}>
+            Save Facility Limit
+          </button>
+          {limMsg && <span style={{ fontSize: 12.5, color: 'var(--m-muted)' }}>{limMsg}</span>}
+        </div>
       </div>
 
       {sub === 'whatif' ? (

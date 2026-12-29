@@ -34,6 +34,26 @@ export const WorkbenchPage: React.FC<{
   const [reqClaim, setReqClaim] = useState('');
   const [reqPo, setReqPo] = useState('');
   const [precheckResult, setPrecheckResult] = useState<any>(null);
+  const [propGate, setPropGate] = useState('CREATION');
+  const [propSummary, setPropSummary] = useState('');
+
+  const createProposal = async () => {
+    if (!propSummary.trim()) return;
+    setBusy(true);
+    try {
+      await apiFetch('/agents/proposals', user.email, {
+        method: 'POST',
+        body: JSON.stringify({ agent: propGate, summary: propSummary.trim(), confidence: 1.0 }),
+      });
+      setPropSummary('');
+      notify('ok', 'Approval proposal submitted.');
+      loadAll();
+    } catch (e: unknown) {
+      notify('err', e instanceof Error ? e.message : 'Failed to create proposal');
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const notify = (kind: 'ok' | 'err', text: string) => {
     setMsg({ kind, text });
@@ -318,7 +338,21 @@ export const WorkbenchPage: React.FC<{
       )}
 
       {tab === 'approvals' && (
-        <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+          <div className="card" style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', padding: '0.8rem 1rem' }}>
+            <select className="m-select" style={{ width: 200 }} value={propGate} onChange={(e) => setPropGate(e.target.value)}>
+              <option value="CREATION">Gate 1: Creation</option>
+              <option value="AMENDMENT">Gate 2: Increase / Extension</option>
+              <option value="WAIVER">Gate 3: Discrepancy Waiver</option>
+              <option value="INVOCATION">Gate 4: Invocation</option>
+              <option value="CLOSURE_NO_ORIGINAL">Gate 5: Closure w/o Original</option>
+            </select>
+            <input className="m-input" style={{ flex: 1, minWidth: 200 }} placeholder="Proposal summary (deal ref, amount, reason)…" value={propSummary} onChange={(e) => setPropSummary(e.target.value)} />
+            <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={busy || !propSummary.trim()} onClick={createProposal}>
+              Submit for Approval
+            </button>
+          </div>
+          <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
           <div className="m-table-wrap">
             <table className="m-table">
               <thead>
@@ -348,6 +382,7 @@ export const WorkbenchPage: React.FC<{
               </tbody>
             </table>
           </div>
+        </div>
         </div>
       )}
 

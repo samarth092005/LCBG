@@ -131,7 +131,8 @@ export const DetailDrawer: React.FC<{
   inst: any | null;
   onClose: () => void;
   onOpenFull: (id: string) => void;
-}> = ({ inst, onClose, onOpenFull }) => {
+  onAskAi?: () => void;
+}> = ({ inst, onClose, onOpenFull, onAskAi }) => {
   React.useEffect(() => {
     if (!inst) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -228,6 +229,11 @@ export const DetailDrawer: React.FC<{
         </div>
 
         <div style={{ marginTop: 'auto', display: 'flex', gap: '0.6rem' }}>
+          {onAskAi && (
+            <button type="button" className="m-btn m-btn-soft m-btn-lg" onClick={() => { onClose(); onAskAi(); }}>
+              Ask AI
+            </button>
+          )}
           <button type="button" className="m-btn m-btn-primary m-btn-lg" style={{ flex: 1, justifyContent: 'center' }} onClick={() => { onClose(); onOpenFull(String(inst.id)); }}>
             Open full case &amp; actions <ArrowRight size={15} />
           </button>

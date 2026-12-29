@@ -1,0 +1,260 @@
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Checkmark, Copy, Document, Printer, Renew } from '@carbon/icons-react';
+import { apiFetch, apiUpload } from '../api/client';
+import { SessionUser } from './AuthView';
+
+export const CaseActionsPanel: React.FC<{
+  inst: any;
+  user: SessionUser;
+  onReload: () => void;
+  onToast: (msg: string) => void;
+}> = ({ inst, user, onReload, onToast }) => {
+  const navigate = useNavigate();
+  const isBg = inst.kind === 'ISSUED_BG' || inst.kind === 'RECEIVED_BG' || inst.kind === 'SBLC';
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState('');
+
+  // Record Bank Event
+  const [evType, setEvType] = useState<'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION'>('ISSUED');
+  const [evRef, setEvRef] = useState('');
+  const [evDate, setEvDate] = useState('');
+  const [evNote, setEvNote] = useState('');
+
+  // Custody (BG)
+  const [holder, setHolder] = useState('TREASURY_SAFE');
+  const [custNote, setCustNote] = useState('');
+
+  // OCR Auto-Read
+  const [ocrFile, setOcrFile] = useState<File | null>(null);
+  const [ocrResult, setOcrResult] = useState<any>(null);
+
+  // AI Explain / Draft
+  const [aiOut, setAiOut] = useState<{ title: string; text: string } | null>(null);
+
+  const runBankEvent = async () => {
+    if (!evRef.trim()) return setMsg('Document reference is required.');
+    setBusy(true);
+    setMsg('');
+    try {
+      await apiFetch(`/instruments/${inst.id}/bank-event`, user.email, {
+        method: 'POST',
+        body: JSON.stringify({ event_type: evType, doc_ref: evRef.trim(), event_date: evDate || undefined, note: evNote }),
+      });
+      setEvRef('');
+      setEvNote('');
+      onToast(`Bank event (${evType}) recorded & logged.`);
+      onReload();
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'Failed to record bank event');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runCustody = async () => {
+    setBusy(true);
+    setMsg('');
+    try {
+      await apiFetch(`/instruments/${inst.id}/custody`, user.email, {
+        method: 'POST',
+        body: JSON.stringify({ holder, note: custNote || `Custody recorded by ${user.email}` }),
+      });
+      setCustNote('');
+      onToast(`BG custody updated: ${holder}`);
+      onReload();
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'Failed to save custody');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runOcr = async () => {
+    if (!ocrFile) return;
+    setBusy(true);
+    setMsg('');
+    setOcrResult(null);
+    try {
+      const fd = new FormData();
+      fd.append('file', ocrFile);
+      fd.append('deal_no', inst.bank_ref_no || inst.deal_no);
+      const res = await apiUpload('/documents/ocr-extract', user.email, fd);
+      setOcrResult(res);
+      onToast('Document scanned & indexed into RAG.');
+      onReload();
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'OCR extraction failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runRederive = async () => {
+    setBusy(true);
+    try {
+      await apiFetch(`/instruments/${inst.id}/rederive`, user.email, { method: 'POST', body: JSON.stringify({}) });
+      onToast('Case status & blockers re-derived.');
+      onReload();
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'Re-derive failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runExplain = async () => {
+    setBusy(true);
+    try {
+      const res = await apiFetch('/agents/explain', user.email, {
+        method: 'POST',
+        body: JSON.stringify({ instrument_id: String(inst.id), deal_no: inst.deal_no, status: inst.status }),
+      });
+      setAiOut({ title: 'AI Case Explanation', text: res.explanation || res.text || 'No explanation returned.' });
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'AI explain failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const runDraft = async () => {
+    setBusy(true);
+    try {
+      const res = await apiFetch('/agents/draft', user.email, {
+        method: 'POST',
+        body: JSON.stringify({
+          instrument_id: String(inst.id),
+          deal_no: inst.deal_no,
+          bank: inst.bank_short,
+          counterparty: inst.counterparty_name,
+          purpose: inst.status === 'OVERDUE_FOR_CLOSURE' ? 'CANCELLATION' : 'FOLLOW_UP',
+        }),
+      });
+      setAiOut({ title: 'Draft Bank Letter (never auto-sent)', text: res.draft || res.text || 'Draft generated.' });
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : 'Draft generation failed');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const verifyDoc = async (docId: string, action: 'verify' | 'reject') => {
+    setBusy(true);
+    try {
+      await apiFetch(`/documents/${encodeURIComponent(docId)}/${action}`, user.email, {
+        method: 'POST',
+        body: JSON.stringify(action === 'reject' ? { reason: 'Mismatch / unreadable scan' } : { note: 'Verified' }),
+      });
+      onToast(action === 'verify' ? 'Document verified.' : 'Document rejected.');
+      onReload();
+    } catch (e: unknown) {
+      setMsg(e instanceof Error ? e.message : `Document ${action} failed`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div style={{ display: 'grid', gap: '1rem', marginTop: '1rem' }}>
+      {/* Quick Action Toolbar */}
+      <div className="card" style={{ padding: '0.75rem 1rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+        <button type="button" className="m-btn m-btn-soft m-btn-sm" disabled={busy} onClick={runExplain}>
+          AI Explain
+        </button>
+        <button type="button" className="m-btn m-btn-soft m-btn-sm" disabled={busy} onClick={runDraft}>
+          Draft Bank Letter
+        </button>
+        <button type="button" className="m-btn m-btn-ghost m-btn-sm" disabled={busy} onClick={runRederive}>
+          <Renew size={13} /> Re-derive Status
+        </button>
+        <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate('/reconcile')}>
+          Open SAP vs Bank Check →
+        </button>
+        <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => window.print()}>
+          <Printer size={13} /> Print Case
+        </button>
+        {msg && <span style={{ fontSize: 12, color: 'var(--m-rose)', marginLeft: 'auto' }}>{msg}</span>}
+      </div>
+
+      {aiOut && (
+        <div className="card">
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+            <h4 className="card-title" style={{ margin: 0 }}>{aiOut.title}</h4>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => { navigator.clipboard?.writeText(aiOut.text); onToast('Copied.'); }}>
+                <Copy size={13} /> Copy
+              </button>
+              <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => setAiOut(null)}>Close</button>
+            </div>
+          </div>
+          <div style={{ fontSize: 13, whiteSpace: 'pre-wrap', lineHeight: 1.5 }}>{aiOut.text}</div>
+        </div>
+      )}
+
+      {/* 2-col: Record Bank Event + OCR Upload */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1rem' }}>
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+          <h4 className="card-title" style={{ margin: 0 }}>Record Bank Event</h4>
+          <p className="card-sub" style={{ margin: 0 }}>Updates case status and appends to history. Document ref required.</p>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+            <select className="m-select" value={evType} onChange={(e) => setEvType(e.target.value as any)}>
+              <option value="ISSUED">Issued</option>
+              <option value="AMENDED">Amended</option>
+              <option value="CHARGES">Charges Debit</option>
+              <option value="PAYMENT">Payment</option>
+              <option value="CANCELLATION">Cancellation</option>
+            </select>
+            <input className="m-input mono" type="date" value={evDate} onChange={(e) => setEvDate(e.target.value)} />
+          </div>
+          <input className="m-input mono" placeholder="Bank advice / document ref (required)" value={evRef} onChange={(e) => setEvRef(e.target.value)} />
+          <input className="m-input" placeholder="Short note (optional)" value={evNote} onChange={(e) => setEvNote(e.target.value)} />
+          <button type="button" className="m-btn m-btn-primary m-btn-sm" style={{ alignSelf: 'flex-start' }} disabled={busy || !evRef.trim()} onClick={runBankEvent}>
+            <Checkmark size={13} /> Save Bank Event
+          </button>
+        </div>
+
+        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+          <h4 className="card-title" style={{ margin: 0 }}>Auto-Read Document (OCR)</h4>
+          <p className="card-sub" style={{ margin: 0 }}>Upload PDF / PNG / JPG — extracts fields with confidence scores &amp; indexes for Ask AI.</p>
+          <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(e) => setOcrFile(e.target.files?.[0] || null)} />
+          <button type="button" className="m-btn m-btn-soft m-btn-sm" style={{ alignSelf: 'flex-start' }} disabled={busy || !ocrFile} onClick={runOcr}>
+            <Document size={13} /> {busy ? 'Reading…' : 'Scan & Extract'}
+          </button>
+          {ocrResult && (
+            <div style={{ background: 'var(--m-surface-muted)', borderRadius: 8, padding: '0.6rem 0.75rem', fontSize: 12 }}>
+              <div><strong>Type:</strong> {ocrResult.doc_type} · <strong>Review:</strong> {ocrResult.review_status}</div>
+              {ocrResult.low_confidence_fields?.length > 0 && (
+                <div style={{ color: 'var(--m-rose)', marginTop: 2 }}>Low confidence: {ocrResult.low_confidence_fields.join(', ')}</div>
+              )}
+              {ocrResult.extracted_text_preview && (
+                <div style={{ color: 'var(--m-muted)', marginTop: 4 }}>{ocrResult.extracted_text_preview}</div>
+              )}
+              <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => verifyDoc(ocrResult.sha256?.slice(0, 12) || String(inst.id), 'verify')}>Verify</button>
+                <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => verifyDoc(ocrResult.sha256?.slice(0, 12) || String(inst.id), 'reject')}>Reject</button>
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Original BG Custody */}
+      {isBg && (
+        <div className="card" style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <strong style={{ fontSize: 13 }}>Original BG Custody:</strong>
+          <select className="m-select" style={{ width: 170 }} value={holder} onChange={(e) => setHolder(e.target.value)}>
+            <option value="TREASURY_SAFE">Treasury Safe</option>
+            <option value="BENEFICIARY">With Beneficiary</option>
+            <option value="BANK">Returned to Bank</option>
+            <option value="COURIER">In Transit / Courier</option>
+          </select>
+          <input className="m-input" style={{ flex: 1, minWidth: 160 }} placeholder="Custody note / courier ref" value={custNote} onChange={(e) => setCustNote(e.target.value)} />
+          <button type="button" className="m-btn m-btn-soft m-btn-sm" disabled={busy} onClick={runCustody}>
+            Save Custody
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

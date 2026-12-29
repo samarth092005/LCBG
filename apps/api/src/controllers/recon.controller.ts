@@ -295,25 +295,29 @@ export class ReconController {
   @Post('blockers/:id/resolve')
   async resolveBlocker(
     @Param('id') id: string,
-    @Body() body: { note?: string },
+    @Body() body: { note?: string; fix_type?: string },
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
     const note = (body?.note || '').trim() || 'Cleared by Treasury';
+    const fixType = (body?.fix_type || 'CONFIRM').toUpperCase();
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
       snap.blockers = snap.blockers || [];
       const b = snap.blockers.find((x: any) => String(x.id) === String(id));
       if (!b) throw new NotFoundException('Blocker not found');
-      b.status = 'RESOLVED';
+      b.status = fixType === 'FLAG_SAP' ? 'SAP_FLAGGED' : 'RESOLVED';
+      b.fix_type_used = fixType;
       b.resolved_by = user.email;
       b.resolved_note = note;
       b.resolved_at = new Date().toISOString();
       this.data.persistSnapshot();
+      await this.data.logEvent(user, 'BLOCKER_RESOLVED', 'blocker', id, null, { fix_type: fixType, note });
       return { ok: true, blocker: b };
     }
-    await this.data.logEvent(user, 'BLOCKER_RESOLVED', 'blocker', id, null, { note });
-    return { ok: true, id, status: 'RESOLVED', resolved_by: user.email, resolved_note: note };
+    await this.data.logEvent(user, 'BLOCKER_RESOLVED', 'blocker', id, null, { fix_type: fixType, note });
+    return { ok: true, id, status: fixType === 'FLAG_SAP' ? 'SAP_FLAGGED' : 'RESOLVED', resolved_by: user.email, resolved_note: note };
   }
 
   @Get('recon/coverage')

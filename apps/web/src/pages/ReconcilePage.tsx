@@ -256,7 +256,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                   {selected.note && <div className="card-sub" style={{ marginBottom: '0.5rem' }}><strong>Last note:</strong> {selected.note}</div>}
                   <label className="m-label">Investigation note / acceptance reason</label>
                   <textarea className="m-textarea" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
-                  <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.85rem' }}>
+                  <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.85rem', flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className="m-btn m-btn-soft m-btn-sm"
@@ -265,6 +265,23 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                         .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
                     >
                       Save note
+                    </button>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-ghost m-btn-sm"
+                      onClick={() => apiFetch('/agents/recon-investigate', user.email, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          break_id: selected.id,
+                          break_type: selected.break_type,
+                          bank: selected.bank,
+                          diff_inr: selected.diff_inr,
+                        }),
+                      })
+                        .then((r) => { setNote(r.note || ''); setStatusMsg({ kind: 'ok', text: 'AI draft note populated for review.' }); })
+                        .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
+                    >
+                      AI Investigate
                     </button>
                     <button
                       type="button"

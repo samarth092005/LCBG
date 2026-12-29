@@ -84,7 +84,7 @@ export default function App() {
   }
 
   const navItems = [
-    { label: 'Overview', path: '/', Icon: Dashboard, active: location.pathname === '/' },
+    { label: 'Overview', path: '/overview', Icon: Dashboard, active: location.pathname === '/' || location.pathname === '/overview' },
     { label: 'LC & BG Register', path: '/register', Icon: ListBulleted, active: location.pathname.startsWith('/register') || location.pathname.startsWith('/portfolio') || location.pathname.startsWith('/cases') || location.pathname.startsWith('/instruments') || location.pathname.startsWith('/deals') },
     { label: 'Action Queue', path: '/alerts', Icon: Notification, active: location.pathname.startsWith('/alerts') || location.pathname.startsWith('/tasks') || location.pathname.startsWith('/workbench'), badge: openAlerts },
     { label: 'Bank Check', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
@@ -164,7 +164,15 @@ export default function App() {
 
         <main className="workspace">
           <Routes>
-            <Route path="/" element={<OverviewPage user={user} onNavigate={navigate} onToast={showToast} />} />
+            <Route
+              path="/"
+              element={
+                user.role === 'CFO' || user.role === 'VIEWER'
+                  ? <OverviewPage user={user} onNavigate={navigate} onToast={showToast} />
+                  : <Navigate to="/tasks" replace />
+              }
+            />
+            <Route path="/overview" element={<OverviewPage user={user} onNavigate={navigate} onToast={showToast} />} />
             <Route path="/tasks" element={<WorkbenchPage user={user} onToast={showToast} />} />
             <Route path="/register" element={<PortfolioPage user={user} onInspect={setInspect} />} />
             <Route path="/portfolio" element={<Navigate to="/register" replace />} />
@@ -186,6 +194,7 @@ export default function App() {
         inst={inspect}
         onClose={() => setInspect(null)}
         onOpenFull={(id) => navigate(`/cases/${id}`)}
+        onAskAi={() => setAskOpen(true)}
       />
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={cmdItems} />

@@ -4,6 +4,7 @@ import { ArrowLeft, CheckmarkFilled } from '@carbon/icons-react';
 import { apiFetch, apiUpload } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 import { BankBadge } from '../components/BankBadge';
+import { CaseActionsPanel } from '../components/CaseActionsPanel';
 import { StatusPill } from '../components/StatusPill';
 import { formatDate, formatInrExact, formatInrShort } from '../utils/format';
 
@@ -731,6 +732,10 @@ export const InstrumentDetailPage: React.FC<{
             </div>
           </div>
         </div>
+      )}
+
+      {isOperator && (
+        <CaseActionsPanel inst={inst} user={user} onReload={load} onToast={onToast} />
       )}
 
       {/* Draft Letter Modal */}
