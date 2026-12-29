@@ -43,7 +43,7 @@ export const InstrumentDetailPage: React.FC<{
   const { id } = useParams();
   const navigate = useNavigate();
   const [inst, setInst] = useState<any>(null);
-  const [tab, setTab] = useState<'docs' | 'checks' | 'history' | 'tech'>('docs');
+  const [tab, setTab] = useState<'overview' | 'docs' | 'actions' | 'checks' | 'history' | 'tech'>('overview');
   const [postings, setPostings] = useState<any[] | null>(null);
   const [postingsErr, setPostingsErr] = useState('');
   const [letter, setLetter] = useState<any>(null);
@@ -409,36 +409,7 @@ export const InstrumentDetailPage: React.FC<{
         )}
       </div>
 
-      {/* 4. Horizontal Date Line with Today marker */}
-      <div className="card" style={{ marginBottom: '1rem' }}>
-        <h3 className="card-title" style={{ marginBottom: '0.25rem' }}>Dates</h3>
-        <div className="dl-wrap">
-          <div className="dl-bar">
-            <div style={{ width: `${view.pctValid}%`, background: '#cfe9d9' }} />
-            {view.isBg && view.pctClaim > view.pctValid && (
-              <div style={{ width: `${view.pctClaim - view.pctValid}%`, background: '#f6dcae' }} />
-            )}
-            {view.pctToday > view.pctClaim && (
-              <div style={{ width: `${view.pctToday - view.pctClaim}%`, background: '#f4c4c6' }} />
-            )}
-          </div>
-          <div className="dl-dot" style={{ left: '0%', borderColor: '#10b981' }} />
-          <div className="dl-mk" style={{ left: '4%' }}><b>{formatDate(inst.start_date)}</b>Issued</div>
-          <div className="dl-dot" style={{ left: `${view.pctValid}%`, borderColor: view.dEnd < 0 ? '#10b981' : '#5252e0' }} />
-          <div className="dl-mk" style={{ left: `${Math.min(88, Math.max(18, view.pctValid))}%` }}><b>{formatDate(inst.end_date)}</b>{view.isBg ? 'Valid until' : 'Expiry'}</div>
-          {view.isBg && inst.claim_expiry_date && (
-            <>
-              <div className="dl-dot" style={{ left: `${view.pctClaim}%`, borderColor: view.dClaim !== null && view.dClaim < 0 ? '#ef4444' : '#f59e0b' }} />
-              <div className="dl-mk top" style={{ left: `${Math.min(88, Math.max(25, view.pctClaim - 6))}%` }}><b>{formatDate(inst.claim_expiry_date)}</b>Claim until</div>
-            </>
-          )}
-          <div className="dl-today" style={{ left: `${Math.min(92, Math.max(8, view.pctToday))}%`, transform: 'translateX(-50%)' }}>
-            <span style={{ whiteSpace: 'nowrap' }}>Today · {formatDate(view.asOf).slice(0, 6)}</span>
-          </div>
-        </div>
-      </div>
-
-      {/* 5. Journey — 6 plain stages, only current open */}
+      {/* 4. Journey — 6 plain stages, only current open (redundant Dates bar removed) */}
       <div className="card" style={{ marginBottom: '1rem' }}>
         <h3 className="card-title" style={{ marginBottom: '0.85rem' }}>Journey</h3>
         <div className="plain-stages">
@@ -455,87 +426,96 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       </div>
 
-      {/* 6. Money + SAP vs Bank */}
-      <div className="grid-2">
-        <div className="card">
-          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Money</h3>
-          <table className="m-table">
-            <tbody>
-              <tr><td>Margin held (FD)</td><td className="num mono">{formatInrExact(inst.required_margin_inr)}</td></tr>
-              <tr><td>Commission + GST paid so far</td><td className="num mono">{formatInrExact(view.commPaid)}</td></tr>
-              {view.isBg && <tr><td>Commission since claim ended (wasted)</td><td className="num mono" style={{ color: view.wastedInr > 0 ? 'var(--m-rose)' : 'inherit' }}>{formatInrExact(view.wastedInr)}</td></tr>}
-              {!view.isBg && inst.currency && inst.currency !== 'INR' && (
-                <>
-                  <tr><td>Original currency</td><td className="num mono">{inst.currency} {Number(inst.amount || 0).toLocaleString('en-IN')}</td></tr>
-                  <tr><td>Charge bearer (MT700 71D)</td><td className="num mono" style={{ color: inst.charges_bearer ? 'inherit' : 'var(--m-muted)' }}>{inst.charges_bearer || 'Not captured'}</td></tr>
-                  <tr><td>Payment FX rate</td><td className="num mono" style={{ color: inst.fx_rate ? 'inherit' : 'var(--m-muted)' }}>{inst.fx_rate ? `₹${inst.fx_rate} / ${inst.currency}` : 'Pending settlement'}</td></tr>
-                </>
-              )}
-              <tr><td><strong>Freed when closed</strong></td><td className="num" style={{ color: 'var(--m-emerald)', fontWeight: 600 }}>{view.marginShort} margin + {view.amtShort} limit</td></tr>
-            </tbody>
-          </table>
-        </div>
-
-        <div className="card">
-          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>SAP vs Bank</h3>
-          <table className="m-table">
-            <thead><tr><th /><th>SAP TRM</th><th>FI books</th><th>Bank</th></tr></thead>
-            <tbody>
-              <tr>
-                <td>Amount</td>
-                <td className="mono">{view.amtShort}</td>
-                <td className="mono">{view.amtShort}</td>
-                <td className="mono">
-                  {(inst.breaks || []).some((b: any) => b.break_type === 'TERMS_DIFFER')
-                    ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Terms differ ✗</span>
-                    : <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>}
-                </td>
-              </tr>
-              <tr>
-                <td>Status</td>
-                <td>{inst.status === 'CLOSED' ? 'Closed' : 'Open'}</td>
-                <td>{inst.status === 'CLOSED' ? 'Closed' : 'Open'}</td>
-                <td>
-                  {(inst.breaks || []).some((b: any) => b.break_type === 'SAP_NOT_BANK')
-                    ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Cancelled ✗</span>
-                    : <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>}
-                </td>
-              </tr>
-              <tr>
-                <td>{view.isBg ? 'Claim until' : 'Expiry'}</td>
-                <td className="mono">{formatDate(view.isBg ? inst.claim_expiry_date : inst.end_date)}</td>
-                <td>—</td>
-                <td className="mono" style={{ color: 'var(--m-subtle)' }}>No bank data</td>
-              </tr>
-              <tr>
-                <td>Charges</td>
-                <td className="mono">{formatInrShort(view.commPaid)}</td>
-                <td className="mono">{formatInrShort(view.commPaid)}</td>
-                <td>
-                  {(inst.breaks || []).some((b: any) => b.break_type === 'COMMISSION_OVER')
-                    ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Diff ✗</span>
-                    : <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>}
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      {/* 5. Clean Tabbed Case Workspace */}
+      <div className="ops-divider">Case Workspace · {tpl.label}</div>
+      <div className="subtabs">
+        {([
+          ['overview', 'Overview'],
+          ['docs', `Documents (${(inst.docs || []).length}/${(inst.flow?.required_documents || []).length})`],
+          ...(isOperator ? [['actions', 'Actions & Events'] as const] : []),
+          ['checks', `Checks (${closureChecks.filter((c) => c.done).length}/${closureChecks.length})`],
+          ['history', `History (${(inst.history || []).length})`],
+          ...(isOperator ? [['tech', 'Technical'] as const] : []),
+        ] as const).map(([k, lbl]) => (
+          <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
+        ))}
       </div>
 
-      {/* 7. Treasury & Finance only — hidden from CFO/Viewer */}
-      {isOperator ? (
-        <>
-          <div className="ops-divider">Case Workspace · {tpl.label}</div>
-          <div className="subtabs">
-            {([
-              ['docs', `Documents (${(inst.docs || []).length}/${(inst.flow?.required_documents || []).length} uploaded)`],
-              ['checks', `Checks (${closureChecks.filter((c) => c.done).length}/${closureChecks.length})`],
-              ['history', `History (${(inst.history || []).length})`],
-              ['tech', 'Technical'],
-            ] as const).map(([k, lbl]) => (
-              <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
-            ))}
+      {tab === 'overview' && (
+        <div className="grid-2">
+          <div className="card">
+            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Money &amp; Exposure</h3>
+            <table className="m-table">
+              <tbody>
+                <tr><td>Margin held (FD)</td><td className="num mono">{formatInrExact(inst.required_margin_inr)}</td></tr>
+                <tr><td>Commission + GST paid so far</td><td className="num mono">{formatInrExact(view.commPaid)}</td></tr>
+                {view.isBg && <tr><td>Commission since claim ended (wasted)</td><td className="num mono" style={{ color: view.wastedInr > 0 ? 'var(--m-rose)' : 'inherit' }}>{formatInrExact(view.wastedInr)}</td></tr>}
+                {!view.isBg && inst.currency && inst.currency !== 'INR' && (
+                  <>
+                    <tr><td>Original currency</td><td className="num mono">{inst.currency} {Number(inst.amount || 0).toLocaleString('en-IN')}</td></tr>
+                    <tr><td>Charge bearer (MT700 71D)</td><td className="num mono" style={{ color: inst.charges_bearer ? 'inherit' : 'var(--m-muted)' }}>{inst.charges_bearer || 'Not captured'}</td></tr>
+                    <tr><td>Payment FX rate</td><td className="num mono" style={{ color: inst.fx_rate ? 'inherit' : 'var(--m-muted)' }}>{inst.fx_rate ? `₹${inst.fx_rate} / ${inst.currency}` : 'Pending settlement'}</td></tr>
+                  </>
+                )}
+                <tr><td><strong>Freed when closed</strong></td><td className="num" style={{ color: 'var(--m-emerald)', fontWeight: 600 }}>{view.marginShort} margin + {view.amtShort} limit</td></tr>
+              </tbody>
+            </table>
           </div>
+
+          <div className="card">
+            <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>SAP vs Bank</h3>
+            <table className="m-table">
+              <thead><tr><th /><th>SAP TRM</th><th>FI books</th><th>Bank</th></tr></thead>
+              <tbody>
+                <tr>
+                  <td>Amount</td>
+                  <td className="mono">{view.amtShort}</td>
+                  <td className="mono">{view.amtShort}</td>
+                  <td className="mono">
+                    {(inst.breaks || []).some((b: any) => b.break_type === 'TERMS_DIFFER')
+                      ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Terms differ ✗</span>
+                      : <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>}
+                  </td>
+                </tr>
+                <tr>
+                  <td>Status</td>
+                  <td>{inst.status === 'CLOSED' ? 'Closed' : 'Open'}</td>
+                  <td>{inst.status === 'CLOSED' ? 'Closed' : 'Open'}</td>
+                  <td>
+                    {(inst.breaks || []).some((b: any) => b.break_type === 'SAP_NOT_BANK')
+                      ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Cancelled ✗</span>
+                      : <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>}
+                  </td>
+                </tr>
+                <tr>
+                  <td>{view.isBg ? 'Claim until' : 'Expiry'}</td>
+                  <td className="mono">{formatDate(view.isBg ? inst.claim_expiry_date : inst.end_date)}</td>
+                  <td>—</td>
+                  <td className="mono" style={{ color: 'var(--m-subtle)' }}>No bank data</td>
+                </tr>
+                <tr>
+                  <td>Charges</td>
+                  <td className="mono">{formatInrShort(view.commPaid)}</td>
+                  <td className="mono">{formatInrShort(view.commPaid)}</td>
+                  <td>
+                    {(inst.breaks || []).some((b: any) => b.break_type === 'COMMISSION_OVER')
+                      ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Diff ✗</span>
+                      : <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>}
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div style={{ fontSize: 11.5, color: 'var(--m-muted)', marginTop: '0.6rem' }}>{tpl.bankMissingHint}</div>
+          </div>
+        </div>
+      )}
+
+      {tab === 'actions' && isOperator && (
+        <CaseActionsPanel inst={inst} user={user} asOf={view.asOf} onReload={load} onToast={onToast} />
+      )}
+
+      {true && (
+        <>
 
           {tab === 'docs' && (
             <div style={{ display: 'grid', gap: '1rem' }}>
@@ -708,8 +688,6 @@ export const InstrumentDetailPage: React.FC<{
             </div>
           )}
         </>
-      ) : (
-        <div className="ops-divider">Read-only executive view · Documents, checks &amp; editable SAP fields are managed by Treasury and Finance.</div>
       )}
 
       {/* Upload Modal */}
@@ -742,9 +720,7 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       )}
 
-      {isOperator && (
-        <CaseActionsPanel inst={inst} user={user} asOf={view.asOf} onReload={load} onToast={onToast} />
-      )}
+      {/* CaseActionsPanel now lives cleanly inside the Actions & Events tab */}
 
       {/* Draft Letter Modal */}
       {letter && (
