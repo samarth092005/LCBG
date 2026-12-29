@@ -54,10 +54,38 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
       return;
     }
 
-    const demoMatch = DEMO_USERS.find((u) => u.email.toLowerCase() === email.trim().toLowerCase());
-    const user: SessionUser = demoMatch || { email: email.trim(), name: email.split('@')[0], role: 'CFO', companyCode: '1000' };
-    try { localStorage.setItem('lcbg_session', JSON.stringify(user)); } catch {}
-    onAuth(user, false);
+    try {
+      const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1';
+      fetch(`${API_BASE}/auth/login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: email.trim(), password }),
+      })
+        .then(async (res) => {
+          if (!res.ok) {
+            const err = await res.json().catch(() => ({ message: 'Invalid email or password.' }));
+            setError(err.message || 'Sign in failed.');
+            return;
+          }
+          const data = await res.json();
+          const user: SessionUser = {
+            email: data.user.email,
+            name: data.user.name,
+            role: data.user.role,
+            companyCode: data.user.companyCode || '1000',
+          };
+          try {
+            localStorage.setItem('lcbg_token', data.token);
+            localStorage.setItem('lcbg_session', JSON.stringify(user));
+          } catch {}
+          onAuth(user, false);
+        })
+        .catch(() => {
+          setError('Unable to reach authentication server.');
+        });
+    } catch {
+      setError('Authentication request failed.');
+    }
   };
 
   const quickLogin = (u: SessionUser) => {

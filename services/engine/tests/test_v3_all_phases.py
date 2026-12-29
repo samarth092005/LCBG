@@ -18,6 +18,7 @@ from lcbg_engine.docs.lc_pipeline import (
     build_47a_checklist,
     check_lc_documents,
     classify_document,
+    extract_basic_doc_fields,
     extract_mt700_tags,
     sanitize_doc_text,
 )
@@ -121,6 +122,16 @@ class TestTradeVaultV3Phases(unittest.TestCase):
         self.assertEqual(classify_document("cert.pdf", "Beneficiary Certificate confirming original documents dispatched"), "BENEFICIARY_CERT")
         self.assertEqual(classify_document("rel.pdf", "Release Letter — buyer submitted BoE"), "RELEASE_LETTER")
         self.assertEqual(classify_document("wt.pdf", "Weight Certificate gross 1200 kg"), "WEIGHT_CERT")
+        self.assertEqual(classify_document("inv.pdf", "COMMERCIAL INVOICE\nSupplier Ltd\nNote: goods shipped on board vessel XYZ"), "COMMERCIAL_INVOICE")
+
+        # Regex field extraction & NEEDS_REVIEW on missing fields
+        extracted = extract_basic_doc_fields("LC No: ENB/LC/2027/000184\nInvoice Amount: USD 50,000.00\nOn-Board Date: 2027-04-28\nInsured Amount: USD 55,000")
+        self.assertEqual(extracted["lc_ref_no"], "ENB/LC/2027/000184")
+        self.assertEqual(extracted["invoice_amount"], 50000.0)
+        self.assertEqual(extracted["bl_on_board_date"], "2027-04-28")
+        self.assertEqual(extracted["insurance_amount"], 55000.0)
+        missing_res = {r["rule_id"]: r["status"] for r in check_lc_documents(lc_ref_no="ENB/LC/2027/000184", lc_amount=50000)}
+        self.assertTrue(all(v == "NEEDS_REVIEW" for v in missing_res.values()))
 
         # Deterministic DL checks
         res = {

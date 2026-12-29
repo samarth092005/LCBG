@@ -53,7 +53,7 @@ export const InstrumentDetailPage: React.FC<{
   const [dealState, setDealState] = useState<any>(null);
   const [sfmsRef, setSfmsRef] = useState('');
   const [ifscCode, setIfscCode] = useState('');
-  const [verifyStatus, setVerifyStatus] = useState<'PENDING' | 'CONFIRMED' | 'DENIED'>('CONFIRMED');
+  const [verifyStatus, setVerifyStatus] = useState<'PENDING' | 'CONFIRMED' | 'DENIED'>('PENDING');
 
   const isOperator = OPERATOR_ROLES.has(user.role);
 
@@ -334,20 +334,29 @@ export const InstrumentDetailPage: React.FC<{
                 Step 2: {inst.uc1_workflow?.treasury_approved_by ? `Closed by ${inst.uc1_workflow.treasury_approved_by}` : 'Waiting for Treasury closure approval (R11)'}
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="m-btn m-btn-soft m-btn-sm"
-                  onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'OWNER_CONFIRM' }) }).then(() => { onToast('Contract Owner confirmation saved.'); load(); }).catch((e) => onToast(e.message))}
-                >
-                  Confirm Contract Complete
-                </button>
-                <button
-                  type="button"
-                  className="m-btn m-btn-primary m-btn-sm"
-                  onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'TREASURY_CLOSE' }) }).then(() => { onToast('BG closed with Treasury approval.'); load(); }).catch((e) => onToast(e.message))}
-                >
-                  Approve Closure (R11)
-                </button>
+                {(user.role === 'BUSINESS' || user.role === 'ADMIN') && (
+                  <button
+                    type="button"
+                    className="m-btn m-btn-soft m-btn-sm"
+                    onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'OWNER_CONFIRM' }) }).then(() => { onToast('Contract Owner confirmation saved.'); load(); }).catch((e) => onToast(e.message))}
+                  >
+                    Confirm Contract Complete
+                  </button>
+                )}
+                {(user.role === 'TREASURY_HEAD' || user.role === 'ADMIN') && (
+                  <button
+                    type="button"
+                    className="m-btn m-btn-primary m-btn-sm"
+                    onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'TREASURY_CLOSE' }) }).then(() => { onToast('BG closed with Treasury approval.'); load(); }).catch((e) => onToast(e.message))}
+                  >
+                    Approve Closure (R11)
+                  </button>
+                )}
+                {!['BUSINESS', 'TREASURY_HEAD', 'ADMIN'].includes(user.role) && (
+                  <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>
+                    Step 1 requires Contract Owner (BUSINESS); Step 2 requires TREASURY_HEAD.
+                  </span>
+                )}
               </div>
             </div>
           ) : view.isReceivedBg ? (

@@ -29,9 +29,7 @@ def sanitize_doc_text(text: str) -> Dict[str, Any]:
     }
 
 
-def classify_document(filename: str, text: str = "") -> str:
-    """Deterministic document classifier with strict precedence (no false invoice/origin/BoE hits)."""
-    blob = f"{filename} {text[:600]}".upper().replace("_", " ").replace("-", " ")
+def _match_doc_type(blob: str) -> str:
     if ":20:" in blob or "MT700" in blob or ":46A:" in blob:
         return "MT700"
     if "RELEASE LETTER" in blob or "NOC" in blob or "NO OBJECTION" in blob:
@@ -42,7 +40,9 @@ def classify_document(filename: str, text: str = "") -> str:
         return "BENEFICIARY_CERT"
     if "WEIGHT CERTIFICATE" in blob or "WEIGHT LIST" in blob:
         return "WEIGHT_CERT"
-    if "BILL OF LADING" in blob or "ON BOARD" in blob or "OCEAN B/L" in blob or "B/L" in blob:
+    if "COMMERCIAL INVOICE" in blob or "TAX INVOICE" in blob:
+        return "COMMERCIAL_INVOICE"
+    if "BILL OF LADING" in blob or "OCEAN B/L" in blob or "B/L" in blob:
         return "BILL_OF_LADING"
     if "AIRWAY BILL" in blob or "AWB" in blob:
         return "AIRWAY_BILL"
@@ -54,9 +54,42 @@ def classify_document(filename: str, text: str = "") -> str:
         return "CERT_OF_ORIGIN"
     if "BILL OF ENTRY" in blob or re.search(r"\bBOE\b", blob):
         return "BILL_OF_ENTRY"
-    if "COMMERCIAL INVOICE" in blob or "INVOICE" in blob:
+    if "ON BOARD" in blob:
+        return "BILL_OF_LADING"
+    if "INVOICE" in blob:
         return "COMMERCIAL_INVOICE"
     return "UNKNOWN"
+
+
+def classify_document(filename: str, text: str = "") -> str:
+    """Deterministic title-first classifier (filename + first 2 lines checked before body text)."""
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    title_blob = f"{filename} {' '.join(lines[:2])}".upper().replace("_", " ").replace("-", " ")
+    hit = _match_doc_type(title_blob)
+    if hit != "UNKNOWN":
+        return hit
+    body_blob = (text[:600] or "").upper().replace("_", " ").replace("-", " ")
+    return _match_doc_type(body_blob)
+
+
+def extract_basic_doc_fields(text: str) -> Dict[str, Any]:
+    """Regex-first field extractor for invoice amount, LC ref, B/L on-board date, and insurance amount."""
+    out: Dict[str, Any] = {}
+    if not text:
+        return out
+    lc_m = re.search(r"(?:LC\s*(?:NO|REF|#)?[:.\s-]+|:20:)([A-Z0-9/\-]{6,30})", text, re.I)
+    if lc_m:
+        out["lc_ref_no"] = lc_m.group(1).strip()
+    inv_m = re.search(r"(?:TOTAL|INVOICE\s+AMOUNT)[:.\s]+(?:USD|INR|EUR|GBP)?\s*([\d,]+(?:\.\d{1,2})?)", text, re.I)
+    if inv_m:
+        out["invoice_amount"] = float(inv_m.group(1).replace(",", ""))
+    ins_m = re.search(r"(?:INSURED\s+AMOUNT|SUM\s+INSURED)[:.\s]+(?:USD|INR|EUR|GBP)?\s*([\d,]+(?:\.\d{1,2})?)", text, re.I)
+    if ins_m:
+        out["insurance_amount"] = float(ins_m.group(1).replace(",", ""))
+    dt_m = re.search(r"(?:ON[\s-]BOARD\s+DATE|SHIPPED\s+ON\s+BOARD)[:.\s]+(\d{4}-\d{2}-\d{2})", text, re.I)
+    if dt_m:
+        out["bl_on_board_date"] = dt_m.group(1)
+    return out
 
 
 def extract_mt700_tags(text: str) -> Dict[str, str]:
@@ -140,28 +173,36 @@ def check_lc_documents(
     checks: List[Dict[str, Any]] = []
     max_drawable = lc_amount * (1.0 + tolerance_pct / 100.0)
 
-    if invoice_amount is not None:
+    if invoice_amount is None:
+        checks.append({"rule_id": "DC-01", "status": "NEEDS_REVIEW", "message": "Invoice amount not found."})
+    else:
         ok = invoice_amount <= max_drawable + 0.01
         checks.append({
             "rule_id": "DC-01",
             "status": "PASS" if ok else "FAIL",
             "message": f"Invoice {invoice_amount:.2f} vs max drawable {max_drawable:.2f} (LC {lc_amount:.2f} +{tolerance_pct}%).",
         })
-    if invoice_lc_ref is not None:
+    if invoice_lc_ref is None:
+        checks.append({"rule_id": "DC-03", "status": "NEEDS_REVIEW", "message": "LC reference number not found on invoice."})
+    else:
         ok = invoice_lc_ref.strip().upper() == lc_ref_no.strip().upper()
         checks.append({
             "rule_id": "DC-03",
             "status": "PASS" if ok else "FAIL",
             "message": f"LC reference on invoice '{invoice_lc_ref}' vs MT700 :20: '{lc_ref_no}'.",
         })
-    if bl_on_board_date is not None and latest_shipment_date is not None:
+    if bl_on_board_date is None or latest_shipment_date is None:
+        checks.append({"rule_id": "DL-02", "status": "NEEDS_REVIEW", "message": "B/L on-board date or 44C latest shipment date missing."})
+    else:
         ok = bl_on_board_date <= latest_shipment_date
         checks.append({
             "rule_id": "DL-02",
             "status": "PASS" if ok else "FAIL",
             "message": f"B/L on-board {bl_on_board_date} vs latest shipment (44C) {latest_shipment_date}.",
         })
-    if bl_on_board_date is not None and presentation_date is not None:
+    if bl_on_board_date is None or presentation_date is None:
+        checks.append({"rule_id": "DL-06", "status": "NEEDS_REVIEW", "message": "B/L on-board date or presentation date missing."})
+    else:
         deadline = bl_on_board_date + timedelta(days=presentation_days_allowed)
         if expiry_date is not None:
             deadline = min(deadline, expiry_date)
@@ -171,7 +212,9 @@ def check_lc_documents(
             "status": "PASS" if ok else "FAIL",
             "message": f"Presented {presentation_date} vs deadline {deadline} ({presentation_days_allowed}d after B/L / expiry).",
         })
-    if insurance_amount is not None and invoice_amount is not None:
+    if insurance_amount is None or invoice_amount is None:
+        checks.append({"rule_id": "DC-02", "status": "NEEDS_REVIEW", "message": "Insurance amount or invoice amount missing."})
+    else:
         required_ins = invoice_amount * (insurance_min_pct / 100.0)
         ok = insurance_amount + 0.01 >= required_ins
         checks.append({

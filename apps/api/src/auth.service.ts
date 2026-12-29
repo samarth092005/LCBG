@@ -17,16 +17,13 @@ function getTokenSecret(): string {
   const fromEnv = (process.env.AUTH_TOKEN_SECRET || '').trim();
   if (fromEnv) return fromEnv;
   if (process.env.NODE_ENV === 'test') {
-    return crypto.randomBytes(32).toString('hex');
+    if (!ephemeralTestSecret) ephemeralTestSecret = crypto.randomBytes(32).toString('hex');
+    return ephemeralTestSecret;
   }
-  // Ephemeral per-process fallback only when env var missing; production must set AUTH_TOKEN_SECRET in .env.
-  if (!ephemeralSecret) {
-    ephemeralSecret = crypto.randomBytes(32).toString('hex');
-  }
-  return ephemeralSecret;
+  throw new Error('FATAL: AUTH_TOKEN_SECRET is missing. Set AUTH_TOKEN_SECRET in .env before starting the API.');
 }
 
-let ephemeralSecret = '';
+let ephemeralTestSecret = '';
 
 function hashPassword(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 32).toString('hex');

@@ -1963,18 +1963,31 @@ export class ApiController {
     if (!inst) throw new NotFoundException('Instrument not found');
 
     const status = body.confirmation_status || 'PENDING';
+    inst.docs = inst.docs || [];
+    if (status === 'CONFIRMED') {
+      if (!(body.sfms_ref || '').trim()) {
+        throw new ConflictException('SFMS reference is required before marking a received BG as CONFIRMED.');
+      }
+      if (!(body.ifsc_code || '').trim()) {
+        throw new ConflictException('Issuing bank IFSC code is required before marking a received BG as CONFIRMED.');
+      }
+      if (!inst.docs.includes('BANK_VERIFICATION') && !inst.docs.includes('BANK_CONFIRMATION')) {
+        throw new ConflictException('Upload the bank confirmation advice before marking this BG as CONFIRMED.');
+      }
+      const prevMaker = inst.bank_verification?.submitted_by || '';
+      if (prevMaker) {
+        this.auth.assertMakerNotChecker(prevMaker, user.email, 'UC3 bank verification confirmation');
+      }
+    }
     inst.bank_verification = {
       sfms_ref: (body.sfms_ref || '').trim(),
       ifsc_code: (body.ifsc_code || '').trim().toUpperCase(),
       confirmation_status: status,
-      verified_by: user.email,
+      submitted_by: inst.bank_verification?.submitted_by || user.email,
+      verified_by: status === 'CONFIRMED' ? user.email : null,
       verified_at: new Date().toISOString(),
       note: body.note || '',
     };
-    inst.docs = inst.docs || [];
-    if (status === 'CONFIRMED' && !inst.docs.includes('BANK_VERIFICATION')) {
-      inst.docs.push('BANK_VERIFICATION');
-    }
     if (status === 'DENIED') {
       inst.docs = inst.docs.filter((d: string) => d !== 'BANK_VERIFICATION');
     }
