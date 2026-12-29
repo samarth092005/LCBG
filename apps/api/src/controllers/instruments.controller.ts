@@ -309,6 +309,15 @@ export class InstrumentsController {
       if (!inst) throw new NotFoundException('Instrument not found');
       const cc = (inst.closure_checks || []).find((c: any) => c.item_code === code);
       if (!cc) throw new NotFoundException(`Closure check ${code} not found`);
+      if (
+        body.done &&
+        !cc.auto &&
+        String(cc.item_label || '').toLowerCase().includes('no documents pending') &&
+        (inst.docs || []).length < 3 &&
+        inst.status !== 'CLOSED'
+      ) {
+        throw new ConflictException('Cannot mark No documents pending done while required LC documents are still missing.');
+      }
       cc.done = Boolean(body.done);
       inst.closure_items_done = (inst.closure_checks || []).filter((c: any) => c.done).length;
       await this.data.logEvent(user, 'CLOSURE_CHECK_UPDATED', 'closure_check', `${id}:${code}`, null, { done: body.done });

@@ -515,7 +515,7 @@ export const InstrumentDetailPage: React.FC<{
           <div className="ops-divider">Treasury &amp; Finance workspace</div>
           <div className="subtabs">
             {([
-              ['docs', `Documents (${(inst.flow?.required_documents || []).length})`],
+              ['docs', `Documents (${(inst.docs || []).length}/${(inst.flow?.required_documents || []).length} uploaded)`],
               ['checks', `Checks (${closureChecks.filter((c) => c.done).length}/${closureChecks.length})`],
               ['history', `History (${(inst.history || []).length})`],
               ['tech', 'Technical'],
@@ -582,7 +582,9 @@ export const InstrumentDetailPage: React.FC<{
             <div className="grid-2">
               <div className="card">
                 <h4 className="card-title" style={{ marginBottom: '0.75rem' }}>Portal-entered fields</h4>
-                <div className="m-field"><label className="m-label">Claim expiry date (YYYY-MM-DD)</label><input className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} /></div>
+                {view.isBg && (
+                  <div className="m-field"><label className="m-label">Claim expiry date (YYYY-MM-DD)</label><input className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} /></div>
+                )}
                 <div className="m-field"><label className="m-label">Bank reference no</label><input className="m-input mono" value={bankRefEdit} onChange={(e) => setBankRefEdit(e.target.value)} /></div>
                 <div className="m-field"><label className="m-label">Margin FD no</label><input className="m-input mono" value={fdEdit} onChange={(e) => setFdEdit(e.target.value)} /></div>
                 <button
