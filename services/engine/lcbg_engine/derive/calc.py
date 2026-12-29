@@ -40,6 +40,29 @@ def inr_value(amount: float | Decimal, fx_rate: float | Decimal = 1) -> Decimal:
     return r2(_d(amount) * _d(fx_rate))
 
 
+def fx_settlement_impact(
+    fc_amount: float | Decimal,
+    booked_fx_rate: float | Decimal,
+    actual_fx_rate: float | Decimal,
+    *,
+    is_import: bool = True,
+) -> dict:
+    """Calculate realised FX gain/loss (INR) between booked rate and actual settlement TT/forward rate.
+
+    Positive `fx_diff_inr` = FX gain (favourable); negative = FX loss (adverse).
+    """
+    booked_inr = inr_value(fc_amount, booked_fx_rate)
+    actual_inr = inr_value(fc_amount, actual_fx_rate)
+    # Import LC: paying fewer INR than booked is a gain; Export LC: receiving more INR is a gain.
+    diff = r2((booked_inr - actual_inr) if is_import else (actual_inr - booked_inr))
+    return {
+        "booked_inr": booked_inr,
+        "actual_inr": actual_inr,
+        "fx_diff_inr": diff,
+        "outcome": "GAIN" if diff > 0 else ("LOSS" if diff < 0 else "NEUTRAL"),
+    }
+
+
 def lc_drawable_metrics(
     amount: float | Decimal,
     tolerance_pct: float | Decimal,

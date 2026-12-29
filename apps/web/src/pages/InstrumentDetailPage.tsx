@@ -463,6 +463,13 @@ export const InstrumentDetailPage: React.FC<{
               <tr><td>Margin held (FD)</td><td className="num mono">{formatInrExact(inst.required_margin_inr)}</td></tr>
               <tr><td>Commission + GST paid so far</td><td className="num mono">{formatInrExact(view.commPaid)}</td></tr>
               {view.isBg && <tr><td>Commission since claim ended (wasted)</td><td className="num mono" style={{ color: view.wastedInr > 0 ? 'var(--m-rose)' : 'inherit' }}>{formatInrExact(view.wastedInr)}</td></tr>}
+              {!view.isBg && inst.currency && inst.currency !== 'INR' && (
+                <>
+                  <tr><td>Original currency</td><td className="num mono">{inst.currency} {Number(inst.amount || 0).toLocaleString('en-IN')}</td></tr>
+                  <tr><td>Charge bearer (MT700 71D)</td><td className="num mono" style={{ color: inst.charges_bearer ? 'inherit' : 'var(--m-muted)' }}>{inst.charges_bearer || 'Not captured'}</td></tr>
+                  <tr><td>Payment FX rate</td><td className="num mono" style={{ color: inst.fx_rate ? 'inherit' : 'var(--m-muted)' }}>{inst.fx_rate ? `₹${inst.fx_rate} / ${inst.currency}` : 'Pending settlement'}</td></tr>
+                </>
+              )}
               <tr><td><strong>Freed when closed</strong></td><td className="num" style={{ color: 'var(--m-emerald)', fontWeight: 600 }}>{view.marginShort} margin + {view.amtShort} limit</td></tr>
             </tbody>
           </table>
