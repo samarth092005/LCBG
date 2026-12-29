@@ -413,6 +413,14 @@ export class AgentsController {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
     const gate = normalizeGateName(body.gate || body.proposal_type || body.agent);
+    if (this.data.useSnapshot && body.deal_no) {
+      const existingPending = (this.data.getSnapshot().agent_proposals || []).find(
+        (p: any) => p.status === 'PENDING' && p.deal_no === body.deal_no && normalizeGateName(p.gate || p.agent) === gate,
+      );
+      if (existingPending) {
+        throw new ConflictException(`A pending ${gate} proposal already exists for ${body.deal_no}.`);
+      }
+    }
     // Map normalized APPROVER role to CFO DoA rank for Python G10 check
     const guardrailRole = user.role === 'APPROVER' ? 'CFO' : 'TREASURY';
     const guardrails = await this.tools.evaluateGuardrails({

@@ -12,7 +12,7 @@ export const BankBadge: React.FC<{ code?: string }> = ({ code = '—' }) => {
   const cfg = BANK_STYLE[code] || { bg: '#475569', label: code.slice(0, 2).toUpperCase() };
   return (
     <span className="bank-badge">
-      <span className="bank-mono" style={{ background: cfg.bg }}>{cfg.label}</span>
+      <span className="bank-mono" aria-hidden="true" style={{ background: cfg.bg }}>{cfg.label}</span>
       <span>{code}</span>
     </span>
   );

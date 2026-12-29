@@ -168,7 +168,7 @@ export class InstrumentsController {
   async getPostings(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
     if (!FINANCE_ROLES.has(normalizeRole(user.role))) {
-      throw new ForbiddenException('FI postings and reference keys are restricted to MAKER and APPROVER.');
+      throw new ForbiddenException('FI postings and reference keys are restricted to APPROVER.');
     }
     if (this.data.useSnapshot) {
       const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id);

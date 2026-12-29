@@ -68,7 +68,10 @@ export class LimitsController {
         if (inst.status === 'OVERDUE_FOR_CLOSURE' || inst.status === 'READY_TO_CLOSE') stats[code].overdue_count += 1;
         stats[code].margin_fd_inr += Number(inst.required_margin_inr || 0);
         stats[code].charges_paid_inr += Number(inst.commission_paid_inr || inst.charges_paid_inr || inst.commission_to_date || 0);
-        stats[code].wasted_commission_inr += Number(inst.commission_wasted_to_date || 0);
+        // #33: Match /overview KPI — count avoidable commission only on OVERDUE_FOR_CLOSURE instruments
+        if (inst.status === 'OVERDUE_FOR_CLOSURE') {
+          stats[code].wasted_commission_inr += Number(inst.commission_wasted_to_date || 0);
+        }
       }
       return { asOf, banks: snap.banks || [], limits: snap.bank_limits || [], bank_stats: stats };
     }

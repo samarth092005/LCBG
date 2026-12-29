@@ -100,7 +100,15 @@ export class DashboardController {
           reconciliation: {
             openBreaks: openBreaks.length,
             valueInr: openBreaks.reduce((a: number, b: any) => a + Math.abs(Number(b.diff_inr || 0)), 0),
-            oldestDays: 0,
+            oldestDays: openBreaks.reduce((max: number, b: any) => {
+              const age = Number(b.age_days || 0);
+              if (age > max) return age;
+              if (b.opened_at || b.detected_at) {
+                const d = Math.max(0, Math.floor((new Date(asOf).getTime() - new Date(b.opened_at || b.detected_at).getTime()) / 86400000));
+                return Math.max(max, d);
+              }
+              return max;
+            }, 0),
           },
           paymentsDue30d: {
             count: payDue.length,

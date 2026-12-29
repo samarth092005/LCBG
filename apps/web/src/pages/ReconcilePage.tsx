@@ -98,8 +98,14 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
           <button
             type="button"
             className="m-btn m-btn-primary"
-            disabled={!isApprover}
-            title={!isApprover ? 'Approver role required to sign off a period' : undefined}
+            disabled={!isApprover || openBreakCount > 0}
+            title={
+              !isApprover
+                ? 'Approver role required to sign off a period'
+                : openBreakCount > 0
+                  ? `Cannot sign off while ${openBreakCount} open break(s) remain`
+                  : undefined
+            }
             onClick={() => apiFetch('/recon/signoffs', user.email, { method: 'POST', body: JSON.stringify({ period }) })
               .then(() => { setStatusMsg({ kind: 'ok', text: `Period ${period} signed off.` }); onToast(`Period ${period} signed off.`); load(); })
               .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
@@ -193,7 +199,9 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
             />
             <select className="m-select" value={bankFilter} onChange={(e) => setBankFilter(e.target.value)} style={{ width: 'auto' }}>
               <option value="">All banks</option>
-              {banks.map((b) => <option key={b} value={b}>{b}</option>)}
+              {Array.from(new Set(['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK', ...banks])).map((b) => (
+                <option key={b} value={b}>{b}</option>
+              ))}
             </select>
             <select className="m-select" value={stateFilter} onChange={(e) => setStateFilter(e.target.value)} style={{ width: 'auto' }}>
               <option value="">All statuses</option>
@@ -251,12 +259,24 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                   </div>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.75rem', margin: '1rem 0' }}>
                     <div style={{ padding: '0.9rem', borderRadius: 10, background: 'var(--m-surface-muted)' }}>
-                      <div className="mono" style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>SAP VALUE</div>
-                      <div className="mono" style={{ fontSize: 13, marginTop: 4 }}>{selected.sap_value || 'Missing'}</div>
+                      <div className="mono" style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>
+                        {String(selected.break_type || '').includes('FLOW') ? 'SAP TRM VALUE' : 'SAP VALUE'}
+                      </div>
+                      <div className="mono" style={{ fontSize: 13, marginTop: 4 }}>
+                        {selected.sap_value && /^\d+(\.\d+)?$/.test(String(selected.sap_value))
+                          ? formatInrShort(Number(selected.sap_value))
+                          : (selected.sap_value || 'Missing')}
+                      </div>
                     </div>
                     <div style={{ padding: '0.9rem', borderRadius: 10, background: 'var(--m-surface-muted)' }}>
-                      <div className="mono" style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>BANK VALUE</div>
-                      <div className="mono" style={{ fontSize: 13, marginTop: 4 }}>{selected.bank_value || 'Missing'}</div>
+                      <div className="mono" style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>
+                        {String(selected.break_type || '').includes('FLOW') ? 'SAP FI POSTING' : 'BANK VALUE'}
+                      </div>
+                      <div className="mono" style={{ fontSize: 13, marginTop: 4 }}>
+                        {selected.bank_value && /^\d+(\.\d+)?$/.test(String(selected.bank_value))
+                          ? formatInrShort(Number(selected.bank_value))
+                          : (selected.bank_value || 'Missing')}
+                      </div>
                     </div>
                   </div>
                   {selected.note && <div className="card-sub" style={{ marginBottom: '0.5rem' }}><strong>Last note:</strong> {selected.note}</div>}

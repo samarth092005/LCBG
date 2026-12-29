@@ -99,7 +99,15 @@ def evaluate_guardrails(context: Dict[str, Any]) -> Dict[str, Any]:
     # G10: Approver within DoA threshold
     if "request_amount_inr" in context and "approver_role" in context:
         amt = Decimal(str(context["request_amount_inr"]))
-        rank = {"TREASURY": 0, "TREASURY_HEAD": 1, "FINANCE_DIRECTOR": 2, "CFO": 3}
+        rank = {
+            "VIEWER": 0,
+            "MAKER": 0,
+            "TREASURY": 0,
+            "TREASURY_HEAD": 1,
+            "FINANCE_DIRECTOR": 2,
+            "CFO": 3,
+            "APPROVER": 3,
+        }
         needed = "TREASURY_HEAD" if amt <= Decimal("10000000") else ("FINANCE_DIRECTOR" if amt <= Decimal("50000000") else "CFO")
         if rank.get(context["approver_role"], 0) < rank[needed]:
             outcomes.append(GuardrailOutcome("G10", "BLOCK", f"Requires {needed} DoA approval"))

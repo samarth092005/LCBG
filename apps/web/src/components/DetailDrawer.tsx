@@ -216,7 +216,11 @@ export const DetailDrawer: React.FC<{
           <div className="card" style={{ padding: '0.8rem 0.95rem' }}>
             <div style={{ fontSize: 11, color: 'var(--m-subtle)' }}>Margin held</div>
             <div className="mono" style={{ fontSize: 16, fontWeight: 600, marginTop: 2 }}>{formatInrShort(inst.required_margin_inr)}</div>
-            {inst.margin_pct != null && <div style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>{inst.margin_pct}%</div>}
+            {inst.margin_pct != null && Number(inst.required_margin_inr || 0) > 0 && (
+              <div style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>
+                {Number(inst.margin_pct) <= 1 ? (Number(inst.margin_pct) * 100).toFixed(0) : Number(inst.margin_pct).toFixed(0)}%
+              </div>
+            )}
           </div>
           <div className="card" style={{ padding: '0.8rem 0.95rem' }}>
             <div style={{ fontSize: 11, color: 'var(--m-subtle)' }}>{isBg ? 'Valid until' : 'LC expiry'}</div>
@@ -228,7 +232,7 @@ export const DetailDrawer: React.FC<{
           </div>
         </div>
 
-        <div style={{ marginTop: 'auto', display: 'flex', gap: '0.6rem' }}>
+        <div style={{ position: 'sticky', bottom: 0, marginTop: 'auto', display: 'flex', gap: '0.6rem', paddingTop: '0.75rem', background: 'var(--m-surface)' }}>
           {onAskAi && (
             <button type="button" className="m-btn m-btn-soft m-btn-lg" onClick={() => { onClose(); onAskAi(); }}>
               Ask AI

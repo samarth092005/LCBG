@@ -52,7 +52,7 @@ export const PortfolioPage: React.FC<{
   const plainNextStep = (r: any): string => {
     if (r.status === 'CLOSED') return 'Closed';
     if (r.status === 'OVERDUE_FOR_CLOSURE') return 'Send cancellation request';
-    if (r.status === 'READY_TO_CLOSE') return 'Collect bank cancellation';
+    if (r.status === 'READY_TO_CLOSE') return r.kind === 'RECEIVED_BG' ? 'Return original BG / close' : 'Collect bank cancellation';
     if (r.status === 'INVOKED') return 'Legal / CFO decision needed';
     if (r.status === 'PAYMENT_DUE') return 'Arrange payment funds';
     if (r.status === 'IN_CLAIM_PERIOD') return 'Get original / release back';
@@ -141,6 +141,8 @@ export const PortfolioPage: React.FC<{
           >
             <option value="">All statuses</option>
             <option value="ACTIVE">Active</option>
+            <option value="REQUESTED">Requested</option>
+            <option value="IN_APPROVAL">In approval</option>
             <option value="EXPIRING_SOON">Expiring soon</option>
             <option value="IN_CLAIM_PERIOD">In claim period</option>
             <option value="READY_TO_CLOSE">Ready to close</option>
@@ -158,9 +160,9 @@ export const PortfolioPage: React.FC<{
             <thead>
               <tr>
                 <th>Status</th>
-                <th>{subTab === 'lcs' ? 'LC Number' : 'BG Number'}</th>
+                <th style={{ whiteSpace: 'nowrap' }}>{subTab === 'lcs' ? 'LC Number' : subTab === 'deals' ? 'Instrument Ref' : 'BG Number'}</th>
                 <th>Bank</th>
-                <th>{subTab === 'lcs' ? 'Supplier / Buyer' : 'Beneficiary / Supplier'}</th>
+                <th>{subTab === 'lcs' ? 'Supplier / Buyer' : subTab === 'received' ? 'Supplier / Applicant' : 'Beneficiary / Supplier'}</th>
                 <th style={{ textAlign: 'right' }}>Amount</th>
                 <th>{subTab === 'lcs' ? 'Expiry / Due' : 'Valid until'}</th>
                 {subTab !== 'lcs' && <th>Claim until</th>}

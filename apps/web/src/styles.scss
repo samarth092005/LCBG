@@ -481,6 +481,7 @@ body {
   margin-left: 228px;
   flex: 1;
   min-width: 0;
+  overflow-x: hidden;
   display: flex;
   flex-direction: column;
 }
@@ -502,6 +503,9 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 0.55rem;
+  white-space: nowrap;
+  max-width: 100%;
+  min-width: 0;
   padding: 0.45rem 0.65rem 0.45rem 0.85rem;
   border-radius: 10px;
   border: 1px solid var(--m-border);

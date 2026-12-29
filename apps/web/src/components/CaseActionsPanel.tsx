@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Checkmark, Copy, Document, Printer, Renew } from '@carbon/icons-react';
+import { Checkmark, Copy, Document, Renew } from '@carbon/icons-react';
 import { apiFetch, apiUpload } from '../api/client';
 import { getCaseTemplate } from '../config/caseTemplate';
 import { SessionUser } from './AuthView';
@@ -20,7 +20,8 @@ export const CaseActionsPanel: React.FC<{
   onGoDocs?: () => void;
   onReload: () => void;
   onToast: (msg: string) => void;
-}> = ({ inst, user, asOf, onGoDocs, onReload, onToast }) => {
+  minimal?: boolean;
+}> = ({ inst, user, asOf, onGoDocs, onReload, onToast, minimal }) => {
   const navigate = useNavigate();
   const tpl = getCaseTemplate(inst);
   const isViewer = user.role === 'VIEWER' || tpl.readOnly;
@@ -181,26 +182,25 @@ export const CaseActionsPanel: React.FC<{
   };
 
   return (
-    <div style={{ display: 'grid', gap: '1rem', marginTop: '1rem' }}>
-      {/* Quick Action Toolbar */}
-      <div className="card" style={{ padding: '0.75rem 1rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
-        <button type="button" className="m-btn m-btn-soft m-btn-sm" disabled={busy} onClick={runExplain}>
-          AI Explain
-        </button>
-        <button type="button" className="m-btn m-btn-soft m-btn-sm" disabled={busy} onClick={runDraft}>
-          Draft Bank Letter
-        </button>
-        <button type="button" className="m-btn m-btn-ghost m-btn-sm" disabled={busy} onClick={runRederive}>
-          <Renew size={13} /> Re-derive Status
-        </button>
-        <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate('/reconcile')}>
-          Open SAP vs Bank Check →
-        </button>
-        <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => window.print()}>
-          <Printer size={13} /> Print Case
-        </button>
-        {msg && <span style={{ fontSize: 12, color: 'var(--m-rose)', marginLeft: 'auto' }}>{msg}</span>}
-      </div>
+    <div style={{ display: 'grid', gap: '1rem', marginTop: minimal ? 0 : '1rem' }}>
+      {/* Quick Action Toolbar (hidden when embedded in minimal mode) */}
+      {!minimal && (
+        <div className="card" style={{ padding: '0.75rem 1rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <button type="button" className="m-btn m-btn-soft m-btn-sm" disabled={busy} onClick={runExplain}>
+            AI Explain
+          </button>
+          <button type="button" className="m-btn m-btn-soft m-btn-sm" disabled={busy} onClick={runDraft}>
+            Draft Bank Letter
+          </button>
+          <button type="button" className="m-btn m-btn-ghost m-btn-sm" disabled={busy} onClick={runRederive}>
+            <Renew size={13} /> Re-derive Status
+          </button>
+          <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate('/reconcile')}>
+            Open SAP vs Bank Check →
+          </button>
+          {msg && <span style={{ fontSize: 12, color: 'var(--m-rose)', marginLeft: 'auto' }}>{msg}</span>}
+        </div>
+      )}
 
       {aiOut && (
         <div className="card">
@@ -234,7 +234,10 @@ export const CaseActionsPanel: React.FC<{
             {uploadedDocs.length > 0 ? (
               <select className="m-select mono" value={evDocId} onChange={(e) => setEvDocId(e.target.value)}>
                 <option value="">Select uploaded document…</option>
-                {uploadedDocs.map((d: any) => (
+                {uploadedDocs
+                  .filter((d: any) => String(d.extraction_status || '').toUpperCase() !== 'REJECTED')
+                  .filter((d: any) => evType !== 'CANCELLATION' || !/\.(csv|xlsx?|txt)$/i.test(String(d.file_name || '')))
+                  .map((d: any) => (
                   <option key={d.id} value={d.id}>
                     {d.doc_type} · {d.file_name || d.id}
                   </option>

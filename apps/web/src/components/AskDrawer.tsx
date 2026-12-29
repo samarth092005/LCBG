@@ -357,20 +357,35 @@ function RecordCard({
   );
 }
 
+export interface AskDealContext {
+  deal_no?: string;
+  bank_ref_no?: string;
+  bank_short?: string;
+  status?: string;
+  kind?: string;
+}
+
 export const AskDrawer: React.FC<{
   open: boolean;
   onClose: () => void;
   user: SessionUser;
-}> = ({ open, onClose, user }) => {
+  deal?: AskDealContext | null;
+  onClearDeal?: () => void;
+}> = ({ open, onClose, user, deal, onClearDeal }) => {
   const [status, setStatus] = useState<{ keyConfigured?: boolean } | null>(null);
   const [question, setQuestion] = useState('');
   const [busy, setBusy] = useState(false);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | undefined>(undefined);
+  const lastAutoRef = useRef<string | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const activeRef = deal?.bank_ref_no || deal?.deal_no || '';
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      lastAutoRef.current = null;
+      return;
+    }
     apiFetch('/agents/status', user.email).then(setStatus).catch(() => {});
   }, [open, user.email]);
 
@@ -378,13 +393,32 @@ export const AskDrawer: React.FC<{
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, busy]);
 
+  // Auto-load focused case breakdown when opened directly from a case drawer
+  useEffect(() => {
+    if (!open || !activeRef || lastAutoRef.current === activeRef) return;
+    lastAutoRef.current = activeRef;
+    setMessages([]);
+    setConversationId(undefined);
+    void ask(`Give me a crisp status summary, any open issue or missing documents, and next action for ${activeRef}.`, activeRef);
+  }, [open, activeRef]);
+
   if (!open) return null;
 
-  const ask = async (text: string) => {
+  const activeSuggestions = activeRef
+    ? [
+        `What is the status and issue on ${activeRef}?`,
+        `What documents are missing for ${activeRef}?`,
+        `What is the next step to resolve or close ${activeRef}?`,
+      ]
+    : SUGGESTIONS;
+
+  async function ask(text: string, forcedRef?: string) {
     const q = text.trim();
     if (!q || busy) return;
     setBusy(true);
     setQuestion('');
+    const targetRef = forcedRef ?? activeRef;
+    const queryToSend = targetRef && !q.toLowerCase().includes(targetRef.toLowerCase()) ? `${targetRef}: ${q}` : q;
     const history = messages.slice(-6).map((m) => ({ role: m.role, text: m.text }));
     const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: 'user', text: q };
     setMessages((m) => [...m, userMsg]);
@@ -406,7 +440,7 @@ export const AskDrawer: React.FC<{
         conversationId?: string;
       } = isNarr
         ? await apiFetch('/agents/narrative', user.email, { method: 'POST', body: JSON.stringify({}) })
-        : await apiFetch('/agents/ask', user.email, { method: 'POST', body: JSON.stringify({ question: q, history, conversationId }) });
+        : await apiFetch('/agents/ask', user.email, { method: 'POST', body: JSON.stringify({ question: queryToSend, history, conversationId }) });
       if (res.conversationId) setConversationId(res.conversationId);
       const answer = (isNarr ? res.narrative : res.answer) || 'Not in data.';
       setMessages((m) => [
@@ -436,11 +470,18 @@ export const AskDrawer: React.FC<{
   };
 
   return (
-    <div className="backdrop" onClick={onClose}>
+    <div
+      className="backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label="Ask TradeVault assistant"
+      onClick={onClose}
+      style={{ position: 'fixed', inset: 0, zIndex: 90 }}
+    >
       <div
         className="drawer"
         onClick={(e) => e.stopPropagation()}
-        style={{ display: 'flex', flexDirection: 'column', height: '100%', gap: '0.75rem' }}
+        style={{ position: 'fixed', top: 0, right: 0, bottom: 0, display: 'flex', flexDirection: 'column', height: '100vh', maxWidth: 'min(480px, 100vw)', gap: '0.75rem' }}
       >
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', borderBottom: '1px solid var(--m-border)' }}>
@@ -457,8 +498,33 @@ export const AskDrawer: React.FC<{
               >
                 {status?.keyConfigured ? 'Online' : 'Demo mode'}
               </span>
-              <span style={{ fontSize: 11, color: 'var(--m-subtle)' }}>Read-only portfolio assistant</span>
+              <span style={{ fontSize: 11, color: 'var(--m-subtle)' }}>
+                {activeRef ? 'Focused case assistant' : 'Read-only portfolio assistant'}
+              </span>
             </div>
+            {activeRef && (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: 6 }}>
+                <span
+                  className="pill mono"
+                  style={{ fontSize: 10.5, background: 'rgba(59,130,246,0.12)', color: '#1d4ed8', fontWeight: 600 }}
+                >
+                  {activeRef}
+                </span>
+                {onClearDeal && (
+                  <button
+                    type="button"
+                    className="m-btn m-btn-ghost m-btn-sm"
+                    style={{ fontSize: 10, padding: '1px 6px' }}
+                    onClick={() => {
+                      lastAutoRef.current = null;
+                      onClearDeal();
+                    }}
+                  >
+                    Switch to all deals
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <div style={{ display: 'flex', gap: '0.25rem' }}>
             {messages.length > 0 && (
@@ -485,7 +551,7 @@ export const AskDrawer: React.FC<{
                 Ask about any deal, expiring LC/BG, bank limit, or reconciliation break. Answers are grounded strictly in live portfolio data.
               </p>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.4rem' }}>
-                {SUGGESTIONS.map((s) => (
+                {activeSuggestions.map((s) => (
                   <button
                     key={s}
                     type="button"

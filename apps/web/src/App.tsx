@@ -55,6 +55,7 @@ export default function App() {
   const [inspect, setInspect] = useState<any | null>(null);
   const [cmdOpen, setCmdOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
+  const [askDeal, setAskDeal] = useState<any | null>(null);
   const [toast, setToast] = useState('');
 
   useEffect(() => {
@@ -92,11 +93,12 @@ export default function App() {
   };
 
   if (!user) {
+    const returnTo = location.pathname + location.search;
     return (
       <AuthView
         onAuth={(u, isNew) => {
           setUser(u);
-          navigate('/');
+          navigate(returnTo && returnTo !== '/' ? returnTo : (u.role === 'VIEWER' ? '/overview' : '/alerts'));
           showToast(isNew ? `Account created. Welcome, ${u.name}.` : `Signed in as ${u.name} (${u.role}).`);
         }}
       />
@@ -109,7 +111,7 @@ export default function App() {
     { label: 'Action Queue', path: '/alerts', Icon: Notification, active: location.pathname.startsWith('/alerts') || location.pathname.startsWith('/tasks') || location.pathname.startsWith('/workbench'), badge: openAlerts },
     { label: 'Bank Check', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
     { label: 'Limits', path: '/limits', Icon: Meter, active: location.pathname.startsWith('/limits') },
-    { label: 'Reports', path: '/setup', Icon: Report, active: location.pathname.startsWith('/setup') },
+    { label: 'Reports', path: '/reports', Icon: Report, active: location.pathname.startsWith('/reports') || location.pathname.startsWith('/setup') },
     { label: 'Settings', path: '/settings', Icon: Settings, active: location.pathname.startsWith('/settings') },
   ];
 
@@ -188,7 +190,7 @@ export default function App() {
             <span className="cmd-kbd">Ctrl K</span>
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setAskOpen(true)}>
+            <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => { setAskDeal(null); setAskOpen(true); }}>
               Ask AI
             </button>
             <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate('/alerts')}>
@@ -222,8 +224,10 @@ export default function App() {
             <Route path="/limits" element={<LimitsPage user={user} onNavigate={navigate} />} />
             <Route path="/reconcile" element={<ReconcilePage user={user} onToast={showToast} />} />
             <Route path="/alerts" element={<AlertsPage user={user} onToast={showToast} />} />
-            <Route path="/setup" element={<ReportsSetupPage user={user} onSwitchUser={setUser} onToast={showToast} />} />
+            <Route path="/reports" element={<ReportsSetupPage user={user} onSwitchUser={setUser} onToast={showToast} />} />
+            <Route path="/setup" element={<Navigate to="/reports" replace />} />
             <Route path="/settings" element={<SettingsPage user={user} onToast={showToast} />} />
+            <Route path="*" element={<Navigate to={user.role === 'VIEWER' ? '/overview' : '/alerts'} replace />} />
           </Routes>
         </main>
       </div>
@@ -232,12 +236,21 @@ export default function App() {
         inst={inspect}
         onClose={() => setInspect(null)}
         onOpenFull={(id) => navigate(`/cases/${id}`)}
-        onAskAi={() => setAskOpen(true)}
+        onAskAi={() => {
+          setAskDeal(inspect);
+          setAskOpen(true);
+        }}
       />
 
       <CommandPalette open={cmdOpen} onClose={() => setCmdOpen(false)} items={cmdItems} />
 
-      <AskDrawer open={askOpen} onClose={() => setAskOpen(false)} user={user} />
+      <AskDrawer
+        open={askOpen}
+        onClose={() => setAskOpen(false)}
+        user={user}
+        deal={askDeal}
+        onClearDeal={() => setAskDeal(null)}
+      />
 
       {toast && (
         <div className="toast-float">

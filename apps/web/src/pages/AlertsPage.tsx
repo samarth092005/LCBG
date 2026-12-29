@@ -58,6 +58,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
   const [rows, setRows] = useState<any[]>([]);
   const [blockers, setBlockers] = useState<any[]>([]);
   const [proposals, setProposals] = useState<any[]>([]);
+  const [showManualForm, setShowManualForm] = useState(false);
 
   // Alert filters
   const [group, setGroup] = useState<'all' | 'overdue' | 'week' | 'decisions' | 'data'>('all');
@@ -529,9 +530,28 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
 
       {tab === 'approvals' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-          {user.role !== 'VIEWER' && (
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.6rem' }}>
+            <div className="chips" style={{ marginBottom: 0 }}>
+              <button type="button" className={`chip ${approvalFilter === 'PENDING' ? 'active' : ''}`} onClick={() => setApprovalFilter('PENDING')}>
+                Pending ({pendingApprovals.length})
+              </button>
+              <button type="button" className={`chip ${approvalFilter === 'ALL' ? 'active' : ''}`} onClick={() => setApprovalFilter('ALL')}>
+                All / History ({proposals.length})
+              </button>
+            </div>
+            {user.role !== 'VIEWER' && (
+              <button
+                type="button"
+                className="m-btn m-btn-ghost m-btn-sm"
+                onClick={() => setShowManualForm((v) => !v)}
+              >
+                {showManualForm ? 'Close form' : '+ Manual request'}
+              </button>
+            )}
+          </div>
+          {user.role !== 'VIEWER' && showManualForm && (
             <div className="card" style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', padding: '0.8rem 1rem' }}>
-              <select className="m-select" style={{ width: 200 }} value={propGate} onChange={(e) => setPropGate(e.target.value)}>
+              <select className="m-select" style={{ width: 210 }} value={propGate} onChange={(e) => setPropGate(e.target.value)}>
                 <option value="CREATION">Gate 1: Creation</option>
                 <option value="AMENDMENT">Gate 2: Increase / Extension</option>
                 <option value="WAIVER">Gate 3: Discrepancy Waiver</option>
@@ -539,19 +559,11 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                 <option value="CLOSURE_NO_ORIGINAL">Gate 5: Closure w/o Original</option>
               </select>
               <input className="m-input" style={{ flex: 1, minWidth: 200 }} placeholder="Proposal summary (deal ref, amount, reason)…" value={propSummary} onChange={(e) => setPropSummary(e.target.value)} />
-              <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={busy || !propSummary.trim()} onClick={createProposal}>
+              <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={busy || !propSummary.trim()} onClick={async () => { await createProposal(); setShowManualForm(false); }}>
                 Submit for Approval
               </button>
             </div>
           )}
-          <div className="chips" style={{ marginBottom: 0 }}>
-            <button type="button" className={`chip ${approvalFilter === 'PENDING' ? 'active' : ''}`} onClick={() => setApprovalFilter('PENDING')}>
-              Pending ({pendingApprovals.length})
-            </button>
-            <button type="button" className={`chip ${approvalFilter === 'ALL' ? 'active' : ''}`} onClick={() => setApprovalFilter('ALL')}>
-              All / History ({proposals.length})
-            </button>
-          </div>
           <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
             <div className="m-table-wrap">
               <table className="m-table">
@@ -563,9 +575,22 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                     <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--m-muted)', padding: '1.5rem' }}>{approvalFilter === 'PENDING' ? 'No pending approvals right now.' : 'No approval history yet.'}</td></tr>
                   ) : shownApprovals.map((p) => (
                     <tr key={p.id}>
-                      <td className="mono">{p.agent || 'APPROVAL'}</td>
-                      <td>{p.summary}</td>
-                      <td className="mono">{p.confidence != null ? `${Math.round(p.confidence * 100)}%` : '—'}</td>
+                      <td style={{ fontWeight: 500 }}>
+                        {({ CREATION: 'Creation', AMENDMENT: 'Amendment / Extension', WAIVER: 'Discrepancy Waiver', INVOCATION: 'Invocation', CLOSURE_NO_ORIGINAL: 'Closure w/o Original BG' } as Record<string, string>)[String(p.gate || p.agent || '').toUpperCase()] || p.agent || 'Approval'}
+                      </td>
+                      <td>
+                        {p.deal_no || p.instrument_id ? (
+                          <button
+                            type="button"
+                            className="m-btn m-btn-ghost m-btn-sm"
+                            style={{ padding: 0, textAlign: 'left', color: 'var(--m-accent)' }}
+                            onClick={() => navigate(`/cases/${p.instrument_id || p.deal_no}`)}
+                          >
+                            {p.summary}
+                          </button>
+                        ) : p.summary}
+                      </td>
+                      <td className="mono">{p.confidence != null && p.confidence < 1 ? `${Math.round(p.confidence * 100)}%` : 'Manual'}</td>
                       <td><span className="pill" style={{ background: 'var(--m-surface-muted)' }}>{p.status}</span></td>
                       <td>
                         {p.status === 'PENDING' ? (

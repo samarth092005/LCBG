@@ -140,7 +140,7 @@ export const InstrumentDetailPage: React.FC<{
       s2 = `${amtShort} of limit and ${marginShort} margin are blocked${wastedInr > 0 ? `, and ${formatInrExact(wastedInr)} in commission (incl. GST) has been wasted since claim expiry.` : '.'}`;
       nextAct = `Send cancellation request to ${bankName}`;
       nextOwner = 'MAKER';
-      nextDue = 'today';
+      nextDue = 'Today';
       cta = { label: 'Open draft letter', onClick: () => openLetter('CANCELLATION') };
       waitNote = `${bankName} — cancellation advice. Once the bank confirms, ${marginShort} margin returns and ${amtShort} limit is freed.`;
     } else if (inst.status === 'READY_TO_CLOSE') {
@@ -163,7 +163,9 @@ export const InstrumentDetailPage: React.FC<{
     } else if (isReceivedBg && !(inst.docs || []).includes('BANK_VERIFICATION')) {
       tone = 'amber';
       s1 = `This ${amtShort} guarantee from ${inst.counterparty_name} has not been verified with ${bankName} yet.`;
-      s2 = `Do not release any PO advance until the issuing bank confirms it is genuine.`;
+      s2 = inst.bg_type === 'ADVANCE'
+        ? 'Do not release any PO advance until the issuing bank confirms it is genuine.'
+        : 'Confirm authenticity with the issuing bank before accepting this guarantee as contract security.';
       nextAct = `Verify with ${bankName}`;
       nextOwner = 'Purchase & Treasury';
       nextDue = 'before advance';
@@ -204,14 +206,14 @@ export const InstrumentDetailPage: React.FC<{
       nextOwner = 'Treasury & Owner';
       nextDue = formatDate(inst.end_date);
       cta = { label: 'Draft extension letter', onClick: () => openLetter('EXTENSION') };
-      waitNote = 'Us — decision to extend or release before expiry.';
+      waitNote = 'Awaiting decision: extend validity or release before expiry.';
     } else if (inst.status === 'DATA_ISSUE') {
       tone = 'red';
       s1 = `Key information is missing or invalid on this deal (for example, claim expiry date).`;
       s2 = `Fix the data before relying on its limit or closure status.`;
       nextAct = 'Complete missing fields';
       nextOwner = 'MAKER';
-      nextDue = 'today';
+      nextDue = 'Today';
       waitNote = 'Treasury — enter missing data under Technical tab.';
     } else {
       tone = 'green';
@@ -587,7 +589,12 @@ export const InstrumentDetailPage: React.FC<{
                     <tr><td>Payment FX rate</td><td className="num mono" style={{ color: inst.fx_rate ? 'inherit' : 'var(--m-muted)' }}>{inst.fx_rate ? `₹${inst.fx_rate} / ${inst.currency}` : 'Pending settlement'}</td></tr>
                   </>
                 )}
-                <tr><td><strong>Freed when closed</strong></td><td className="num" style={{ color: 'var(--m-emerald)', fontWeight: 600 }}>{view.marginShort} margin + {view.amtShort} limit</td></tr>
+                {!view.isReceivedBg && (
+                  <tr><td><strong>Freed when closed</strong></td><td className="num" style={{ color: 'var(--m-emerald)', fontWeight: 600 }}>{view.marginShort} margin + {view.amtShort} limit</td></tr>
+                )}
+                {view.isReceivedBg && (
+                  <tr><td><strong>Exposure note</strong></td><td className="num" style={{ color: 'var(--m-muted)' }}>Received BG — no company limit blocked</td></tr>
+                )}
               </tbody>
             </table>
           </div>
@@ -765,13 +772,19 @@ export const InstrumentDetailPage: React.FC<{
                   {manualChecks.map((c) => (
                     <div key={c.item_code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.55rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13, gap: 8 }}>
                       <span>{c.item_label}</span>
-                      <button
-                        type="button"
-                        className={`m-btn m-btn-sm ${c.done ? 'm-btn-ghost' : 'm-btn-soft'}`}
-                        onClick={() => apiFetch(`/instruments/${id}/closure-checks/${c.item_code}`, user.email, { method: 'POST', body: JSON.stringify({ done: !c.done }) }).then(() => { onToast(`${c.item_code} updated.`); load(); })}
-                      >
-                        {c.done ? 'Re-open' : 'Clear Check'}
-                      </button>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                        <span className="pill" style={{ background: c.done ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: c.done ? '#047857' : 'var(--m-muted)', fontSize: 10 }}>
+                          {c.done ? 'CLEARED' : 'PENDING'}
+                        </span>
+                        <button
+                          type="button"
+                          className={`m-btn m-btn-sm ${c.done ? 'm-btn-ghost' : 'm-btn-soft'}`}
+                          style={{ whiteSpace: 'nowrap' }}
+                          onClick={() => apiFetch(`/instruments/${id}/closure-checks/${c.item_code}`, user.email, { method: 'POST', body: JSON.stringify({ done: !c.done }) }).then(() => { onToast(`${c.item_code} updated.`); load(); })}
+                        >
+                          {c.done ? 'Re-open' : 'Clear Check'}
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -801,8 +814,12 @@ export const InstrumentDetailPage: React.FC<{
                 )}
                 {(inst.history || []).length === 0 ? <p className="card-sub">No portal edits recorded yet.</p> : inst.history.map((h: any) => (
                   <div key={h.id} style={{ padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}><CheckmarkFilled size={13} color="#10b981" /> {h.event_type}</div>
-                    <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)' }}>{h.occurred_at} · {h.actor_id}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
+                      <CheckmarkFilled size={13} color="#10b981" /> {String(h.event_type || '').replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())}
+                    </div>
+                    <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)' }}>
+                      {h.occurred_at ? new Date(h.occurred_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'} · {h.actor_id}
+                    </div>
                   </div>
                 ))}
               </div>
@@ -816,10 +833,12 @@ export const InstrumentDetailPage: React.FC<{
                     <div>
                       <h4 className="card-title" style={{ marginBottom: '0.75rem' }}>Portal-entered fields</h4>
                       {view.isBg && (
-                        <div className="m-field"><label className="m-label">Claim expiry date (YYYY-MM-DD)</label><input className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} /></div>
+                        <div className="m-field"><label className="m-label">Claim expiry date</label><input type="date" className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} /></div>
                       )}
                       <div className="m-field"><label className="m-label">Bank reference no</label><input className="m-input mono" value={bankRefEdit} onChange={(e) => setBankRefEdit(e.target.value)} /></div>
-                      <div className="m-field"><label className="m-label">Margin FD no</label><input className="m-input mono" value={fdEdit} onChange={(e) => setFdEdit(e.target.value)} /></div>
+                      {!view.isReceivedBg && (
+                        <div className="m-field"><label className="m-label">Margin FD no</label><input className="m-input mono" value={fdEdit} onChange={(e) => setFdEdit(e.target.value)} /></div>
+                      )}
                       <button
                         type="button"
                         className="m-btn m-btn-primary m-btn-sm"
@@ -833,7 +852,9 @@ export const InstrumentDetailPage: React.FC<{
                       <div className="mono" style={{ fontSize: 12, color: 'var(--m-muted)', marginBottom: '0.75rem' }}>
                         Deal no: {inst.deal_no} · Kind: {inst.kind} · v{inst.version_no}
                       </div>
-                      {postingsErr ? <p className="card-sub">{postingsErr}</p> : (
+                      {postingsErr ? <p className="card-sub">{postingsErr}</p> : (postings || []).length === 0 ? (
+                        <p className="card-sub">No FI postings recorded for this deal.</p>
+                      ) : (
                         <table className="m-table">
                           <thead><tr><th>FI Doc</th><th>GL</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
                           <tbody>

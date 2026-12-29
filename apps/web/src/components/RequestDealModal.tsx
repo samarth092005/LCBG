@@ -43,6 +43,11 @@ export const RequestDealModal: React.FC<{
   if (!open) return null;
 
   const runPrecheck = async () => {
+    const amt = Number(reqAmt || 0);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      setErr('Enter a positive amount (greater than ₹0) before running the pre-check.');
+      return;
+    }
     setBusy(true);
     setErr(null);
     setPrecheckResult(null);
@@ -297,7 +302,9 @@ export const RequestDealModal: React.FC<{
                 )}
                 {(precheckResult.issues || []).length > 0 && (
                   <ul style={{ margin: 0, paddingLeft: '1.15rem', color: 'var(--m-rose)', fontSize: 13 }}>
-                    {precheckResult.issues.map((iss: string, i: number) => <li key={i}>{iss}</li>)}
+                    {Array.from(new Set(precheckResult.issues as string[])).map((iss, i) => (
+                      <li key={i}>{String(iss).replace(/\s*\((?:R\d+|DB-\d+|E\d+)\)/g, '').trim()}</li>
+                    ))}
                   </ul>
                 )}
                 {(precheckResult.sap_instructions || []).length > 0 && (

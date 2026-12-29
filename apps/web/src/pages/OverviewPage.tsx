@@ -154,7 +154,7 @@ export const OverviewPage: React.FC<{
             {weeks.map((wk) => {
               const tot = wk.bg + wk.lc;
               return (
-                <div key={wk.w} className="expiry-col" onClick={() => onNavigate('/portfolio')} title={`${wk.w}: BG Rs ${wk.bg} cr · LC Rs ${wk.lc} cr`}>
+                <div key={wk.w} className="expiry-col" onClick={() => onNavigate('/register')} title={`${wk.w}: BG ₹${wk.bg} cr · LC ₹${wk.lc} cr`}>
                   <div className="expiry-stack" style={{ height: `${tot > 0 ? Math.max(6, (tot / maxWeek) * 100) : 0}%` }}>
                     <div style={{ height: `${tot > 0 ? (wk.bg / tot) * 100 : 0}%`, background: 'var(--m-bg)' }} />
                     <div style={{ height: `${tot > 0 ? (wk.lc / tot) * 100 : 0}%`, background: 'var(--m-lc)' }} />

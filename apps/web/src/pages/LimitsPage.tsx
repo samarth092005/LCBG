@@ -283,7 +283,20 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
               <label className="m-label">Amount (₹ Crores)</label>
               <input className="m-input mono" type="number" step="0.5" value={reqAmtCr} onChange={(e) => setReqAmtCr(Number(e.target.value))} style={{ width: 140 }} />
             </div>
-            <button type="button" className="m-btn m-btn-primary" onClick={runCheck}>Run check</button>
+            <button
+              type="button"
+              className="m-btn m-btn-primary"
+              onClick={() => {
+                if (!reqAmtCr || Number(reqAmtCr) <= 0) {
+                  setLimMsg('Enter a positive amount in ₹ Crores before running the check.');
+                  return;
+                }
+                setLimMsg('');
+                runCheck();
+              }}
+            >
+              Run check
+            </button>
           </div>
           {result && (
             <div style={{ marginTop: '1.25rem', padding: '1rem 1.2rem', borderRadius: 12, background: result.pass ? 'var(--m-emerald-soft)' : 'var(--m-rose-soft)', border: `1px solid ${result.pass ? 'var(--m-emerald)' : 'var(--m-rose)'}` }}>

@@ -92,17 +92,11 @@ export class AuthService {
     const seedPw = (process.env.DEMO_USER_PASSWORD || '').trim();
     const list: AuthAccount[] = seedPw
       ? [
-          // Primary 3-role accounts
+          // Option A: Clean 3-role demo setup (4 unique accounts, zero duplicate aliases)
           makeAccount('maker@demo.local', 'Amit Kulkarni', 'MAKER', 0, seedPw),
           makeAccount('approver@demo.local', 'Priya Nair', 'APPROVER', 500_000_000, seedPw),
-          makeAccount('viewer@demo.local', 'Kavita Shah', 'VIEWER', 0, seedPw),
-          // Backward-compatible legacy email aliases mapped to the 3 roles
           makeAccount('cfo@demo.local', 'Rajesh Mehta', 'APPROVER', 500_000_000, seedPw),
-          makeAccount('treasury.head@demo.local', 'Priya Nair', 'APPROVER', 500_000_000, seedPw),
-          makeAccount('treasury1@demo.local', 'Amit Kulkarni', 'MAKER', 0, seedPw),
-          makeAccount('finance@demo.local', 'Vikram Rao', 'MAKER', 0, seedPw),
-          makeAccount('projects@demo.local', 'Sunil Patil', 'MAKER', 0, seedPw),
-          makeAccount('admin@demo.local', 'Admin', 'APPROVER', 500_000_000, seedPw),
+          makeAccount('viewer@demo.local', 'Kavita Shah', 'VIEWER', 0, seedPw),
         ]
       : [];
     this.accounts = new Map(list.map((a) => [a.email.toLowerCase(), a]));

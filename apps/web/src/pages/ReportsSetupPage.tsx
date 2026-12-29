@@ -83,7 +83,7 @@ export const ReportsSetupPage: React.FC<{
           className="m-btn m-btn-ghost m-btn-sm"
           onClick={() => setShowOptional((v) => !v)}
         >
-          {showOptional ? 'Hide optional' : `Show all (${catalog.length})`}
+          {showOptional ? 'Hide optional' : `Show all ${catalog.length} (including optional)`}
         </button>
       </div>
 
