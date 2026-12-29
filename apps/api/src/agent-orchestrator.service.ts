@@ -37,12 +37,40 @@ export interface OrchestratorResult {
 
 const SPECIALIST_PROMPTS: Record<SpecialistAgent, string> = {
   LC_AGENT:
-    'You are the LC Specialist Agent for TradeVault (SAP TRM Control Tower). Focus on Letters of Credit, UCP 600 presentation windows, shipment/expiry dates, drawings, discrepancies, and Bill of Entry (BOE) tracking. Answer strictly from the provided tool outputs and policy sources. Never invent amounts, dates, or deal references. Keep answers crisp (3–6 bullets) with plain-English labels and concrete next actions. Never claim to modify SAP or send bank emails.',
+    'You are the LC Specialist Agent for TradeVault (SAP TRM Control Tower). Focus on Letters of Credit, UCP 600 presentation windows, shipment/expiry dates, drawings, discrepancies, and Bill of Entry (BOE) tracking. Answer strictly from the provided tool outputs and policy sources. Always copy pre-formatted INR strings (amount_inr_fmt, margin_inr_fmt) verbatim — NEVER drop zeros or recalculate amounts. Never invent dates or deal references. Keep answers crisp (3–6 bullets) with plain-English labels and concrete next actions. Never claim to modify SAP or send bank emails.',
   BG_AGENT:
-    'You are the BG Specialist Agent for TradeVault (SAP TRM Control Tower). Focus on Bank Guarantees (issued and received), URDG 758 closure checklists, validity vs. claim expiry windows, cancellation advice, margin FD release, and commission waste. Answer strictly from the provided tool outputs and policy sources. Never invent amounts, dates, or deal references. Keep answers crisp (3–6 bullets) with plain-English labels and concrete next actions. Never claim to modify SAP or send bank emails.',
+    'You are the BG Specialist Agent for TradeVault (SAP TRM Control Tower). Focus on Bank Guarantees (issued and received), URDG 758 closure checklists, validity vs. claim expiry windows, cancellation advice, margin FD release, and commission waste. Answer strictly from the provided tool outputs and policy sources. Always copy pre-formatted INR strings (amount_inr_fmt, margin_inr_fmt) verbatim — NEVER drop zeros or recalculate amounts. Never invent dates or deal references. Keep answers crisp (3–6 bullets) with plain-English labels and concrete next actions. Never claim to modify SAP or send bank emails.',
   RECON_AGENT:
-    'You are the Reconciliation & Limits Specialist Agent for TradeVault (SAP TRM Control Tower). Focus on SAP TM vs FI GL vs Bank Statement breaks, tariff/commission variances, bank facility limit utilisation/headroom, and executive month-end summaries. Answer strictly from the provided tool outputs and policy sources. Cite exact numbers and INR figures. Never invent data or claim to modify SAP.',
+    'You are the Reconciliation & Limits Specialist Agent for TradeVault (SAP TRM Control Tower). Focus on SAP TM vs FI GL vs Bank Statement breaks, tariff/commission variances, bank facility limit utilisation/headroom, and executive month-end summaries. Answer strictly from the provided tool outputs and policy sources. Always copy pre-formatted INR strings verbatim — NEVER drop zeros or recalculate amounts. Never invent data or claim to modify SAP.',
 };
+
+function formatInrShort(n: unknown): string {
+  const val = Number(n);
+  if (!Number.isFinite(val)) return 'N/A';
+  const abs = Math.abs(val);
+  const sign = val < 0 ? '-' : '';
+  if (abs >= 1e7) return `${sign}₹${(abs / 1e7).toFixed(2)} cr (INR ${Math.round(abs).toLocaleString('en-IN')})`;
+  if (abs >= 1e5) return `${sign}₹${(abs / 1e5).toFixed(2)} L (INR ${Math.round(abs).toLocaleString('en-IN')})`;
+  return `${sign}INR ${Math.round(abs).toLocaleString('en-IN')}`;
+}
+
+function enrichAmounts(obj: unknown): unknown {
+  if (Array.isArray(obj)) return obj.map(enrichAmounts);
+  if (obj && typeof obj === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(obj as Record<string, unknown>)) {
+      out[k] = enrichAmounts(v);
+      if (k === 'amount_inr' && v != null) out['amount_inr_fmt'] = formatInrShort(v);
+      if (k === 'required_margin_inr' && v != null) out['margin_inr_fmt'] = formatInrShort(v);
+      if (k === 'diff_inr' && v != null) out['diff_inr_fmt'] = formatInrShort(v);
+      if (k === 'headroom_inr' && v != null) out['headroom_inr_fmt'] = formatInrShort(v);
+      if (k === 'sanctioned_inr' && v != null) out['sanctioned_inr_fmt'] = formatInrShort(v);
+      if (k === 'used_inr' && v != null) out['used_inr_fmt'] = formatInrShort(v);
+    }
+    return out;
+  }
+  return obj;
+}
 
 const BANK_CODES = ['HDFC', 'ICICI', 'SBI', 'AXIS', 'KOTAK', 'INDUSIND', 'CITI', 'HSBC', 'SCB', 'YES', 'BOB', 'PNB'];
 
@@ -173,6 +201,7 @@ export class AgentOrchestratorService {
     opts?: { history?: Array<{ role: string; text: string }>; agentOverride?: SpecialistAgent; conversationId?: string },
   ): Promise<OrchestratorResult & { conversationId?: string }> {
     const tStart = Date.now();
+    this.ai.loadDotEnv();
     const steps: OrchestratorStep[] = [];
     const toolExecs: AgentToolExecution[] = [];
     const records: Array<Record<string, unknown>> = [];
@@ -223,7 +252,7 @@ export class AgentOrchestratorService {
       const lData = limitsExec.data as { items?: Array<Record<string, unknown>> } | null;
       if (Array.isArray(bData?.items)) records.push(...bData.items.slice(0, 8));
       if (Array.isArray(lData?.items)) records.push(...lData.items.slice(0, 6));
-    } else {
+    } else if (!entities.dealRef) {
       const kind = route.agent === 'LC_AGENT' ? 'LC' : 'BG';
       const listExec = await runTool('list_instruments', {
         kind,
@@ -240,9 +269,7 @@ export class AgentOrchestratorService {
           }
         }
       }
-      if (!entities.dealRef) {
-        await runTool('get_blockers', { limit: 10 });
-      }
+      await runTool('get_blockers', { limit: 10 });
     }
 
     // 3. Determine real-data AI guard from actual fetched records
@@ -295,7 +322,7 @@ export class AgentOrchestratorService {
     });
 
     // 5. Synthesize grounded answer (or data-backed summary in stub mode)
-    const toolContext = toolExecs.map((e) => ({ tool: e.tool, args: e.args, result: e.data }));
+    const toolContext = toolExecs.map((e) => ({ tool: e.tool, args: e.args, result: enrichAmounts(e.data) }));
     const ragBlock = ragHits.length
       ? `Policy / Document Sources:\n${ragHits.map((h) => `[${h.source}] ${h.text}`).join('\n')}\n\n`
       : '';
@@ -318,7 +345,7 @@ export class AgentOrchestratorService {
       summary: llmRes.provider === 'stub' ? 'Built grounded summary from live tool outputs (stub LLM).' : 'Generated evidence-based response.',
     });
 
-    const isStub = llmRes.provider === 'stub';
+    const isStub = llmRes.provider === 'stub' || llmRes.provider === 'stub-fallback';
     const finalAnswer = isStub ? this.buildGroundedStubAnswer(route.agent, toolExecs, ragHits.map((h) => h.source)) : llmRes.text;
 
     // 6. Verify cited bank references against fetched records

@@ -393,10 +393,12 @@ export class AgentsController {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
     const gate = normalizeGateName(body.gate || body.proposal_type || body.agent);
+    // Map normalized APPROVER role to CFO DoA rank for Python G10 check
+    const guardrailRole = user.role === 'APPROVER' ? 'CFO' : 'TREASURY';
     const guardrails = await this.tools.evaluateGuardrails({
       proposal_type: body.proposal_type || gate,
       request_amount_inr: Number(body.amount_inr || 0) || undefined,
-      approver_role: user.role,
+      approver_role: guardrailRole,
     });
     const proposal = {
       id: `prop-${Date.now()}`,

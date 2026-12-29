@@ -579,11 +579,11 @@ export const AskDrawer: React.FC<{
                       </div>
                     )}
 
-                    {/* Policy / RAG Sources */}
+                    {/* Policy / RAG Sources (deduplicated) */}
                     {m.sources && m.sources.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', alignItems: 'center' }}>
                         <span style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>Sources:</span>
-                        {m.sources.map((src, si) => (
+                        {Array.from(new Set(m.sources.map((s) => s.source))).map((srcName, si) => (
                           <span
                             key={`${m.id}-src-${si}`}
                             className="mono"
@@ -596,27 +596,10 @@ export const AskDrawer: React.FC<{
                               color: 'var(--m-muted)',
                             }}
                           >
-                            {src.source}
+                            {srcName}
                           </span>
                         ))}
                       </div>
-                    )}
-
-                    {/* Collapsible Execution Trace */}
-                    {m.steps && m.steps.length > 0 && (
-                      <details style={{ fontSize: 11, color: 'var(--m-muted)', borderTop: '1px solid var(--m-border)', paddingTop: '0.35rem' }}>
-                        <summary style={{ cursor: 'pointer', userSelect: 'none', fontWeight: 500 }}>
-                          Execution trace ({m.steps.length} steps)
-                        </summary>
-                        <ol style={{ margin: '0.35rem 0 0', paddingLeft: '1.1rem', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-                          {m.steps.map((st) => (
-                            <li key={`${m.id}-st-${st.step}`} style={{ lineHeight: 1.4 }}>
-                              <strong>[{st.kind}]</strong> {st.label} — <span style={{ color: st.ok ? 'var(--m-subtle)' : 'var(--m-rose)' }}>{st.summary}</span>{' '}
-                              <span style={{ color: 'var(--m-subtle)' }}>({st.durationMs}ms)</span>
-                            </li>
-                          ))}
-                        </ol>
-                      </details>
                     )}
                   </div>
                 </div>

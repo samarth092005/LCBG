@@ -375,7 +375,7 @@ export class AgentToolsService {
         const guardrails = await this.evaluateGuardrails({
           proposal_type: gate,
           request_amount_inr: amountInr || undefined,
-          approver_role: user.role,
+          approver_role: user.role === 'APPROVER' ? 'CFO' : 'TREASURY',
         });
         const proposal = {
           id: `prop-${Date.now()}`,
@@ -414,6 +414,11 @@ export class AgentToolsService {
   }
 
   private compactInstrument(i: Record<string, any>): Record<string, any> {
+    const envSource = String(process.env.SOURCE_MODE || '').trim().toLowerCase();
+    const dealHasSource = Boolean(i.source || i.source_mode || i.is_simulated !== undefined);
+    const simulated = dealHasSource
+      ? isDealSimulated(i)
+      : this.data.useSnapshot && (envSource === 'dummy' || envSource === 'simulated' || envSource === 'demo' || envSource === 'synthetic');
     return {
       id: i.id,
       deal_no: i.deal_no,
@@ -433,7 +438,8 @@ export class AgentToolsService {
       days_overdue: i.days_overdue,
       commission_wasted_to_date: i.commission_wasted_to_date,
       docs: i.docs || [],
-      is_simulated: isDealSimulated(i),
+      source: i.source || i.source_mode || (simulated ? 'SIMULATED' : 'UNKNOWN'),
+      is_simulated: simulated,
     };
   }
 
