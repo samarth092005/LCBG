@@ -75,9 +75,39 @@ export class AgentsController {
     const insts: any[] = snap.instruments || [];
     const overdue = insts.filter((i) => i.status === 'OVERDUE_FOR_CLOSURE');
     const ready = insts.filter((i) => i.status === 'READY_TO_CLOSE');
+    const qLower = (body.question || '').toLowerCase();
+    const matched = insts
+      .filter((i) => {
+        const ref = String(i.bank_ref_no || '').toLowerCase();
+        const deal = String(i.deal_no || '').toLowerCase();
+        const refNoDash = ref.replace(/[-/]/g, '');
+        const qNoDash = qLower.replace(/[-/]/g, '');
+        return (ref && (qLower.includes(ref) || qNoDash.includes(refNoDash))) || (deal && qLower.includes(deal));
+      })
+      .slice(0, 5)
+      .map((i) => ({
+        deal_no: i.deal_no,
+        bank_ref_no: i.bank_ref_no,
+        kind: i.kind,
+        status: i.status,
+        bank: i.bank_short,
+        counterparty: i.counterparty_name,
+        amount_inr: i.amount_inr,
+        currency: i.currency,
+        margin_inr: i.required_margin_inr,
+        start_date: i.start_date,
+        end_date: i.end_date,
+        claim_expiry_date: i.claim_expiry_date,
+        maturity_date: i.maturity_date,
+        docs_on_file: i.docs || [],
+        open_blockers: (snap.blockers || []).filter((b: any) => b.deal_no === i.deal_no && b.status !== 'RESOLVED').map((b: any) => b.why),
+        open_alerts: (snap.alerts || []).filter((a: any) => a.deal_no === i.deal_no && a.status === 'OPEN').map((a: any) => a.title),
+        commission_wasted_inr: i.commission_wasted_to_date,
+      }));
     const asOf = await this.data.getAsOfDate();
     const facts = {
       as_of: asOf,
+      matched_deals: matched,
       total_instruments: insts.length,
       open_count: insts.filter((i) => i.status !== 'CLOSED').length,
       overdue_count: overdue.length,
