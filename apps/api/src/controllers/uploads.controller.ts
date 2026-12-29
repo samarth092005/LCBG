@@ -24,7 +24,7 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { Response } from 'express';
-import { AiService } from '../ai.service';
+import { AiService, isDealSimulated } from '../ai.service';
 import { AuthService } from '../auth.service';
 import { RagService } from '../rag.service';
 import {
@@ -64,6 +64,22 @@ export class UploadsController {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
     const { ext, sha256 } = assertFileValid(file, DOC_ALLOWED_EXT);
+    let dealIsSimulated = false;
+    if (dealNo) {
+      if (this.data.useSnapshot) {
+        const snap = this.data.getSnapshot();
+        const inst = (snap.instruments || []).find((i: any) => i.deal_no === dealNo || i.bank_ref_no === dealNo || String(i.id) === dealNo);
+        dealIsSimulated = isDealSimulated(inst);
+      } else {
+        const inst = await this.data.prisma.instrument.findFirst({ where: { OR: [{ dealNo }, { bankRefNo: dealNo }] } });
+        dealIsSimulated = isDealSimulated(inst);
+      }
+    }
+    const aiGate = this.ai.assertAiAllowedForDeal(dealIsSimulated, 'ocr_extract', user.email);
+    if (!aiGate.allowed) {
+      await this.data.logEvent(user, 'AI_DATA_BLOCKED', 'document', file.originalname, null, { reason: aiGate.reason, sha256, dealNo: dealNo || null });
+      return { ok: false, blocked_by_guard: true, reason: aiGate.reason, sha256 };
+    }
     const mimeByExt: Record<string, string> = {
       '.pdf': 'application/pdf',
       '.png': 'image/png',
@@ -107,6 +123,8 @@ export class UploadsController {
         docType: 'DEAL_DOC',
         dealNo: dealNo || (fields.bank_ref_no?.value ? String(fields.bank_ref_no.value) : undefined),
         computeEmbeddings: true,
+        isSimulated: dealIsSimulated,
+        userEmail: user.email,
       });
     }
 
@@ -207,9 +225,21 @@ export class UploadsController {
         snapInst.docs.push(docType);
       }
       const safeName = `${snapInst.deal_no}_${docType}_${path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      const docId = `doc-${Date.now()}-${sha256.slice(0, 6)}`;
+      snapInst.uploaded_documents = Array.isArray(snapInst.uploaded_documents) ? snapInst.uploaded_documents : [];
+      snapInst.uploaded_documents.push({
+        id: docId,
+        doc_type: docType,
+        file_name: safeName,
+        sha256,
+        doc_date: docDate || (await this.data.getAsOfDate()),
+        uploaded_by: user.email,
+        uploaded_at: new Date().toISOString(),
+        note: note || null,
+      });
       this.data.persistSnapshot();
-      await this.data.logEvent(user, 'DOCUMENT_UPLOADED', 'document', safeName, null, { instrumentId, docType, fileName: safeName, sha256 });
-      return { ok: true, instrumentId, docType, fileName: safeName, sha256, docs: snapInst.docs };
+      await this.data.logEvent(user, 'DOCUMENT_UPLOADED', 'document', docId, null, { instrumentId, docType, fileName: safeName, sha256 });
+      return { ok: true, id: docId, instrumentId, docType, fileName: safeName, sha256, docs: snapInst.docs };
     }
 
     const inst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(instrumentId) } });
@@ -300,24 +330,34 @@ export class UploadsController {
     const filename = (body?.filename || 'document.txt').trim();
     const text = body?.text || '';
     const sha256 = crypto.createHash('sha256').update(text, 'utf-8').digest('hex');
-    const isSimulatedDeal = this.data.useSnapshot;
+    let isSimulatedDeal = false;
+    let lcTerms: Record<string, unknown> | null = null;
+    let snapInst: any = null;
+    if (body?.instrument_id) {
+      if (this.data.useSnapshot) {
+        const snap = this.data.getSnapshot();
+        snapInst = (snap.instruments || []).find((i: any) => String(i.id) === String(body.instrument_id) || i.deal_no === body.instrument_id);
+        isSimulatedDeal = isDealSimulated(snapInst);
+        if (snapInst) {
+          lcTerms = {
+            lc_ref_no: snapInst.bank_ref_no || snapInst.deal_no || '',
+            lc_amount: Number(snapInst.amount_inr || 0),
+            tolerance_pct: Number(snapInst.tolerance_pct || 0),
+          };
+        }
+      } else {
+        const dbInst = await this.data.prisma.instrument.findFirst({
+          where: /^\d+$/.test(String(body.instrument_id))
+            ? { OR: [{ id: BigInt(body.instrument_id) }, { dealNo: body.instrument_id }] }
+            : { dealNo: body.instrument_id },
+        });
+        isSimulatedDeal = isDealSimulated(dbInst);
+      }
+    }
     const aiGate = this.ai.assertAiAllowedForDeal(isSimulatedDeal, 'extract_and_check_doc', user.email);
     if (!aiGate.allowed) {
       await this.data.logEvent(user, 'AI_DATA_BLOCKED', 'document', filename, null, { reason: aiGate.reason, sha256 });
       return { ok: false, blocked_by_guard: true, reason: aiGate.reason, sha256 };
-    }
-    let lcTerms: Record<string, unknown> | null = null;
-    let snapInst: any = null;
-    if (body?.instrument_id && this.data.useSnapshot) {
-      const snap = this.data.getSnapshot();
-      snapInst = (snap.instruments || []).find((i: any) => String(i.id) === String(body.instrument_id) || i.deal_no === body.instrument_id);
-      if (snapInst) {
-        lcTerms = {
-          lc_ref_no: snapInst.bank_ref_no || snapInst.deal_no || '',
-          lc_amount: Number(snapInst.amount_inr || 0),
-          tolerance_pct: Number(snapInst.tolerance_pct || 0),
-        };
-      }
     }
     try {
       const parsed = await runPythonJson<Record<string, unknown>>(

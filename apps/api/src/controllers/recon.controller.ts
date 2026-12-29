@@ -26,6 +26,7 @@ import { promisify } from 'util';
 import type { Response } from 'express';
 import { AiService } from '../ai.service';
 import { AuthService } from '../auth.service';
+import { deriveBlockersForInstrument } from '../common/blockers.util';
 import {
   DOC_ALLOWED_EXT,
   FINANCE_ROLES,
@@ -281,15 +282,109 @@ export class ReconController {
   @Get('blockers')
   async listBlockers(@Query('deal_no') dealNo?: string, @Headers('x-dev-user') email?: string) {
     await this.data.getUser(email);
+    const asOf = await this.data.getAsOfDate();
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
-      const rows: any[] = snap.blockers || [];
-      return {
-        total: rows.length,
-        rows: dealNo ? rows.filter((b) => b.deal_no === dealNo) : rows,
-      };
+      const existing: any[] = Array.isArray(snap.blockers) ? snap.blockers : [];
+      if (existing.length === 0) {
+        const derived = (snap.instruments || []).flatMap((inst: any) => deriveBlockersForInstrument(inst, asOf));
+        snap.blockers = derived;
+        this.data.persistSnapshot();
+      } else {
+        const existingIds = new Set(existing.map((b: any) => String(b.id)));
+        let added = false;
+        for (const inst of snap.instruments || []) {
+          for (const d of deriveBlockersForInstrument(inst, asOf)) {
+            if (!existingIds.has(d.id)) {
+              existing.push(d);
+              existingIds.add(d.id);
+              added = true;
+            }
+          }
+        }
+        if (added) {
+          snap.blockers = existing;
+          this.data.persistSnapshot();
+        }
+      }
+      const rows = (snap.blockers || []).map((b: any) => ({
+        ...b,
+        who_fixes: b.who_fixes || (b.whose_move === 'US' ? 'BUSINESS' : 'TREASURY'),
+        fix_type: b.fix_type || (Array.isArray(b.fix_types) && b.fix_types[0]) || 'CONFIRM',
+      }));
+      const filtered = dealNo ? rows.filter((b: any) => b.deal_no === dealNo) : rows;
+      return { total: filtered.length, rows: filtered };
     }
-    return { total: 0, rows: [] };
+    let dbRows = await this.data.prisma.blocker.findMany({
+      where: dealNo ? { dealNo } : undefined,
+      orderBy: [{ status: 'asc' }, { severity: 'asc' }, { createdAt: 'desc' }],
+    });
+    if (dbRows.length === 0) {
+      const instruments = await this.data.prisma.instrument.findMany({
+        where: dealNo ? { dealNo } : undefined,
+        include: { documents: true },
+      });
+      for (const inst of instruments) {
+        const mapped = deriveBlockersForInstrument(
+          {
+            deal_no: inst.dealNo,
+            kind: inst.kind,
+            status: inst.status,
+            docs: (inst.documents || []).map((d) => d.docType),
+            data_issue: inst.dataIssue,
+            end_date: inst.endDate?.toISOString().slice(0, 10) || null,
+            claim_expiry_date: inst.claimExpiryDate?.toISOString().slice(0, 10) || null,
+            maturity_date: inst.maturityDate?.toISOString().slice(0, 10) || null,
+          },
+          asOf,
+        );
+        for (const d of mapped) {
+          await this.data.prisma.blocker.upsert({
+            where: { id: d.id },
+            update: {},
+            create: {
+              id: d.id,
+              dealNo: d.deal_no,
+              step: d.step,
+              ruleId: d.rule_id,
+              why: d.why,
+              whoseMove: d.whose_move,
+              reasonCode: d.reason_code,
+              daysWaiting: d.days_waiting,
+              normalDays: d.normal_days,
+              severity: d.severity,
+              fixTypes: d.fix_types,
+              status: d.status,
+              assignedTo: d.who_fixes,
+            },
+          });
+        }
+      }
+      dbRows = await this.data.prisma.blocker.findMany({
+        where: dealNo ? { dealNo } : undefined,
+        orderBy: [{ status: 'asc' }, { severity: 'asc' }, { createdAt: 'desc' }],
+      });
+    }
+    const rows = dbRows.map((b) => ({
+      id: b.id,
+      deal_no: b.dealNo,
+      step: b.step,
+      rule_id: b.ruleId,
+      why: b.why,
+      who_fixes: b.assignedTo || (b.whoseMove === 'US' ? 'BUSINESS' : 'TREASURY'),
+      whose_move: b.whoseMove,
+      reason_code: b.reasonCode,
+      days_waiting: b.daysWaiting,
+      normal_days: b.normalDays,
+      severity: b.severity,
+      fix_type: (b.fixTypes && b.fixTypes[0]) || 'CONFIRM',
+      fix_types: b.fixTypes || [],
+      status: b.status,
+      resolved_by: b.resolvedBy,
+      resolved_note: b.resolvedNote,
+      resolved_at: b.resolvedAt?.toISOString() || null,
+    }));
+    return serializeJson({ total: rows.length, rows });
   }
 
   @Post('blockers/:id/resolve')
@@ -302,12 +397,13 @@ export class ReconController {
     this.auth.assertCanWrite(user.role);
     const note = (body?.note || '').trim() || 'Cleared by Treasury';
     const fixType = (body?.fix_type || 'CONFIRM').toUpperCase();
+    const nextStatus = fixType === 'FLAG_SAP' ? 'SAP_FLAGGED' : 'RESOLVED';
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
       snap.blockers = snap.blockers || [];
       const b = snap.blockers.find((x: any) => String(x.id) === String(id));
       if (!b) throw new NotFoundException('Blocker not found');
-      b.status = fixType === 'FLAG_SAP' ? 'SAP_FLAGGED' : 'RESOLVED';
+      b.status = nextStatus;
       b.fix_type_used = fixType;
       b.resolved_by = user.email;
       b.resolved_note = note;
@@ -316,8 +412,19 @@ export class ReconController {
       await this.data.logEvent(user, 'BLOCKER_RESOLVED', 'blocker', id, null, { fix_type: fixType, note });
       return { ok: true, blocker: b };
     }
-    await this.data.logEvent(user, 'BLOCKER_RESOLVED', 'blocker', id, null, { fix_type: fixType, note });
-    return { ok: true, id, status: fixType === 'FLAG_SAP' ? 'SAP_FLAGGED' : 'RESOLVED', resolved_by: user.email, resolved_note: note };
+    const existing = await this.data.prisma.blocker.findUnique({ where: { id } });
+    if (!existing) throw new NotFoundException('Blocker not found');
+    const updated = await this.data.prisma.blocker.update({
+      where: { id },
+      data: {
+        status: nextStatus,
+        resolvedBy: user.email,
+        resolvedNote: note,
+        resolvedAt: new Date(),
+      },
+    });
+    await this.data.logEvent(user, 'BLOCKER_RESOLVED', 'blocker', id, { status: existing.status }, { status: nextStatus, fix_type: fixType, note });
+    return serializeJson({ ok: true, id, status: nextStatus, resolved_by: user.email, resolved_note: note, blocker: updated });
   }
 
   @Get('recon/coverage')

@@ -187,6 +187,8 @@ export class RagService {
     docType?: RagChunk['docType'];
     dealNo?: string;
     computeEmbeddings?: boolean;
+    isSimulated?: boolean;
+    userEmail?: string;
   }): Promise<{ added: number; total: number }> {
     this.ensureLoaded();
     const parts = chunkText(input.text);
@@ -198,7 +200,9 @@ export class RagService {
       const txt = parts[i];
       const id = crypto.createHash('sha256').update(`${input.source}:${input.dealNo || ''}:${i}:${txt}`).digest('hex').slice(0, 16);
       if (this.chunks.some((c) => c.id === id)) continue;
-      const embedding = input.computeEmbeddings ? (await this.ai.embed(txt)) || undefined : undefined;
+      const embedding = input.computeEmbeddings
+        ? (await this.ai.embed(txt, { isSimulated: input.isSimulated, userEmail: input.userEmail })) || undefined
+        : undefined;
       this.chunks.push({ id, source: input.source, docType, dealNo: input.dealNo, text: txt, embedding, createdAt: now });
       added += 1;
     }
@@ -206,7 +210,10 @@ export class RagService {
     return { added, total: this.chunks.length };
   }
 
-  async search(query: string, opts?: { topK?: number; dealNo?: string; useEmbeddings?: boolean }): Promise<RagHit[]> {
+  async search(
+    query: string,
+    opts?: { topK?: number; dealNo?: string; useEmbeddings?: boolean; isSimulated?: boolean; userEmail?: string },
+  ): Promise<RagHit[]> {
     this.ensureLoaded();
     const topK = opts?.topK ?? 4;
     const qTokens = tokenize(query);
@@ -214,7 +221,9 @@ export class RagService {
     const dealNoUpper = (opts?.dealNo || '').toUpperCase();
 
     const hasEmbeddings = this.chunks.some((c) => Boolean(c.embedding?.length));
-    const qVec = opts?.useEmbeddings && hasEmbeddings ? await this.ai.embed(query) : null;
+    const qVec = opts?.useEmbeddings && hasEmbeddings
+      ? await this.ai.embed(query, { isSimulated: opts?.isSimulated, userEmail: opts?.userEmail })
+      : null;
 
     const scored: RagHit[] = [];
     for (const c of this.chunks) {

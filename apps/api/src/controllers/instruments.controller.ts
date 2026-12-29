@@ -26,6 +26,7 @@ import { promisify } from 'util';
 import type { Response } from 'express';
 import { AiService } from '../ai.service';
 import { AuthService } from '../auth.service';
+import { deriveBlockersForInstrument, getRequiredDoaTier } from '../common/blockers.util';
 import {
   DOC_ALLOWED_EXT,
   FINANCE_ROLES,
@@ -533,49 +534,7 @@ export class InstrumentsController {
       const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);
       if (!inst) throw new NotFoundException('Instrument not found');
       const docs: string[] = inst.docs || [];
-      const derivedBlockers: any[] = [];
-      if (inst.kind === 'RECEIVED_BG' && !docs.includes('BANK_VERIFICATION')) {
-        derivedBlockers.push({
-          id: `${inst.deal_no}:DB-02`,
-          deal_no: inst.deal_no,
-          step: 'S3',
-          rule_id: 'DB-02',
-          why: 'Received BG has not been verified with the issuing bank.',
-          whose_move: 'BANK',
-          reason_code: 'VERIFY_PENDING',
-          severity: 'CRITICAL',
-          fix_types: ['CHASE', 'UPLOAD'],
-          status: 'OPEN',
-        });
-      }
-      if (inst.status === 'PAYMENT_DUE' && !docs.includes('ACCEPTANCE_ADVICE')) {
-        derivedBlockers.push({
-          id: `${inst.deal_no}:DOC-ACCEPT`,
-          deal_no: inst.deal_no,
-          step: 'S4',
-          rule_id: 'DOC-CHECK',
-          why: 'Payment due in SAP, but bank acceptance advice proof is not uploaded.',
-          whose_move: 'BANK',
-          reason_code: 'MISSING_PROOF',
-          severity: 'HIGH',
-          fix_types: ['UPLOAD', 'CHASE'],
-          status: 'OPEN',
-        });
-      }
-      if (inst.status === 'OVERDUE_FOR_CLOSURE' && !docs.includes('CANCELLATION_ADVICE')) {
-        derivedBlockers.push({
-          id: `${inst.deal_no}:CLOSE-BG`,
-          deal_no: inst.deal_no,
-          step: 'S6',
-          rule_id: 'R11',
-          why: 'Claim period passed, but bank cancellation advice is missing.',
-          whose_move: 'BANK',
-          reason_code: 'CANCEL_ADVICE_PENDING',
-          severity: 'HIGH',
-          fix_types: ['CHASE', 'UPLOAD'],
-          status: 'OPEN',
-        });
-      }
+      const derivedBlockers = deriveBlockersForInstrument(inst, asOf);
       snap.blockers = (snap.blockers || []).filter((b: any) => b.deal_no !== inst.deal_no);
       snap.blockers.push(...derivedBlockers);
       inst.last_rederived_at = new Date().toISOString();
@@ -583,34 +542,185 @@ export class InstrumentsController {
       await this.data.logEvent(user, 'DEAL_REDERIVED', 'instrument', String(inst.id), null, { as_of: asOf, blockers: derivedBlockers.length });
       return { ok: true, deal_no: inst.deal_no, as_of: asOf, blockers: derivedBlockers };
     }
-    return { ok: true, deal_no: id, as_of: asOf, blockers: [] };
+    const dbInst = await this.data.prisma.instrument.findFirst({
+      where: /^\d+$/.test(id) ? { OR: [{ id: BigInt(id) }, { dealNo: id }] } : { dealNo: id },
+      include: { documents: true },
+    });
+    if (!dbInst) throw new NotFoundException('Instrument not found');
+    const derived = deriveBlockersForInstrument(
+      {
+        deal_no: dbInst.dealNo,
+        kind: dbInst.kind,
+        status: dbInst.status,
+        docs: (dbInst.documents || []).map((d) => d.docType),
+        data_issue: dbInst.dataIssue,
+        end_date: dbInst.endDate?.toISOString().slice(0, 10) || null,
+        claim_expiry_date: dbInst.claimExpiryDate?.toISOString().slice(0, 10) || null,
+        maturity_date: dbInst.maturityDate?.toISOString().slice(0, 10) || null,
+      },
+      asOf,
+    );
+    for (const d of derived) {
+      await this.data.prisma.blocker.upsert({
+        where: { id: d.id },
+        update: { why: d.why, daysWaiting: d.days_waiting, severity: d.severity, fixTypes: d.fix_types },
+        create: {
+          id: d.id,
+          dealNo: d.deal_no,
+          step: d.step,
+          ruleId: d.rule_id,
+          why: d.why,
+          whoseMove: d.whose_move,
+          reasonCode: d.reason_code,
+          daysWaiting: d.days_waiting,
+          normalDays: d.normal_days,
+          severity: d.severity,
+          fixTypes: d.fix_types,
+          status: d.status,
+          assignedTo: d.who_fixes,
+        },
+      });
+    }
+    await this.data.logEvent(user, 'DEAL_REDERIVED', 'instrument', dbInst.id.toString(), null, { as_of: asOf, blockers: derived.length }, dbInst.id);
+    return { ok: true, deal_no: dbInst.dealNo, as_of: asOf, blockers: derived };
   }
 
   @Post('requests/precheck')
   async precheckRequest(
-    @Body() body: { kind: 'IMPORT_LC' | 'ISSUED_BG' | 'RECEIVED_BG'; bank: string; amount_inr: number; end_date?: string; claim_expiry_date?: string; counterparty?: string },
+    @Body()
+    body: {
+      kind: 'IMPORT_LC' | 'ISSUED_BG' | 'RECEIVED_BG';
+      bank: string;
+      amount_inr: number;
+      end_date?: string;
+      claim_expiry_date?: string;
+      contract_end_date?: string;
+      margin_pct?: number;
+      counterparty?: string;
+    },
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
+    const settings = await this.data.getSettingsMap();
     const issues: string[] = [];
-    if (!body?.bank) issues.push('Issuing bank is required.');
-    if (!body?.counterparty) issues.push('Exact legal counterparty name is required (R02).');
-    if (!body?.amount_inr || body.amount_inr <= 0) issues.push('Amount must be > 0.');
+    const checks: Record<string, { pass: boolean; detail: string }> = {};
+
+    const amountInr = Number(body?.amount_inr || 0);
+    const bankCode = String(body?.bank || '').trim().toUpperCase();
+    const bucket = body?.kind === 'IMPORT_LC' ? 'LC' : 'BG';
+
+    if (!bankCode) issues.push('Issuing bank is required.');
+    if (!body?.counterparty?.trim()) issues.push('Exact legal counterparty name is required (R02).');
+    if (!amountInr || amountInr <= 0) issues.push('Amount must be > 0.');
     if (body?.kind === 'ISSUED_BG' && !body?.claim_expiry_date) issues.push('BG claim expiry date is required (DB-01).');
     if (body?.end_date && body?.claim_expiry_date && body.claim_expiry_date < body.end_date) {
       issues.push('BG claim expiry date must be on or after validity date (DB-01).');
     }
+
+    // R01: Bank limit headroom check
+    let subHeadroom = 0;
+    let totalHeadroom = 0;
+    let limitFound = false;
+    let defaultMarginPct = bucket === 'LC'
+      ? Number(settings.default_lc_margin_pct ?? 15)
+      : Number(settings.default_bg_margin_pct ?? 10);
+
+    if (bankCode) {
+      if (this.data.useSnapshot) {
+        const snap = this.data.getSnapshot();
+        const limits = (snap.bank_limits || []).filter((l: any) => String(l.bank_short || '').toUpperCase() === bankCode);
+        if (limits.length > 0) {
+          limitFound = true;
+          const sub = limits.find((l: any) => l.limit_type === bucket);
+          const tot = limits.find((l: any) => l.limit_type === 'TOTAL');
+          subHeadroom = Number(sub?.headroom_inr ?? sub?.sanctioned_inr ?? 0);
+          totalHeadroom = Number(tot?.headroom_inr ?? subHeadroom);
+          if (sub?.margin_pct != null) defaultMarginPct = Number(sub.margin_pct);
+        }
+      } else {
+        const bank = await this.data.prisma.bank.findFirst({ where: { shortCode: bankCode } });
+        if (bank) {
+          const latestSnap = await this.data.prisma.limitSnapshot.findFirst({ where: { bankId: bank.id }, orderBy: { asOf: 'desc' } });
+          if (latestSnap) {
+            const snaps = await this.data.prisma.limitSnapshot.findMany({ where: { bankId: bank.id, asOf: latestSnap.asOf } });
+            if (snaps.length > 0) {
+              limitFound = true;
+              const sub = snaps.find((s) => s.limitType === bucket);
+              const tot = snaps.find((s) => s.limitType === 'TOTAL');
+              subHeadroom = Number(sub?.headroomInr ?? sub?.sanctionedInr ?? 0);
+              totalHeadroom = Number(tot?.headroomInr ?? subHeadroom);
+            }
+          }
+          const fac = await this.data.prisma.facilityLimit.findFirst({ where: { bankId: bank.id, limitType: bucket } });
+          if (fac?.marginPct != null) defaultMarginPct = Number(fac.marginPct);
+        }
+      }
+    }
+    const r01Pass = !bankCode || !limitFound
+      ? false
+      : amountInr > 0 && subHeadroom >= amountInr && totalHeadroom >= amountInr;
+    if (!bankCode) {
+      checks.R01 = { pass: false, detail: 'Select a bank to check limit headroom.' };
+    } else if (!limitFound) {
+      checks.R01 = { pass: false, detail: `No ${bucket} limit configured for ${bankCode} (R01).` };
+      issues.push(`R01: No ${bucket} facility limit found for ${bankCode}.`);
+    } else if (!r01Pass) {
+      checks.R01 = { pass: false, detail: `Insufficient headroom on ${bankCode}: ${bucket} headroom Rs ${subHeadroom}, TOTAL headroom Rs ${totalHeadroom}, requested Rs ${amountInr}.` };
+      issues.push(`R01: Insufficient ${bankCode} limit headroom (available Rs ${Math.min(subHeadroom, totalHeadroom)} < requested Rs ${amountInr}).`);
+    } else {
+      checks.R01 = { pass: true, detail: `Pass: ${bankCode} ${bucket} headroom Rs ${subHeadroom}, TOTAL headroom Rs ${totalHeadroom}.` };
+    }
+
+    // R04: Validity >= contract end + DLP
+    const dlpDays = Number(settings.dlp_days ?? 90);
+    if (body?.contract_end_date && body?.end_date) {
+      const cEndMs = Date.parse(body.contract_end_date);
+      const vEndMs = Date.parse(body.end_date);
+      const minRequiredMs = cEndMs + dlpDays * 86_400_000;
+      const minRequiredIso = new Date(minRequiredMs).toISOString().slice(0, 10);
+      if (vEndMs < minRequiredMs) {
+        checks.R04 = { pass: false, detail: `Validity ${body.end_date} is earlier than contract end + ${dlpDays}d DLP (${minRequiredIso}).` };
+        issues.push(`R04: Validity date must be on or after ${minRequiredIso} (contract end + ${dlpDays}d DLP).`);
+      } else {
+        checks.R04 = { pass: true, detail: `Validity ${body.end_date} covers contract end + ${dlpDays}d DLP (${minRequiredIso}).` };
+      }
+    } else if (body?.contract_end_date && !body?.end_date) {
+      checks.R04 = { pass: false, detail: 'Validity date is required to check against contract end + DLP.' };
+      issues.push('R04: Validity date is required when contract end date is specified.');
+    } else {
+      checks.R04 = { pass: true, detail: 'No contract end date supplied (R04 skipped).' };
+    }
+
+    // R05: Margin check
+    const suppliedMarginPct = body?.margin_pct != null ? Number(body.margin_pct) : defaultMarginPct;
+    const requiredMarginInr = Math.round((amountInr * defaultMarginPct) / 100);
+    if (suppliedMarginPct < defaultMarginPct) {
+      checks.R05 = { pass: false, detail: `Supplied margin ${suppliedMarginPct}% is below required ${defaultMarginPct}% (Rs ${requiredMarginInr}).` };
+      issues.push(`R05: Cash margin ${suppliedMarginPct}% is below policy minimum ${defaultMarginPct}% (Rs ${requiredMarginInr}).`);
+    } else {
+      checks.R05 = { pass: true, detail: `Margin ${suppliedMarginPct}% meets policy (${defaultMarginPct}% = Rs ${requiredMarginInr}).` };
+    }
+
+    // R13: DoA tier
+    const { tier: doaTier, approverRole } = getRequiredDoaTier(amountInr);
+    checks.R13 = { pass: true, detail: `Requires ${approverRole} approval (DoA tier: ${doaTier}).` };
+
     return {
       ok: issues.length === 0,
       sap_write: false,
       kind: body?.kind,
       issues,
+      checks,
+      required_margin_inr: requiredMarginInr,
+      margin_pct: defaultMarginPct,
+      doa_tier: doaTier,
+      approver_role: approverRole,
       sap_instructions: [
         '1. Open SAP GUI transaction FTR_CREATE (Company Code 1000).',
         body?.kind === 'ISSUED_BG' ? '2. Select Product Type 86A (BG), Transaction Type 100 (Issue).' : '2. Select Product Type 311 (LC), Transaction Type 100 (Issue).',
         '3. Enter bank, exact legal counterparty, nominal amount, dates, and Profit Center.',
-        '4. Submit to Checker via FTR_EDIT after DoA approval is attached.',
+        `4. Attach ${approverRole} DoA approval (Gate 1 CREATION) and submit via FTR_EDIT.`,
       ],
     };
   }
@@ -623,14 +733,56 @@ export class InstrumentsController {
   ) {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
+    if (body.step === 'OWNER_CONFIRM' && user.role !== 'BUSINESS') {
+      throw new ForbiddenException('Only BUSINESS (Contract Owner) can perform OWNER_CONFIRM.');
+    }
+    if (body.step === 'TREASURY_CLOSE' && user.role !== 'TREASURY_HEAD') {
+      throw new ForbiddenException('Only TREASURY_HEAD can perform TREASURY_CLOSE.');
+    }
     if (!this.data.useSnapshot) {
-      const dbInst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(id) } });
+      const dbInst = await this.data.prisma.instrument.findUnique({
+        where: { id: BigInt(id) },
+        include: { documents: true },
+      });
       if (!dbInst) throw new NotFoundException('Instrument not found');
-      await this.data.logEvent(user, body.step === 'OWNER_CONFIRM' ? 'UC1_OWNER_CONFIRMED' : 'UC1_TREASURY_CLOSED', 'instrument', id, null, { note: body.note || '', step: body.step }, dbInst.id);
-      if (body.step === 'TREASURY_CLOSE') {
-        await this.data.prisma.instrument.update({ where: { id: dbInst.id }, data: { status: 'CLOSED' } });
+      if (body.step === 'OWNER_CONFIRM') {
+        await this.data.logEvent(
+          user,
+          'UC1_OWNER_CONFIRMED',
+          'instrument',
+          dbInst.id.toString(),
+          { status: dbInst.status },
+          { note: body.note || 'Underlying contract completed, no pending obligation.', step: 'OWNER_CONFIRM', owner_confirmed_by: user.email },
+          dbInst.id,
+        );
+        return { ok: true, step: 'OWNER_CONFIRM', owner_confirmed_by: user.email, persisted: 'postgres' };
       }
-      return { ok: true, step: body.step, persisted: 'postgres' };
+      const ownerEvent = await this.data.prisma.eventLog.findFirst({
+        where: { instrumentId: dbInst.id, eventType: 'UC1_OWNER_CONFIRMED' },
+        orderBy: { occurredAt: 'desc' },
+      });
+      if (!ownerEvent?.actorId) {
+        throw new ConflictException('Contract Owner confirmation is required before Treasury closure approval.');
+      }
+      this.auth.assertMakerNotChecker(ownerEvent.actorId, user.email, 'UC1 closure approval');
+      const hasCancelAdvice = (dbInst.documents || []).some((d) => d.docType === 'CANCELLATION_ADVICE');
+      const hasApprovedIndemnity = await this.data.prisma.agentProposal.findFirst({
+        where: { instrumentId: dbInst.id, proposalType: 'CLOSURE_NO_ORIGINAL', status: 'APPROVED' },
+      });
+      if (!hasCancelAdvice && !hasApprovedIndemnity) {
+        throw new ConflictException('R11 violation: Bank cancellation advice (or approved indemnity) is required before closing.');
+      }
+      await this.data.prisma.instrument.update({ where: { id: dbInst.id }, data: { status: 'CLOSED' } });
+      await this.data.logEvent(
+        user,
+        'UC1_TREASURY_CLOSED',
+        'instrument',
+        dbInst.id.toString(),
+        { status: dbInst.status },
+        { status: 'CLOSED', note: body.note || 'Approved for closure after bank cancellation verification.', step: 'TREASURY_CLOSE', treasury_approved_by: user.email },
+        dbInst.id,
+      );
+      return { ok: true, step: 'TREASURY_CLOSE', status: 'CLOSED', treasury_approved_by: user.email, persisted: 'postgres' };
     }
     const snap = this.data.getSnapshot();
     const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);
@@ -671,21 +823,73 @@ export class InstrumentsController {
   ) {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
+    const status = body.confirmation_status || 'PENDING';
+    if (status === 'CONFIRMED' && user.role !== 'TREASURY_HEAD') {
+      throw new ForbiddenException('Only TREASURY_HEAD can confirm bank verification.');
+    }
     if (!this.data.useSnapshot) {
-      const dbInst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(id) } });
+      const dbInst = await this.data.prisma.instrument.findUnique({
+        where: { id: BigInt(id) },
+        include: { documents: true },
+      });
       if (!dbInst) throw new NotFoundException('Instrument not found');
-      const status = body.confirmation_status || 'PENDING';
-      if (status === 'CONFIRMED' && (!(body.sfms_ref || '').trim() || !(body.ifsc_code || '').trim())) {
-        throw new ConflictException('SFMS reference and IFSC code are required before marking a received BG as CONFIRMED.');
+      const prevEvent = await this.data.prisma.eventLog.findFirst({
+        where: { instrumentId: dbInst.id, eventType: 'UC3_BANK_VERIFICATION' },
+        orderBy: { occurredAt: 'desc' },
+      });
+      const prevAfter = (prevEvent?.after || {}) as Record<string, unknown>;
+      const prevStatus = String(prevAfter.confirmation_status || '');
+      const prevMaker = String(prevAfter.submitted_by || prevEvent?.actorId || '');
+
+      if (status === 'CONFIRMED') {
+        if (prevStatus !== 'SUBMITTED' || !prevMaker) {
+          throw new ConflictException('Two-step gate: a user must first submit bank verification (PENDING/SUBMITTED) before another user can mark it CONFIRMED.');
+        }
+        this.auth.assertMakerNotChecker(prevMaker, user.email, 'UC3 bank verification confirmation');
+        if (!(body.sfms_ref || '').trim()) {
+          throw new ConflictException('SFMS reference is required before marking a received BG as CONFIRMED.');
+        }
+        if (!(body.ifsc_code || '').trim()) {
+          throw new ConflictException('Issuing bank IFSC code is required before marking a received BG as CONFIRMED.');
+        }
+        const hasProof = (dbInst.documents || []).some(
+          (d) => d.docType === 'BANK_VERIFICATION' || d.docType === 'BANK_CONFIRMATION',
+        );
+        if (!hasProof) {
+          throw new ConflictException('Upload the bank confirmation advice (BANK_CONFIRMATION) before marking this BG as CONFIRMED.');
+        }
       }
-      await this.data.logEvent(user, 'UC3_BANK_VERIFICATION', 'instrument', id, null, { sfms_ref: body.sfms_ref, ifsc_code: body.ifsc_code, status }, dbInst.id);
-      return { ok: true, confirmation_status: status === 'PENDING' ? 'SUBMITTED' : status, advance_blocked: status !== 'CONFIRMED', persisted: 'postgres' };
+      const nextStatus = status === 'PENDING' ? 'SUBMITTED' : status;
+      const bankVerification = {
+        sfms_ref: (body.sfms_ref || '').trim(),
+        ifsc_code: (body.ifsc_code || '').trim().toUpperCase(),
+        confirmation_status: nextStatus,
+        submitted_by: nextStatus === 'SUBMITTED' ? user.email : prevMaker,
+        verified_by: nextStatus === 'CONFIRMED' ? user.email : null,
+        verified_at: new Date().toISOString(),
+        note: body.note || '',
+      };
+      await this.data.prisma.instrument.update({
+        where: { id: dbInst.id },
+        data: nextStatus === 'CONFIRMED'
+          ? { sfmsAdvised: true, sfmsRef: bankVerification.sfms_ref, milestone: 'BANK_VERIFIED' }
+          : nextStatus === 'DENIED'
+            ? { sfmsAdvised: false, milestone: 'VERIFICATION_DENIED' }
+            : { milestone: 'VERIFICATION_SUBMITTED' },
+      });
+      await this.data.logEvent(user, 'UC3_BANK_VERIFICATION', 'instrument', dbInst.id.toString(), null, bankVerification, dbInst.id);
+      return {
+        ok: true,
+        confirmation_status: nextStatus,
+        advance_blocked: nextStatus !== 'CONFIRMED',
+        bank_verification: bankVerification,
+        persisted: 'postgres',
+      };
     }
     const snap = this.data.getSnapshot();
     const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);
     if (!inst) throw new NotFoundException('Instrument not found');
 
-    const status = body.confirmation_status || 'PENDING';
     inst.docs = inst.docs || [];
     const prevStatus = inst.bank_verification?.confirmation_status || '';
     const prevMaker = inst.bank_verification?.submitted_by || '';
@@ -735,6 +939,8 @@ export class InstrumentsController {
     body: {
       event_type: 'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION';
       doc_ref?: string;
+      document_id?: string;
+      confirm?: boolean;
       event_date?: string;
       amount_inr?: number;
       note?: string;
@@ -747,18 +953,10 @@ export class InstrumentsController {
     if (!allowed.has(body?.event_type)) {
       throw new BadRequestException('Invalid event_type. Expected ISSUED|AMENDED|CHARGES|PAYMENT|CANCELLATION.');
     }
-    if (!body?.doc_ref?.trim()) {
-      throw new ConflictException('Document reference is required to record a bank event.');
+    const docRefOrId = (body?.document_id || body?.doc_ref || '').trim();
+    if (!docRefOrId) {
+      throw new ConflictException('Uploaded document ID is required to record a bank event.');
     }
-    const payload = {
-      event_type: body.event_type,
-      doc_ref: body.doc_ref.trim(),
-      event_date: body.event_date || new Date().toISOString().slice(0, 10),
-      amount_inr: body.amount_inr ?? null,
-      note: (body.note || '').trim(),
-      recorded_by: user.email,
-      recorded_at: new Date().toISOString(),
-    };
     const docByEvent: Record<string, string> = {
       ISSUED: 'ISSUE_ADVICE',
       AMENDED: 'AMENDMENT_ADVICE',
@@ -766,27 +964,134 @@ export class InstrumentsController {
       PAYMENT: 'PAYMENT_ADVICE',
       CANCELLATION: 'CANCELLATION_ADVICE',
     };
+    const requiredDocType = docByEvent[body.event_type];
+    const strictTypes = new Set(['CANCELLATION', 'ISSUED', 'PAYMENT']);
+    const asOfDate = await this.data.getAsOfDate();
+
+    const payload = {
+      event_type: body.event_type,
+      doc_ref: docRefOrId,
+      document_id: body.document_id || docRefOrId,
+      doc_type: requiredDocType,
+      event_date: body.event_date || asOfDate,
+      amount_inr: body.amount_inr ?? null,
+      note: (body.note || '').trim(),
+      confirmation_status: body.event_type === 'CANCELLATION' ? 'PENDING_CONFIRMATION' : 'RECORDED',
+      recorded_by: user.email,
+      recorded_at: new Date().toISOString(),
+    };
+
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
       const inst = (snap.instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id || i.bank_ref_no === id);
       if (!inst) throw new NotFoundException('Instrument not found');
+      const uploadedDocs: any[] = Array.isArray(inst.uploaded_documents) ? inst.uploaded_documents : [];
+
+      if (body.event_type === 'CANCELLATION' && body.confirm) {
+        const pending = (inst.bank_events || []).find(
+          (e: any) => e.event_type === 'CANCELLATION' && e.confirmation_status === 'PENDING_CONFIRMATION',
+        );
+        if (!pending) {
+          throw new ConflictException('No pending cancellation bank event found to confirm.');
+        }
+        this.auth.assertMakerNotChecker(pending.recorded_by || '', user.email, 'cancellation advice confirmation');
+        pending.confirmation_status = 'CONFIRMED';
+        pending.confirmed_by = user.email;
+        pending.confirmed_at = new Date().toISOString();
+        inst.docs = Array.isArray(inst.docs) ? inst.docs : [];
+        if (!inst.docs.includes('CANCELLATION_ADVICE')) inst.docs.push('CANCELLATION_ADVICE');
+        inst.status = 'READY_TO_CLOSE';
+        this.data.persistSnapshot();
+        await this.data.logEvent(user, 'BANK_EVENT_CANCELLATION_CONFIRMED', 'instrument', String(inst.id), null, pending);
+        return { ok: true, status: inst.status, event: pending };
+      }
+
+      if (strictTypes.has(body.event_type)) {
+        const matchedDoc = uploadedDocs.find(
+          (d) =>
+            String(d.doc_type || '').toUpperCase() === requiredDocType &&
+            (String(d.id) === docRefOrId || String(d.file_name || '') === docRefOrId),
+        );
+        if (!matchedDoc) {
+          throw new ConflictException(
+            `A real uploaded ${requiredDocType} document ID is required for ${body.event_type} (free text is rejected). Upload the file first via POST /uploads/document.`,
+          );
+        }
+      }
+
       inst.bank_events = [payload, ...(inst.bank_events || [])];
       inst.docs = Array.isArray(inst.docs) ? inst.docs : [];
-      const docType = docByEvent[body.event_type];
-      if (docType && !inst.docs.includes(docType)) inst.docs.push(docType);
+      if (body.event_type === 'CANCELLATION') {
+        // R11 is NOT cleared until a second user confirms.
+        this.data.persistSnapshot();
+        await this.data.logEvent(user, 'BANK_EVENT_CANCELLATION', 'instrument', String(inst.id), null, payload);
+        return { ok: true, status: inst.status, awaiting_second_user: true, event: payload };
+      }
+      if (requiredDocType && !inst.docs.includes(requiredDocType)) inst.docs.push(requiredDocType);
       if (body.event_type === 'ISSUED' && (inst.status === 'REQUESTED' || inst.status === 'IN_APPROVAL')) {
         inst.status = 'ACTIVE';
         if (!inst.bank_ref_no) inst.bank_ref_no = payload.doc_ref;
-      }
-      if (body.event_type === 'CANCELLATION') {
-        inst.status = 'READY_TO_CLOSE';
       }
       this.data.persistSnapshot();
       await this.data.logEvent(user, `BANK_EVENT_${body.event_type}`, 'instrument', String(inst.id), null, payload);
       return { ok: true, status: inst.status, event: payload };
     }
-    await this.data.logEvent(user, `BANK_EVENT_${body.event_type}`, 'instrument', id, null, payload);
-    return { ok: true, id, event: payload };
+
+    const dbInst = await this.data.prisma.instrument.findFirst({
+      where: /^\d+$/.test(id) ? { OR: [{ id: BigInt(id) }, { dealNo: id }] } : { dealNo: id },
+    });
+    if (!dbInst) throw new NotFoundException('Instrument not found');
+
+    if (body.event_type === 'CANCELLATION' && body.confirm) {
+      const pendingEvent = await this.data.prisma.eventLog.findFirst({
+        where: { instrumentId: dbInst.id, eventType: 'BANK_EVENT_CANCELLATION' },
+        orderBy: { occurredAt: 'desc' },
+      });
+      if (!pendingEvent) {
+        throw new ConflictException('No pending cancellation bank event found to confirm.');
+      }
+      const pendingAfter = (pendingEvent.after || {}) as Record<string, unknown>;
+      this.auth.assertMakerNotChecker(String(pendingAfter.recorded_by || pendingEvent.actorId || ''), user.email, 'cancellation advice confirmation');
+      await this.data.prisma.instrument.update({ where: { id: dbInst.id }, data: { status: 'READY_TO_CLOSE' } });
+      await this.data.logEvent(
+        user,
+        'BANK_EVENT_CANCELLATION_CONFIRMED',
+        'instrument',
+        dbInst.id.toString(),
+        { status: dbInst.status },
+        { status: 'READY_TO_CLOSE', confirmed_by: user.email, doc_ref: docRefOrId },
+        dbInst.id,
+      );
+      return { ok: true, status: 'READY_TO_CLOSE', confirmed_by: user.email, persisted: 'postgres' };
+    }
+
+    if (strictTypes.has(body.event_type)) {
+      const matchedDoc = await this.data.prisma.document.findFirst({
+        where: {
+          instrumentId: dbInst.id,
+          docType: requiredDocType,
+          OR: [
+            ...(/^\d+$/.test(docRefOrId) ? [{ id: BigInt(docRefOrId) }] : []),
+            { fileName: docRefOrId },
+          ],
+        },
+      });
+      if (!matchedDoc) {
+        throw new ConflictException(
+          `A real uploaded ${requiredDocType} document ID is required for ${body.event_type} (free text is rejected). Upload the file first via POST /uploads/document.`,
+        );
+      }
+    }
+
+    if (body.event_type === 'CANCELLATION') {
+      await this.data.logEvent(user, 'BANK_EVENT_CANCELLATION', 'instrument', dbInst.id.toString(), null, payload, dbInst.id);
+      return { ok: true, id: dbInst.id.toString(), status: dbInst.status, awaiting_second_user: true, event: payload, persisted: 'postgres' };
+    }
+    if (body.event_type === 'ISSUED' && (dbInst.status === 'REQUESTED' || dbInst.status === 'IN_APPROVAL')) {
+      await this.data.prisma.instrument.update({ where: { id: dbInst.id }, data: { status: 'ACTIVE' } });
+    }
+    await this.data.logEvent(user, `BANK_EVENT_${body.event_type}`, 'instrument', dbInst.id.toString(), null, payload, dbInst.id);
+    return { ok: true, id: dbInst.id.toString(), event: payload, persisted: 'postgres' };
   }
 
   @Post('requests/draft')
@@ -800,6 +1105,8 @@ export class InstrumentsController {
       currency?: string;
       end_date?: string;
       claim_expiry_date?: string;
+      contract_end_date?: string;
+      margin_pct?: number;
       po_ref?: string;
       note?: string;
     },
@@ -812,6 +1119,7 @@ export class InstrumentsController {
       throw new ConflictException(check.issues.join(' '));
     }
     const dealNo = `REQ-${Date.now().toString().slice(-6)}`;
+    const approvalSummary = `Gate 1 (CREATION): ${body.kind} at ${body.bank} for ${body.counterparty} — Rs ${body.amount_inr} (${dealNo})`;
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
       const newId = ((snap.instruments || []).reduce((m: number, i: any) => Math.max(m, Number(i.id || 0)), 0) || 1000) + 1;
@@ -830,16 +1138,50 @@ export class InstrumentsController {
         claim_expiry_date: body.claim_expiry_date || null,
         status: 'REQUESTED',
         docs: [],
+        uploaded_documents: [],
         links: body.po_ref ? [body.po_ref] : [],
         created_by: user.email,
         note: body.note || '',
       };
+      const gate1Proposal = {
+        id: `prop-${Date.now()}`,
+        gate: 'CREATION',
+        agent: 'CREATION',
+        instrument_id: String(newId),
+        deal_no: dealNo,
+        amount_inr: Number(body.amount_inr || 0),
+        proposal_type: 'CREATION',
+        summary: approvalSummary,
+        doa_tier: check.doa_tier,
+        approver_role: check.approver_role,
+        confidence: 1.0,
+        status: 'PENDING',
+        created_by: user.email,
+        created_at: new Date().toISOString(),
+      };
       snap.instruments = [inst, ...(snap.instruments || [])];
+      snap.agent_proposals = [gate1Proposal, ...(snap.agent_proposals || [])].slice(0, 100);
       this.data.persistSnapshot();
       await this.data.logEvent(user, 'DRAFT_REQUEST_CREATED', 'instrument', String(newId), null, inst);
-      return { ok: true, deal: inst };
+      return { ok: true, deal: inst, approval: gate1Proposal };
     }
+    const createdProposal = await this.data.prisma.agentProposal.create({
+      data: {
+        agent: 'CREATION',
+        proposalType: 'CREATION',
+        payload: {
+          summary: approvalSummary,
+          deal_no: dealNo,
+          amount_inr: Number(body.amount_inr || 0),
+          doa_tier: check.doa_tier,
+          approver_role: check.approver_role,
+          created_by: user.email,
+        },
+        confidence: 1.0,
+        status: 'PENDING',
+      },
+    });
     await this.data.logEvent(user, 'DRAFT_REQUEST_CREATED', 'request', dealNo, null, body);
-    return { ok: true, deal_no: dealNo };
+    return serializeJson({ ok: true, deal_no: dealNo, approval_id: String(createdProposal.id) });
   }
 }

@@ -34,6 +34,13 @@ export type SupportedProvider = 'gemini' | 'ollama' | 'stub';
 const PROMPT_VERSION = 'v2.0.0';
 const DEFAULT_TIMEOUT_MS = 25000;
 
+export function isDealSimulated(inst: { source?: unknown; source_mode?: unknown; is_simulated?: unknown; [key: string]: unknown } | null | undefined): boolean {
+  if (!inst) return false;
+  if (inst.is_simulated === true) return true;
+  const src = String(inst.source || inst.source_mode || '').trim().toUpperCase();
+  return src === 'SIMULATED' || src === 'DEMO' || src === 'SYNTHETIC';
+}
+
 export function verifyCitations(answerText: string, allowedRefs: string[]): { cited: string[]; unverified: string[] } {
   const found = answerText.match(/\b[A-Z]{2,8}-(?:LC|BG|SBLC)-\d{4}-\d{3,6}\b/g) || [];
   const unique = [...new Set(found)];
@@ -338,10 +345,15 @@ export class AiService {
   }
 
   /** Optional embedding vector for hybrid RAG (Gemini text-embedding-004 or Ollama bge-m3/bge-small). */
-  async embed(text: string): Promise<number[] | null> {
+  async embed(text: string, opts?: { isSimulated?: boolean; userEmail?: string }): Promise<number[] | null> {
     this.loadDotEnv();
     const apiKey = process.env.GEMINI_API_KEY || process.env.LLM_API_KEY || '';
     const ollamaUrl = (process.env.OLLAMA_BASE_URL || '').trim().replace(/\/+$/, '');
+    const usingExternalGemini = Boolean(apiKey && (process.env.LLM_PROVIDER || 'gemini').toLowerCase() !== 'ollama');
+    if (usingExternalGemini) {
+      const guard = this.assertAiAllowedForDeal(Boolean(opts?.isSimulated), 'rag_embed', opts?.userEmail);
+      if (!guard.allowed) return null;
+    }
     const clipped = text.slice(0, 4000);
 
     try {
