@@ -30,7 +30,7 @@ function hashPassword(password: string, salt: string): string {
 }
 
 function makeAccount(email: string, name: string, role: AppRole, doaLimitInr: number, initialPassword: string): AuthAccount {
-  const salt = crypto.createHash('sha256').update(`tv:${email}`).digest('hex').slice(0, 16);
+  const salt = crypto.randomBytes(16).toString('hex');
   return {
     email,
     name,
@@ -47,6 +47,14 @@ export class AuthService {
   private readonly accounts: Map<string, AuthAccount>;
 
   constructor() {
+    if (process.env.NODE_ENV !== 'test') {
+      if (!(process.env.AUTH_TOKEN_SECRET || '').trim()) {
+        throw new Error('FATAL: AUTH_TOKEN_SECRET must be set in .env before starting the API.');
+      }
+      if (!(process.env.DEMO_USER_PASSWORD || '').trim()) {
+        throw new Error('FATAL: DEMO_USER_PASSWORD must be set in .env before starting the API.');
+      }
+    }
     const seedPw = (process.env.DEMO_USER_PASSWORD || '').trim();
     const list: AuthAccount[] = seedPw
       ? [

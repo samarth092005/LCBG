@@ -89,8 +89,9 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
   };
 
   const quickLogin = (u: SessionUser) => {
-    try { localStorage.setItem('lcbg_session', JSON.stringify(u)); } catch {}
-    onAuth(u, false);
+    setMode('signin');
+    setEmail(u.email);
+    setError('');
   };
 
   return (

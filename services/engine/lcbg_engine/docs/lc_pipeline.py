@@ -72,23 +72,77 @@ def classify_document(filename: str, text: str = "") -> str:
     return _match_doc_type(body_blob)
 
 
+_MONTHS = {
+    "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
+    "JUL": 7, "AUG": 8, "SEP": 9, "OCT": 10, "NOV": 11, "DEC": 12,
+}
+
+
+def _normalise_date_str(raw: str) -> Optional[str]:
+    s = (raw or "").strip()
+    if not s:
+        return None
+    m_iso = re.match(r"^(\d{4})-(\d{2})-(\d{2})$", s)
+    if m_iso:
+        return s
+    m_dmy = re.match(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$", s)
+    if m_dmy:
+        d, mo, y = int(m_dmy.group(1)), int(m_dmy.group(2)), int(m_dmy.group(3))
+        try:
+            return date(y, mo, d).isoformat()
+        except ValueError:
+            return None
+    m_mon = re.match(r"^(\d{1,2})\s+([A-Za-z]{3,9})\s+(\d{4})$", s)
+    if m_mon:
+        d = int(m_mon.group(1))
+        mo = _MONTHS.get(m_mon.group(2)[:3].upper())
+        y = int(m_mon.group(3))
+        if mo:
+            try:
+                return date(y, mo, d).isoformat()
+            except ValueError:
+                return None
+    m_6 = re.match(r"^(\d{2})(\d{2})(\d{2})$", s)
+    if m_6:
+        d, mo, y = int(m_6.group(1)), int(m_6.group(2)), 2000 + int(m_6.group(3))
+        try:
+            return date(y, mo, d).isoformat()
+        except ValueError:
+            return None
+    return None
+
+
 def extract_basic_doc_fields(text: str) -> Dict[str, Any]:
-    """Regex-first field extractor for invoice amount, LC ref, B/L on-board date, and insurance amount."""
+    """Regex-first field extractor supporting common corporate invoice/B/L/insurance formats."""
     out: Dict[str, Any] = {}
     if not text:
         return out
-    lc_m = re.search(r"(?:LC\s*(?:NO|REF|#)?[:.\s-]+|:20:)([A-Z0-9/\-]{6,30})", text, re.I)
+    lc_m = re.search(r"(?:LC\s*(?:NO|REF|NUMBER|#)?[:.\s-]+|:20:)([A-Z0-9/\-]{6,30})", text, re.I)
     if lc_m:
         out["lc_ref_no"] = lc_m.group(1).strip()
-    inv_m = re.search(r"(?:TOTAL|INVOICE\s+AMOUNT)[:.\s]+(?:USD|INR|EUR|GBP)?\s*([\d,]+(?:\.\d{1,2})?)", text, re.I)
+
+    amt_pat = r"(?:TOTAL\s+AMOUNT|INVOICE\s+VALUE|INVOICE\s+AMOUNT|TOTAL)[:.\s]+(?:(?:USD|INR|EUR|GBP)\s*)?([\d,]+(?:\.\d{1,2})?)\s*(?:USD|INR|EUR|GBP)?"
+    inv_m = re.search(amt_pat, text, re.I)
     if inv_m:
         out["invoice_amount"] = float(inv_m.group(1).replace(",", ""))
-    ins_m = re.search(r"(?:INSURED\s+AMOUNT|SUM\s+INSURED)[:.\s]+(?:USD|INR|EUR|GBP)?\s*([\d,]+(?:\.\d{1,2})?)", text, re.I)
+
+    ins_m = re.search(r"(?:INSURED\s+AMOUNT|SUM\s+INSURED)[:.\s]+(?:(?:USD|INR|EUR|GBP)\s*)?([\d,]+(?:\.\d{1,2})?)\s*(?:USD|INR|EUR|GBP)?", text, re.I)
     if ins_m:
         out["insurance_amount"] = float(ins_m.group(1).replace(",", ""))
-    dt_m = re.search(r"(?:ON[\s-]BOARD\s+DATE|SHIPPED\s+ON\s+BOARD)[:.\s]+(\d{4}-\d{2}-\d{2})", text, re.I)
+
+    ins_pct_m = re.search(r"(\d{2,3})\s*%\s*(?:OF\s+(?:THE\s+)?)?(?:INVOICE\s+VALUE|CIF)", text, re.I)
+    if ins_pct_m:
+        out["insurance_pct"] = float(ins_pct_m.group(1))
+
+    dt_m = re.search(
+        r"(?:ON[\s-]BOARD\s+DATE|SHIPPED\s+ON\s+BOARD)[:.\s]+(\d{4}-\d{2}-\d{2}|\d{1,2}\s+[A-Za-z]{3,9}\s+\d{4}|\d{1,2}[/-]\d{1,2}[/-]\d{4}|\d{6})",
+        text,
+        re.I,
+    )
     if dt_m:
-        out["bl_on_board_date"] = dt_m.group(1)
+        iso = _normalise_date_str(dt_m.group(1))
+        if iso:
+            out["bl_on_board_date"] = iso
     return out
 
 
@@ -136,17 +190,34 @@ def build_47a_checklist(tag_47a_text: str) -> List[Dict[str, str]]:
     return items
 
 
-def extract_and_check_document(filename: str, text: str) -> Dict[str, Any]:
-    """Single deterministic entry point: sanitize -> classify -> MT700 regex -> 46A/47A lists."""
+def extract_and_check_document(
+    filename: str,
+    text: str,
+    *,
+    lc_terms: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """Single deterministic entry point: sanitize -> classify -> extract fields/MT700 -> DL checks."""
     guard = sanitize_doc_text(text)
     doc_type = classify_document(filename, text)
     tags = extract_mt700_tags(text) if doc_type == "MT700" else {}
+    fields = extract_basic_doc_fields(text)
+    dl_checks: List[Dict[str, Any]] = []
+    if lc_terms:
+        dl_checks = check_lc_documents(
+            lc_ref_no=str(lc_terms.get("lc_ref_no") or ""),
+            lc_amount=float(lc_terms.get("lc_amount") or 0),
+            tolerance_pct=float(lc_terms.get("tolerance_pct") or 0),
+            invoice_amount=fields.get("invoice_amount"),
+            invoice_lc_ref=fields.get("lc_ref_no"),
+        )
     return {
         "filename": filename,
         "doc_type": doc_type,
         "injection_detected": guard["injection_detected"],
         "matched_patterns": guard["matched_patterns"],
         "extracted_tags": tags,
+        "extracted_fields": fields,
+        "dl_checks": dl_checks,
         "required_docs_46a": build_46a_required_docs(tags.get("46A", "")),
         "checklist_47a": build_47a_checklist(tags.get("47A", "")),
         "status": "NEEDS_REVIEW" if (guard["injection_detected"] or doc_type == "UNKNOWN") else "EXTRACTED",

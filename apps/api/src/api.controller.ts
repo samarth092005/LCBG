@@ -12,6 +12,7 @@ import {
   Post,
   Put,
   Query,
+  Res,
   UploadedFile,
   UseInterceptors,
 } from '@nestjs/common';
@@ -22,13 +23,13 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
+import type { Response } from 'express';
 import { AiService } from './ai.service';
 import { AuthService } from './auth.service';
+import { getRepoRoot, runPythonJson } from './common/python-runner';
 import { DataService, serializeJson } from './data.service';
 import { renderDraftLetter } from './mail/templates';
 import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from './reports.service';
-import { Res } from '@nestjs/common';
-import type { Response } from 'express';
 
 const execFileAsync = promisify(execFile);
 const FINANCE_ROLES = new Set(['FINANCE', 'TREASURY_HEAD']);
@@ -38,7 +39,7 @@ const DOC_ALLOWED_EXT = new Set(['.pdf', '.png', '.jpg', '.jpeg', '.xlsx', '.csv
 const SAP_ALLOWED_EXT = new Set(['.xlsx', '.xlsm', '.csv']);
 
 function getDataDir(): string {
-  return process.env.DATA_DIR || path.resolve(process.cwd(), '../../data');
+  return process.env.DATA_DIR || path.join(getRepoRoot(), 'data');
 }
 
 function sha256Buffer(buf: Buffer): string {
@@ -66,7 +67,7 @@ export class ApiController {
     private readonly data: DataService,
     private readonly reports: ReportsService,
     private readonly ai: AiService,
-    private readonly auth: AuthService = new AuthService(),
+    private readonly auth: AuthService,
   ) {}
 
   @Get('health')
@@ -298,6 +299,19 @@ export class ApiController {
     return { asOf, total: rows.length, rows };
   }
 
+  @Get('instruments/export.csv')
+  async exportInstrumentsCsv(
+    @Headers('x-dev-user') email: string | undefined,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const user = await this.data.getUser(email);
+    const rows = (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
+    const cols = ['deal_no', 'bank_ref_no', 'kind', 'bank_short', 'counterparty_name', 'currency', 'amount', 'amount_inr', 'end_date', 'claim_expiry_date', 'status'];
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="instruments.csv"');
+    return toCsv(cols, rows);
+  }
+
   @Get('instruments/:id')
   async getInstrument(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
@@ -305,6 +319,14 @@ export class ApiController {
       const snap = this.data.getSnapshot();
       const inst = (snap.instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
       if (!inst) throw new NotFoundException('Instrument not found');
+      if (
+        user.role === 'BUSINESS' &&
+        user.profit_centers.length > 0 &&
+        inst.profit_center &&
+        !user.profit_centers.includes(inst.profit_center)
+      ) {
+        throw new ForbiddenException('Instrument outside your profit centre scope');
+      }
       return {
         ...inst,
         alerts: (snap.alerts || []).filter((a: any) => a.deal_no === inst.deal_no),
@@ -904,6 +926,21 @@ export class ApiController {
     const user = await this.data.getUser(email);
     const { sha256 } = assertFileValid(file, DOC_ALLOWED_EXT);
     if (!instrumentId) throw new BadRequestException('instrument_id is required');
+
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const snapInst = (snap.instruments || []).find((i: any) => String(i.id) === String(instrumentId) || i.deal_no === instrumentId);
+      if (!snapInst) throw new NotFoundException('Instrument not found');
+      snapInst.docs = snapInst.docs || [];
+      if (!snapInst.docs.includes(docType)) {
+        snapInst.docs.push(docType);
+      }
+      const safeName = `${snapInst.deal_no}_${docType}_${path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
+      this.data.persistSnapshot();
+      await this.data.logEvent(user, 'DOCUMENT_UPLOADED', 'document', safeName, null, { instrumentId, docType, fileName: safeName, sha256 });
+      return { ok: true, instrumentId, docType, fileName: safeName, sha256, docs: snapInst.docs };
+    }
+
     const inst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(instrumentId) } });
     if (!inst) throw new NotFoundException('Instrument not found');
 
@@ -981,19 +1018,6 @@ export class ApiController {
       return;
     }
     return report;
-  }
-
-  @Get('instruments/export.csv')
-  async exportInstrumentsCsv(
-    @Headers('x-dev-user') email: string | undefined,
-    @Res({ passthrough: true }) res: Response,
-  ) {
-    const user = await this.data.getUser(email);
-    const rows = (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
-    const cols = ['deal_no', 'bank_ref_no', 'kind', 'bank_short', 'counterparty_name', 'currency', 'amount', 'amount_inr', 'end_date', 'claim_expiry_date', 'status'];
-    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-    res.setHeader('Content-Disposition', 'attachment; filename="instruments.csv"');
-    return toCsv(cols, rows);
   }
 
   @Get('instruments/:id/closure-checks')
@@ -1748,25 +1772,15 @@ export class ApiController {
   async runSimulator(@Body() body: { as_of_day?: number }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
     const day = Number(body?.as_of_day ?? 30);
-    const { execFileSync } = await import('child_process');
+    const clampedDay = Number.isFinite(day) ? Math.max(0, Math.min(500, Math.floor(day))) : 30;
     try {
-      const out = execFileSync(
-        'python',
-        [
-          '-c',
-          `import json; from lcbg_engine.pipeline import prepare_sim_inbox; print(json.dumps(prepare_sim_inbox(as_of_day=${Number.isFinite(day) ? Math.max(0, Math.min(500, Math.floor(day))) : 30})))`,
-        ],
-        {
-          env: { ...process.env, PYTHONPATH: 'services/engine' },
-          cwd: process.cwd().endsWith('api') ? '../..' : process.cwd(),
-          encoding: 'utf-8',
-          timeout: 15000,
-        },
+      const files = await runPythonJson<Record<string, unknown>>(
+        `import json; from lcbg_engine.pipeline import prepare_sim_inbox; print(json.dumps(prepare_sim_inbox(as_of_day=${clampedDay})))`,
       );
-      await this.data.logEvent(user, 'SIMULATOR_GENERATED', 'simulator', `day-${day}`, null, { day });
-      return { ok: true, day, files: JSON.parse(out.trim()) };
-    } catch (e: any) {
-      return { ok: false, error: e?.message || 'Simulator execution failed' };
+      await this.data.logEvent(user, 'SIMULATOR_GENERATED', 'simulator', `day-${clampedDay}`, null, { day: clampedDay });
+      return { ok: true, day: clampedDay, files };
+    } catch (e: unknown) {
+      return { ok: false, error: e instanceof Error ? e.message : 'Simulator execution failed' };
     }
   }
 
@@ -1964,7 +1978,14 @@ export class ApiController {
 
     const status = body.confirmation_status || 'PENDING';
     inst.docs = inst.docs || [];
+    const prevStatus = inst.bank_verification?.confirmation_status || '';
+    const prevMaker = inst.bank_verification?.submitted_by || '';
+
     if (status === 'CONFIRMED') {
+      if (prevStatus !== 'SUBMITTED' || !prevMaker) {
+        throw new ConflictException('Two-step gate: a user must first submit bank verification (PENDING/SUBMITTED) before another user can mark it CONFIRMED.');
+      }
+      this.auth.assertMakerNotChecker(prevMaker, user.email, 'UC3 bank verification confirmation');
       if (!(body.sfms_ref || '').trim()) {
         throw new ConflictException('SFMS reference is required before marking a received BG as CONFIRMED.');
       }
@@ -1972,24 +1993,22 @@ export class ApiController {
         throw new ConflictException('Issuing bank IFSC code is required before marking a received BG as CONFIRMED.');
       }
       if (!inst.docs.includes('BANK_VERIFICATION') && !inst.docs.includes('BANK_CONFIRMATION')) {
-        throw new ConflictException('Upload the bank confirmation advice before marking this BG as CONFIRMED.');
-      }
-      const prevMaker = inst.bank_verification?.submitted_by || '';
-      if (prevMaker) {
-        this.auth.assertMakerNotChecker(prevMaker, user.email, 'UC3 bank verification confirmation');
+        throw new ConflictException('Upload the bank confirmation advice (BANK_CONFIRMATION) before marking this BG as CONFIRMED.');
       }
     }
+
+    const nextStatus = status === 'PENDING' ? 'SUBMITTED' : status;
     inst.bank_verification = {
       sfms_ref: (body.sfms_ref || '').trim(),
       ifsc_code: (body.ifsc_code || '').trim().toUpperCase(),
-      confirmation_status: status,
-      submitted_by: inst.bank_verification?.submitted_by || user.email,
-      verified_by: status === 'CONFIRMED' ? user.email : null,
+      confirmation_status: nextStatus,
+      submitted_by: nextStatus === 'SUBMITTED' ? user.email : prevMaker,
+      verified_by: nextStatus === 'CONFIRMED' ? user.email : null,
       verified_at: new Date().toISOString(),
       note: body.note || '',
     };
-    if (status === 'DENIED') {
-      inst.docs = inst.docs.filter((d: string) => d !== 'BANK_VERIFICATION');
+    if (nextStatus === 'DENIED') {
+      inst.docs = inst.docs.filter((d: string) => d !== 'BANK_VERIFICATION' && d !== 'BANK_CONFIRMATION');
     }
     this.data.persistSnapshot();
     await this.data.logEvent(user, 'UC3_BANK_VERIFICATION', 'instrument', String(inst.id), null, inst.bank_verification);
@@ -2011,25 +2030,14 @@ export class ApiController {
     const filename = (body?.filename || 'document.txt').trim();
     const text = body?.text || '';
     const sha256 = crypto.createHash('sha256').update(text, 'utf-8').digest('hex');
-    const { execFileSync } = await import('child_process');
     try {
-      const out = execFileSync(
-        'python',
-        [
-          '-c',
-          'import json, sys; from lcbg_engine.docs.lc_pipeline import extract_and_check_document; p=json.loads(sys.stdin.read()); print(json.dumps(extract_and_check_document(p["filename"], p["text"])))',
-        ],
-        {
-          input: JSON.stringify({ filename, text }),
-          env: { ...process.env, PYTHONPATH: 'services/engine' },
-          cwd: process.cwd().endsWith('api') ? '../..' : process.cwd(),
-          encoding: 'utf-8',
-          timeout: 15000,
-        },
+      const parsed = await runPythonJson<Record<string, unknown>>(
+        'import json, sys; from lcbg_engine.docs.lc_pipeline import extract_and_check_document; p=json.loads(sys.stdin.read()); print(json.dumps(extract_and_check_document(p["filename"], p["text"])))',
+        { filename, text },
       );
-      return { ok: true, sha256, ...JSON.parse(out.trim()) };
-    } catch (e: any) {
-      throw new BadRequestException(e?.message || 'Document extraction failed');
+      return { ok: true, sha256, ...parsed };
+    } catch (e: unknown) {
+      throw new BadRequestException(e instanceof Error ? e.message : 'Document extraction failed');
     }
   }
 }

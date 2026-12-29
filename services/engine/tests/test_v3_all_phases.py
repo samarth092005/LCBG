@@ -133,6 +133,23 @@ class TestTradeVaultV3Phases(unittest.TestCase):
         missing_res = {r["rule_id"]: r["status"] for r in check_lc_documents(lc_ref_no="ENB/LC/2027/000184", lc_amount=50000)}
         self.assertTrue(all(v == "NEEDS_REVIEW" for v in missing_res.values()))
 
+        # 10 real-world extractor text variants
+        samples = [
+            ("Total Amount: USD 51,500.00", "invoice_amount", 51500.0),
+            ("Invoice Value: 48,250.50 USD", "invoice_amount", 48250.50),
+            ("Invoice Amount INR 12,00,000", "invoice_amount", 1200000.0),
+            ("Total: EUR 9,999.00", "invoice_amount", 9999.0),
+            ("Shipped on board: 28 Apr 2027", "bl_on_board_date", "2027-04-28"),
+            ("On-board date: 28/04/2027", "bl_on_board_date", "2027-04-28"),
+            ("On board date: 28-04-2027", "bl_on_board_date", "2027-04-28"),
+            ("On-board date: 280427", "bl_on_board_date", "2027-04-28"),
+            ("Insured for 100% of invoice value", "insurance_pct", 100.0),
+            ("Coverage: 110% CIF value", "insurance_pct", 110.0),
+        ]
+        for txt, key, expected in samples:
+            got = extract_basic_doc_fields(txt)
+            self.assertEqual(got.get(key), expected, f"Failed on sample: {txt}")
+
         # Deterministic DL checks
         res = {
             r["rule_id"]: r["status"]
