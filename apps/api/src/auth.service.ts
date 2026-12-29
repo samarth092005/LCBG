@@ -13,7 +13,20 @@ export interface AuthAccount {
   salt: string;
 }
 
-const TOKEN_SECRET = process.env.AUTH_TOKEN_SECRET || crypto.createHash('sha256').update('tradevault-local-dev-secret-change-in-prod').digest('hex');
+function getTokenSecret(): string {
+  const fromEnv = (process.env.AUTH_TOKEN_SECRET || '').trim();
+  if (fromEnv) return fromEnv;
+  if (process.env.NODE_ENV === 'test') {
+    return crypto.randomBytes(32).toString('hex');
+  }
+  // Ephemeral per-process fallback only when env var missing; production must set AUTH_TOKEN_SECRET in .env.
+  if (!ephemeralSecret) {
+    ephemeralSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return ephemeralSecret;
+}
+
+let ephemeralSecret = '';
 
 function hashPassword(password: string, salt: string): string {
   return crypto.scryptSync(password, salt, 32).toString('hex');
@@ -37,20 +50,25 @@ export class AuthService {
   private readonly accounts: Map<string, AuthAccount>;
 
   constructor() {
-    const seedPw = process.env.DEMO_USER_PASSWORD || 'TradeVault@2026';
-    const list: AuthAccount[] = [
-      makeAccount('cfo@demo.local', 'Rajesh Mehta', 'CFO', 500_000_000, seedPw),
-      makeAccount('treasury.head@demo.local', 'Priya Nair', 'TREASURY_HEAD', 50_000_000, seedPw),
-      makeAccount('treasury1@demo.local', 'Amit Kulkarni', 'TREASURY', 10_000_000, seedPw),
-      makeAccount('finance@demo.local', 'Vikram Rao', 'FINANCE', 0, seedPw),
-      makeAccount('projects@demo.local', 'Sunil Patil', 'BUSINESS', 0, seedPw),
-      makeAccount('viewer@demo.local', 'Kavita Shah', 'VIEWER', 0, seedPw),
-      makeAccount('admin@demo.local', 'Admin', 'ADMIN', 0, seedPw),
-    ];
+    const seedPw = (process.env.DEMO_USER_PASSWORD || '').trim();
+    const list: AuthAccount[] = seedPw
+      ? [
+          makeAccount('cfo@demo.local', 'Rajesh Mehta', 'CFO', 500_000_000, seedPw),
+          makeAccount('treasury.head@demo.local', 'Priya Nair', 'TREASURY_HEAD', 50_000_000, seedPw),
+          makeAccount('treasury1@demo.local', 'Amit Kulkarni', 'TREASURY', 10_000_000, seedPw),
+          makeAccount('finance@demo.local', 'Vikram Rao', 'FINANCE', 0, seedPw),
+          makeAccount('projects@demo.local', 'Sunil Patil', 'BUSINESS', 0, seedPw),
+          makeAccount('viewer@demo.local', 'Kavita Shah', 'VIEWER', 0, seedPw),
+          makeAccount('admin@demo.local', 'Admin', 'ADMIN', 0, seedPw),
+        ]
+      : [];
     this.accounts = new Map(list.map((a) => [a.email.toLowerCase(), a]));
   }
 
   login(email: string, password: string): { token: string; user: Omit<AuthAccount, 'passwordHash' | 'salt'> } {
+    if (this.accounts.size === 0) {
+      throw new UnauthorizedException('Login disabled: set DEMO_USER_PASSWORD and AUTH_TOKEN_SECRET in .env.');
+    }
     const acct = this.accounts.get((email || '').trim().toLowerCase());
     if (!acct) {
       throw new UnauthorizedException('Invalid email or password.');
@@ -69,7 +87,7 @@ export class AuthService {
         exp: Date.now() + 24 * 60 * 60 * 1000,
       }),
     ).toString('base64url');
-    const sig = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+    const sig = crypto.createHmac('sha256', getTokenSecret()).update(payload).digest('base64url');
     const { passwordHash: _p, salt: _s, ...pub } = acct;
     return { token: `${payload}.${sig}`, user: pub };
   }
@@ -80,7 +98,7 @@ export class AuthService {
     const parts = raw.split('.');
     if (parts.length !== 2) return null;
     const [payload, sig] = parts;
-    const expected = crypto.createHmac('sha256', TOKEN_SECRET).update(payload).digest('base64url');
+    const expected = crypto.createHmac('sha256', getTokenSecret()).update(payload).digest('base64url');
     if (sig.length !== expected.length) return null;
     if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expected))) return null;
     try {

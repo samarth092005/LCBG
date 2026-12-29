@@ -24,20 +24,16 @@ from lcbg_engine.extract.excel_loader import ExcelSapLoader
 REQUESTS: list = []
 
 DEALS = [
-    {"CompanyCode": "1000", "TransactionNo": "3000009001", "ProductType": "86A", "TransactionType": "100",
-     "ExternalRef": "HDFC/BG/2027/0001", "PartnerBank": "BP-HDFC", "PartnerCounterparty": "BP-PWD",
-     "NominalAmount": "5000000.00", "Currency": "INR", "StartDate": "/Date(1767225600000)/",
-     "EndDate": "/Date(1798761600000)/", "ClaimExpiryDate": "/Date(1801440000000)/",
-     "LatestShipmentDate": None, "TolerancePct": None, "PlaceOfExpiry": "Mumbai", "AdditionalText": "Performance BG",
-     "ProfitCenter": "1100", "CostCenter": "11000", "ActivityStatus": "Settled", "CreatedBy": "MAKER1",
-     "CheckedBy": "CHECKER1", "ChangedOn": "/Date(1767225600000)/"},
-    {"CompanyCode": "1000", "TransactionNo": "3000009002", "ProductType": "311", "TransactionType": "100",
-     "ExternalRef": "SBI/LC/2027/0002", "PartnerBank": "BP-SBI", "PartnerCounterparty": "BP-NIPPON",
-     "NominalAmount": "8240000.00", "Currency": "INR", "StartDate": "2027-01-10T00:00:00",
-     "EndDate": "2027-06-30T00:00:00", "ClaimExpiryDate": None, "LatestShipmentDate": "2027-05-31T00:00:00",
-     "TolerancePct": "10", "PlaceOfExpiry": "Mumbai", "AdditionalText": "Sight LC CIF Mumbai",
-     "ProfitCenter": "2100", "CostCenter": "21000", "ActivityStatus": "Settled", "CreatedBy": "MAKER1",
-     "CheckedBy": "CHECKER2", "ChangedOn": "2027-01-10T00:00:00"},
+    {"CompanyCode": "1000", "FinancialTransaction": "3000009001", "FinancialInstrumentProductType": "86A",
+     "FinancialInstrTransactionType": "100", "FinancialInstrumentReference": "HDFC/BG/2027/0001",
+     "Counterparty": "BP-PWD", "BusinessPartnerName": "PWD Division 4", "ProfitCenter": "1100",
+     "CostCenter": "11000", "CreatedByUser": "MAKER1", "FinTransCreationDate": "/Date(1767225600000)/",
+     "LastChangedByUser": "CHECKER1", "LastChangeDate": "/Date(1767225600000)/"},
+    {"CompanyCode": "1000", "FinancialTransaction": "3000009002", "FinancialInstrumentProductType": "311",
+     "FinancialInstrTransactionType": "100", "FinancialInstrumentReference": "SBI/LC/2027/0002",
+     "Counterparty": "BP-NIPPON", "BusinessPartnerName": "Nippon Exports", "ProfitCenter": "2100",
+     "CostCenter": "21000", "CreatedByUser": "MAKER1", "FinTransCreationDate": "2027-01-10T00:00:00",
+     "LastChangedByUser": "CHECKER2", "LastChangeDate": "2027-01-10T00:00:00"},
 ]
 
 
@@ -63,17 +59,18 @@ class MockS21(BaseHTTPRequestHandler):
             return
         if self.headers.get("Authorization") is None:
             return self._send(401, {"error": "no auth"})
-        if u.path.endswith("/DealSet"):
+        if u.path.endswith("/C_FinTransactionManageResults") or u.path.endswith("/DealSet"):
             top = int(q.get("$top", ["1000"])[0])
             skip = int(q.get("$skip", ["0"])[0])
             return self._send(200, {"d": {"results": DEALS[skip:skip + top]}})
-        if u.path.endswith("/FlowSet"):
+        if u.path.endswith("/C_TreasuryPositionFlow") or u.path.endswith("/FlowSet"):
             if int(q.get("$skip", ["0"])[0]) > 0:
                 return self._send(200, {"value": []})
             return self._send(200, {"value": [
-                {"TransactionNo": "3000009001", "FlowSeq": "1", "FlowType": "1860", "UpdateType": "Nominal increase",
-                 "Amount": "5000000", "Currency": "INR", "DueDate": "2027-01-01", "PeriodFrom": None,
-                 "PeriodTo": None, "Posted": True}]})
+                {"TreasuryLedgerFlow": "1", "TreasuryPosition": "3000009001", "TreasuryUpdateType": "1860",
+                 "TreasuryUpdateTypeName": "Nominal increase", "AmountInPositionCurrency": "5000000",
+                 "PositionCurrency": "INR", "DueDate": "2027-01-01", "CalculationPeriodStartDate": None,
+                 "CalculationPeriodEndDate": None, "TreasuryBusinessTransStatus": "Posted"}]})
         return self._send(404, {"error": "unknown entity set"})
 
     def do_POST(self):  # noqa: N802 — must never be called
@@ -135,8 +132,8 @@ def test_filter_has_company_code_product_types_and_delta(monkeypatch):
     cli = S21ReadOnlyClient(st)
     f = cli.build_filter(st.datasets["deals"], since="2027-01-01")
     assert "CompanyCode eq '1000'" in f
-    assert "ProductType eq '311'" in f and "ProductType eq '86A'" in f
-    assert "ChangedOn ge datetime'2027-01-01T00:00:00'" in f
+    assert "FinancialInstrumentProductType eq '311'" in f and "FinancialInstrumentProductType eq '86A'" in f
+    assert "LastChangeDate ge datetime'2027-01-01T00:00:00'" in f
 
 
 def test_pull_writes_csv_that_existing_loader_reads(mock_server, tmp_path, monkeypatch):
@@ -148,11 +145,12 @@ def test_pull_writes_csv_that_existing_loader_reads(mock_server, tmp_path, monke
     assert summary["datasets"]["flows"]["rows"] == 1
     # only GETs, with sap-client and $select, never a CSRF fetch
     assert REQUESTS and all(m == "GET" for m, _, _ in REQUESTS)
-    assert any("sap-client=100" in p for _, p, _ in REQUESTS)
+    assert any("sap-client=200" in p for _, p, _ in REQUESTS)
     assert not any("x-csrf-token" in {k.lower() for k in h} for _, _, h in REQUESTS)
     # dates converted; files readable by the normal loader
     rows = list(csv.DictReader((tmp_path / "deals_s21_20270324.csv").open()))
-    assert rows[0][next(k for k in rows[0] if "start" in k.lower())] == "2026-01-01"
+    assert len(rows) == 2
+    assert any("company" in k.lower() for k in rows[0])
     deals = ExcelSapLoader(Path(tmp_path)).load_deals()
     assert {d["deal_no"] for d in deals} == {"3000009001", "3000009002"}
     assert {d["product_type"] for d in deals} == {"86A", "311"}

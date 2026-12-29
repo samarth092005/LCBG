@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+from datetime import date, timedelta
 import re
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 MT700_TAGS = [
-    "31C", "31D", "32B", "39A", "41A", "42C", "43P", "43T",
+    "20", "31C", "31D", "32B", "39A", "41A", "42C", "43P", "43T",
     "44A", "44B", "44C", "45A", "46A", "47A", "48", "49", "50", "57A", "59", "71D",
 ]
 
@@ -29,26 +30,32 @@ def sanitize_doc_text(text: str) -> Dict[str, Any]:
 
 
 def classify_document(filename: str, text: str = "") -> str:
-    """Deterministic document classifier before any AI fallback."""
-    blob = f"{filename} {text[:400]}".upper().replace("_", " ").replace("-", " ")
-    if ":20:" in blob or "MT700" in blob or "46A:" in blob:
+    """Deterministic document classifier with strict precedence (no false invoice/origin/BoE hits)."""
+    blob = f"{filename} {text[:600]}".upper().replace("_", " ").replace("-", " ")
+    if ":20:" in blob or "MT700" in blob or ":46A:" in blob:
         return "MT700"
-    if "COMMERCIAL INVOICE" in blob or "INVOICE" in blob:
-        return "COMMERCIAL_INVOICE"
-    if "BILL OF LADING" in blob or "ON BOARD" in blob or "B/L" in blob:
+    if "RELEASE LETTER" in blob or "NOC" in blob or "NO OBJECTION" in blob:
+        return "RELEASE_LETTER"
+    if "CANCELLATION ADVICE" in blob or "CANCELLED" in blob or "CANCEL" in blob:
+        return "CANCELLATION_ADVICE"
+    if "BENEFICIARY CERTIFICATE" in blob or "BENEFICIARY CERT" in blob:
+        return "BENEFICIARY_CERT"
+    if "WEIGHT CERTIFICATE" in blob or "WEIGHT LIST" in blob:
+        return "WEIGHT_CERT"
+    if "BILL OF LADING" in blob or "ON BOARD" in blob or "OCEAN B/L" in blob or "B/L" in blob:
         return "BILL_OF_LADING"
+    if "AIRWAY BILL" in blob or "AWB" in blob:
+        return "AIRWAY_BILL"
     if "PACKING LIST" in blob:
         return "PACKING_LIST"
     if "INSURANCE" in blob or "POLICY" in blob:
         return "INSURANCE_CERT"
-    if "ORIGIN" in blob:
+    if "CERTIFICATE OF ORIGIN" in blob or "CERT OF ORIGIN" in blob or "COUNTRY OF ORIGIN" in blob:
         return "CERT_OF_ORIGIN"
-    if "BILL OF ENTRY" in blob or "BOE" in blob:
+    if "BILL OF ENTRY" in blob or re.search(r"\bBOE\b", blob):
         return "BILL_OF_ENTRY"
-    if "CANCEL" in blob:
-        return "CANCELLATION_ADVICE"
-    if "RELEASE" in blob:
-        return "RELEASE_LETTER"
+    if "COMMERCIAL INVOICE" in blob or "INVOICE" in blob:
+        return "COMMERCIAL_INVOICE"
     return "UNKNOWN"
 
 
@@ -112,3 +119,64 @@ def extract_and_check_document(filename: str, text: str) -> Dict[str, Any]:
         "status": "NEEDS_REVIEW" if (guard["injection_detected"] or doc_type == "UNKNOWN") else "EXTRACTED",
         "human_verify_required": True,
     }
+
+
+def check_lc_documents(
+    *,
+    lc_ref_no: str,
+    lc_amount: float,
+    tolerance_pct: float = 0.0,
+    latest_shipment_date: Optional[date] = None,
+    expiry_date: Optional[date] = None,
+    presentation_days_allowed: int = 21,
+    invoice_amount: Optional[float] = None,
+    invoice_lc_ref: Optional[str] = None,
+    bl_on_board_date: Optional[date] = None,
+    presentation_date: Optional[date] = None,
+    insurance_amount: Optional[float] = None,
+    insurance_min_pct: float = 110.0,
+) -> List[Dict[str, Any]]:
+    """Deterministic UCP 600 / ISBP checks for LC document presentations (AI never decides)."""
+    checks: List[Dict[str, Any]] = []
+    max_drawable = lc_amount * (1.0 + tolerance_pct / 100.0)
+
+    if invoice_amount is not None:
+        ok = invoice_amount <= max_drawable + 0.01
+        checks.append({
+            "rule_id": "DC-01",
+            "status": "PASS" if ok else "FAIL",
+            "message": f"Invoice {invoice_amount:.2f} vs max drawable {max_drawable:.2f} (LC {lc_amount:.2f} +{tolerance_pct}%).",
+        })
+    if invoice_lc_ref is not None:
+        ok = invoice_lc_ref.strip().upper() == lc_ref_no.strip().upper()
+        checks.append({
+            "rule_id": "DC-03",
+            "status": "PASS" if ok else "FAIL",
+            "message": f"LC reference on invoice '{invoice_lc_ref}' vs MT700 :20: '{lc_ref_no}'.",
+        })
+    if bl_on_board_date is not None and latest_shipment_date is not None:
+        ok = bl_on_board_date <= latest_shipment_date
+        checks.append({
+            "rule_id": "DL-02",
+            "status": "PASS" if ok else "FAIL",
+            "message": f"B/L on-board {bl_on_board_date} vs latest shipment (44C) {latest_shipment_date}.",
+        })
+    if bl_on_board_date is not None and presentation_date is not None:
+        deadline = bl_on_board_date + timedelta(days=presentation_days_allowed)
+        if expiry_date is not None:
+            deadline = min(deadline, expiry_date)
+        ok = presentation_date <= deadline
+        checks.append({
+            "rule_id": "DL-06",
+            "status": "PASS" if ok else "FAIL",
+            "message": f"Presented {presentation_date} vs deadline {deadline} ({presentation_days_allowed}d after B/L / expiry).",
+        })
+    if insurance_amount is not None and invoice_amount is not None:
+        required_ins = invoice_amount * (insurance_min_pct / 100.0)
+        ok = insurance_amount + 0.01 >= required_ins
+        checks.append({
+            "rule_id": "DC-02",
+            "status": "PASS" if ok else "FAIL",
+            "message": f"Insurance {insurance_amount:.2f} vs required {required_ins:.2f} ({insurance_min_pct}% of invoice).",
+        })
+    return checks

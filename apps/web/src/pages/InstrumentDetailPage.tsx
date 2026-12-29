@@ -50,6 +50,10 @@ export const InstrumentDetailPage: React.FC<{
   const [claimEdit, setClaimEdit] = useState('');
   const [bankRefEdit, setBankRefEdit] = useState('');
   const [fdEdit, setFdEdit] = useState('');
+  const [dealState, setDealState] = useState<any>(null);
+  const [sfmsRef, setSfmsRef] = useState('');
+  const [ifscCode, setIfscCode] = useState('');
+  const [verifyStatus, setVerifyStatus] = useState<'PENDING' | 'CONFIRMED' | 'DENIED'>('CONFIRMED');
 
   const isOperator = OPERATOR_ROLES.has(user.role);
 
@@ -60,7 +64,12 @@ export const InstrumentDetailPage: React.FC<{
         setClaimEdit(d.claim_expiry_date || '');
         setBankRefEdit(d.bank_ref_no || '');
         setFdEdit(d.margin_fd_no || '');
+        setSfmsRef(d.bank_verification?.sfms_ref || '');
+        setIfscCode(d.bank_verification?.ifsc_code || '');
       })
+      .catch(() => {});
+    apiFetch(`/instruments/${id}/deal-state`, user.email)
+      .then(setDealState)
       .catch(() => {});
     apiFetch(`/instruments/${id}/postings`, user.email)
       .then((d) => { setPostings(d.postings); setPostingsErr(''); })
@@ -299,6 +308,71 @@ export const InstrumentDetailPage: React.FC<{
           )}
         </div>
       </div>
+
+      {/* 3. What's Missing (from canonical deal_state) + UC1 / UC3 Live Actions */}
+      {dealState && (dealState.whats_missing?.length > 0 || view.isBg) && (
+        <div className="grid-2" style={{ marginBottom: '1rem' }}>
+          <div className="card">
+            <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>What&rsquo;s missing</h4>
+            {(dealState.whats_missing || []).length === 0 ? (
+              <p className="card-sub">Nothing missing right now.</p>
+            ) : (
+              <ul style={{ margin: 0, paddingLeft: '1.15rem', fontSize: 13, display: 'grid', gap: 4 }}>
+                {dealState.whats_missing.map((m: string, idx: number) => (
+                  <li key={idx}>{m}</li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          {view.isBg && !view.isReceivedBg ? (
+            <div className="card">
+              <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>UC1 Closure Sign-Off (Maker ≠ Checker)</h4>
+              <div style={{ fontSize: 12.5, color: 'var(--m-muted)', marginBottom: '0.6rem' }}>
+                Step 1: {inst.uc1_workflow?.owner_confirmed_by ? `Confirmed by ${inst.uc1_workflow.owner_confirmed_by}` : 'Waiting for Contract Owner confirmation'}
+                <br />
+                Step 2: {inst.uc1_workflow?.treasury_approved_by ? `Closed by ${inst.uc1_workflow.treasury_approved_by}` : 'Waiting for Treasury closure approval (R11)'}
+              </div>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                <button
+                  type="button"
+                  className="m-btn m-btn-soft m-btn-sm"
+                  onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'OWNER_CONFIRM' }) }).then(() => { onToast('Contract Owner confirmation saved.'); load(); }).catch((e) => onToast(e.message))}
+                >
+                  Confirm Contract Complete
+                </button>
+                <button
+                  type="button"
+                  className="m-btn m-btn-primary m-btn-sm"
+                  onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'TREASURY_CLOSE' }) }).then(() => { onToast('BG closed with Treasury approval.'); load(); }).catch((e) => onToast(e.message))}
+                >
+                  Approve Closure (R11)
+                </button>
+              </div>
+            </div>
+          ) : view.isReceivedBg ? (
+            <div className="card">
+              <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>UC3 Bank Verification (SFMS / IFSC)</h4>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
+                <input className="m-input mono" style={{ flex: 1, minWidth: 120 }} placeholder="SFMS ref" value={sfmsRef} onChange={(e) => setSfmsRef(e.target.value)} />
+                <input className="m-input mono" style={{ width: 120 }} placeholder="IFSC code" value={ifscCode} onChange={(e) => setIfscCode(e.target.value)} />
+                <select className="m-input" style={{ width: 125 }} value={verifyStatus} onChange={(e) => setVerifyStatus(e.target.value as any)}>
+                  <option value="CONFIRMED">Confirmed</option>
+                  <option value="PENDING">Pending</option>
+                  <option value="DENIED">Denied (Fake)</option>
+                </select>
+              </div>
+              <button
+                type="button"
+                className="m-btn m-btn-primary m-btn-sm"
+                onClick={() => apiFetch(`/instruments/${id}/verify-bank`, user.email, { method: 'POST', body: JSON.stringify({ sfms_ref: sfmsRef, ifsc_code: ifscCode, confirmation_status: verifyStatus }) }).then((r) => { onToast(r.advance_blocked ? 'Saved — PO advance still blocked.' : 'Verified — bank confirmation saved.'); load(); }).catch((e) => onToast(e.message))}
+              >
+                Save Bank Verification
+              </button>
+            </div>
+          ) : null}
+        </div>
+      )}
 
       {/* 3. Five type-specific key facts */}
       <div className="facts-5">
