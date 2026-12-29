@@ -441,6 +441,9 @@ def run_derive_and_validate(
 
         old_status = inst.status
         old_ms = inst.milestone
+        if old_status == "MISSING_IN_SAP" or inst.source_missing:
+            # Preserve MISSING_IN_SAP set by merge step; never re-derive deleted SAP deals back to ACTIVE.
+            continue
         status = derive_status(
             inst_d,
             as_of=as_of,

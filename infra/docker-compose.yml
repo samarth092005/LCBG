@@ -48,9 +48,12 @@ services:
     build:
       context: ../apps/api
     container_name: lcbg-api
+    env_file:
+      - ../.env
     environment:
       DATABASE_URL: postgresql://lcbg:lcbg@db:5432/lcbg
       DATA_DIR: /data
+      ENGINE_URL: http://engine:8000
       API_PORT: 3000
       AUTH_MODE: dev
       SMTP_HOST: mailhog

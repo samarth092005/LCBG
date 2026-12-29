@@ -20,6 +20,7 @@ import { AuthView, SessionUser } from './components/AuthView';
 import { CommandPalette } from './components/CommandPalette';
 import { DetailDrawer } from './components/DetailDrawer';
 import { AlertsPage } from './pages/AlertsPage';
+import { DataRunsPage } from './pages/DataRunsPage';
 import { InstrumentDetailPage } from './pages/InstrumentDetailPage';
 import { LimitsPage } from './pages/LimitsPage';
 import { OverviewPage } from './pages/OverviewPage';
@@ -112,6 +113,7 @@ export default function App() {
     { label: 'Bank Check', path: '/reconcile', Icon: Compare, active: location.pathname.startsWith('/reconcile') },
     { label: 'Limits', path: '/limits', Icon: Meter, active: location.pathname.startsWith('/limits') },
     { label: 'Reports', path: '/reports', Icon: Report, active: location.pathname.startsWith('/reports') || location.pathname.startsWith('/setup') },
+    { label: 'Data Runs', path: '/data-runs', Icon: CheckmarkOutline, active: location.pathname.startsWith('/data-runs') },
     { label: 'Settings', path: '/settings', Icon: Settings, active: location.pathname.startsWith('/settings') },
   ];
 
@@ -222,6 +224,7 @@ export default function App() {
             <Route path="/cases/:id" element={<InstrumentDetailPage user={user} onToast={showToast} />} />
             <Route path="/instruments/:id" element={<InstrumentDetailPage user={user} onToast={showToast} />} />
             <Route path="/limits" element={<LimitsPage user={user} onNavigate={navigate} />} />
+            <Route path="/data-runs" element={<DataRunsPage user={user} />} />
             <Route path="/reconcile" element={<ReconcilePage user={user} onToast={showToast} />} />
             <Route path="/alerts" element={<AlertsPage user={user} onToast={showToast} />} />
             <Route path="/reports" element={<ReportsSetupPage user={user} onSwitchUser={setUser} onToast={showToast} />} />

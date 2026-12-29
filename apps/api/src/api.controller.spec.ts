@@ -51,6 +51,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
       getUser: jest.fn().mockResolvedValue({ id: '1', email: 'finance@demo.local', role: 'APPROVER', profit_centers: [] }),
       getSettingsMap: jest.fn().mockResolvedValue({ signoff_max_open_break_inr: 100000 }),
       prisma: {
+        eventLog: { findFirst: jest.fn().mockResolvedValue(null) },
         reconBreak: { findMany: jest.fn().mockResolvedValue([{ id: BigInt(1), diffInr: 250000 }]) },
       },
     } as unknown as DataService;

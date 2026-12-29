@@ -59,7 +59,11 @@ class MockS21(BaseHTTPRequestHandler):
             return
         if self.headers.get("Authorization") is None:
             return self._send(401, {"error": "no auth"})
-        if u.path.endswith("/C_FinTransactionManageResults") or u.path.endswith("/DealSet"):
+        if (
+            u.path.endswith("/C_FinTransactionManageResults")
+            or ("/C_FinTransactionManage(" in u.path and u.path.endswith("/Results"))
+            or u.path.endswith("/DealSet")
+        ):
             top = int(q.get("$top", ["1000"])[0])
             skip = int(q.get("$skip", ["0"])[0])
             return self._send(200, {"d": {"results": DEALS[skip:skip + top]}})

@@ -189,7 +189,17 @@ export class ReconController {
     const maxInr = Number(settings.signoff_max_open_break_inr || 100000);
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
+      const thresholdEdit = (snap.event_log || []).find(
+        (e: any) => e.event_type === 'SETTING_UPDATED' && String(e.entity_id || '') === 'signoff_max_open_break_inr',
+      );
+      if (thresholdEdit?.actor_id) {
+        this.auth.assertMakerNotChecker(String(thresholdEdit.actor_id), user.email, 'period sign-off after threshold change');
+      }
       const openBreaks = (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN');
+      const highCrit = openBreaks.filter((b: any) => ['HIGH', 'CRITICAL'].includes(String(b.severity || '').toUpperCase()));
+      if (highCrit.length > 0) {
+        throw new ConflictException(`Cannot sign off ${body.period}: ${highCrit.length} open HIGH/CRITICAL break(s) must be resolved first.`);
+      }
       const blocking = openBreaks.filter((b: any) => Math.abs(Number(b.diff_inr || 0)) > maxInr);
       if (blocking.length > 0) {
         throw new ConflictException(`Cannot sign off ${body.period}: ${blocking.length} open break(s) exceed Rs ${maxInr}`);
@@ -205,7 +215,18 @@ export class ReconController {
       await this.data.logEvent(user, 'PERIOD_SIGNOFF', 'period_signoff', body.period, null, row);
       return row;
     }
+    const lastThresholdEvent = await this.data.prisma.eventLog.findFirst({
+      where: { eventType: 'SETTING_UPDATED', entityId: 'signoff_max_open_break_inr' },
+      orderBy: { occurredAt: 'desc' },
+    });
+    if (lastThresholdEvent?.actorId) {
+      this.auth.assertMakerNotChecker(lastThresholdEvent.actorId, user.email, 'period sign-off after threshold change');
+    }
     const openBreaks = await this.data.prisma.reconBreak.findMany({ where: { status: 'OPEN' } });
+    const highCritDb = openBreaks.filter((b: any) => ['HIGH', 'CRITICAL'].includes(String(b.severity || '').toUpperCase()));
+    if (highCritDb.length > 0) {
+      throw new ConflictException(`Cannot sign off ${body.period}: ${highCritDb.length} open HIGH/CRITICAL break(s) must be resolved first.`);
+    }
     const blocking = openBreaks.filter((b) => Math.abs(Number(b.diffInr || 0)) > maxInr);
     if (blocking.length > 0) {
       throw new ConflictException(`Cannot sign off ${body.period}: ${blocking.length} open break(s) exceed Rs ${maxInr}`);

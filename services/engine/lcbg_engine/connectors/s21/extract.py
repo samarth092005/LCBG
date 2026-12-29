@@ -66,6 +66,7 @@ def pull_all(
     dry_run: bool = False,
     client: Optional[S21ReadOnlyClient] = None,
     stamp: Optional[str] = None,
+    as_of: Optional[str] = None,
 ) -> Dict[str, Any]:
     """Read every configured dataset and write CSV files. Returns a run summary."""
     out = Path(out_dir)
@@ -91,7 +92,7 @@ def pull_all(
     for n in names:
         ds = settings.datasets[n]
         try:
-            rows = list(cli.iter_rows(ds, since=since, max_rows=max_rows))
+            rows = list(cli.iter_rows(ds, since=since, max_rows=max_rows, as_of=as_of))
         except Exception as e:  # noqa: BLE001 — optional datasets may not exist yet
             if ds.optional:
                 summary["datasets"][n] = {"status": "SKIPPED", "reason": str(e)[:200]}

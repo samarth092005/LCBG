@@ -184,10 +184,12 @@ def main() -> None:
     p_rec.set_defaults(func=cmd_reconcile)
 
     p_al = sub.add_parser("send-alerts", help="Send alert digest email via SMTP (never to banks)")
-    p_al.add_argument("--as-of", default=os.environ.get("AS_OF_DATE", "2027-03-24"))
+    p_al.add_argument("--as-of", default=os.environ.get("AS_OF_DATE", date.today().isoformat()))
     p_al.add_argument("--db", default=None)
     p_al.add_argument("--smtp-host", default=os.environ.get("SMTP_HOST", "localhost"))
     p_al.add_argument("--smtp-port", type=int, default=int(os.environ.get("SMTP_PORT", "1025")))
+    p_al.add_argument("--digest", action="store_true", help="Send daily alert digest")
+    p_al.add_argument("--weekly", action="store_true", help="Send weekly executive summary")
     p_al.add_argument("--dry-run", action="store_true")
     p_al.set_defaults(func=cmd_send_alerts)
 
