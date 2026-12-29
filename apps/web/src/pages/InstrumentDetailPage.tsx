@@ -114,7 +114,7 @@ export const InstrumentDetailPage: React.FC<{
     let s1 = '';
     let s2 = '';
     let nextAct = 'No action needed today';
-    let nextOwner = 'Treasury';
+    let nextOwner = 'MAKER';
     let nextDue = inst.end_date ? formatDate(inst.end_date) : '—';
     let cta: { label: string; onClick: () => void } | null = null;
     let waitNote = '';
@@ -131,7 +131,7 @@ export const InstrumentDetailPage: React.FC<{
       s1 = `This guarantee's claim period ended on ${formatDate(inst.claim_expiry_date)} (${Math.abs(dClaim || 0)} days ago), but it is still open at ${bankName}.`;
       s2 = `${amtShort} of limit and ${marginShort} margin are blocked${wastedInr > 0 ? `, and ${formatInrExact(wastedInr)} in commission (incl. GST) has been wasted since claim expiry.` : '.'}`;
       nextAct = `Send cancellation request to ${bankName}`;
-      nextOwner = 'Treasury';
+      nextOwner = 'MAKER';
       nextDue = 'today';
       cta = { label: 'Open draft letter', onClick: () => openLetter('CANCELLATION') };
       waitNote = `${bankName} — cancellation advice. Once the bank confirms, ${marginShort} margin returns and ${amtShort} limit is freed.`;
@@ -140,7 +140,7 @@ export const InstrumentDetailPage: React.FC<{
       s1 = `Release has been received, so this ${isBg ? 'guarantee' : 'LC'} is ready to close at ${bankName}.`;
       s2 = `${amtShort} limit and ${marginShort} margin stay blocked until bank cancellation arrives.`;
       nextAct = `Follow up cancellation advice from ${bankName}`;
-      nextOwner = 'Treasury';
+      nextOwner = 'MAKER';
       nextDue = 'this week';
       cta = { label: 'Open draft letter', onClick: () => openLetter('CANCELLATION') };
       waitNote = `${bankName} — final cancellation advice.`;
@@ -174,7 +174,7 @@ export const InstrumentDetailPage: React.FC<{
         ? `Funds must be in the ${bankName} account before maturity. After payment, submit the Bill of Entry to close the import entry.`
         : `Upload the bank acceptance advice before releasing funds so the payment proof matches the deal.`;
       nextAct = hasAcceptanceProof ? `Arrange funds for ${formatDate(inst.maturity_date)}` : `Upload bank acceptance proof`;
-      nextOwner = 'Treasury';
+      nextOwner = 'MAKER';
       nextDue = formatDate(inst.maturity_date);
       waitNote = hasAcceptanceProof
         ? `Us — fund the ${bankName} account before maturity.`
@@ -184,7 +184,7 @@ export const InstrumentDetailPage: React.FC<{
       s1 = `This guarantee passed its validity date (${formatDate(inst.end_date)}) and is inside the claim period until ${formatDate(inst.claim_expiry_date)} (${dClaim} days left).`;
       s2 = `${amtShort} limit and ${marginShort} margin remain locked until the claim period ends or the original is returned.`;
       nextAct = 'Collect original or release letter';
-      nextOwner = 'Treasury';
+      nextOwner = 'MAKER';
       nextDue = formatDate(inst.claim_expiry_date);
       cta = { label: 'Open draft letter', onClick: () => openLetter('CANCELLATION') };
       waitNote = `${inst.counterparty_name} — return original BG or release letter.`;
@@ -202,7 +202,7 @@ export const InstrumentDetailPage: React.FC<{
       s1 = `Key information is missing or invalid on this deal (for example, claim expiry date).`;
       s2 = `Fix the data before relying on its limit or closure status.`;
       nextAct = 'Complete missing fields';
-      nextOwner = 'Treasury';
+      nextOwner = 'MAKER';
       nextDue = 'today';
       waitNote = 'Treasury — enter missing data under Technical tab.';
     } else {
@@ -210,7 +210,7 @@ export const InstrumentDetailPage: React.FC<{
       s1 = `This ${amtShort} ${isBg ? (BG_TYPE_WORDS[inst.bg_type] || '').toLowerCase() + ' guarantee' : 'letter of credit'} is active at ${bankName} until ${formatDate(inst.end_date)}${dEnd > 0 ? ` (${dEnd} days left)` : ''}.`;
       s2 = `${isBg ? `${marginShort} margin is held in FD${inst.claim_expiry_date ? ` and claims are allowed until ${formatDate(inst.claim_expiry_date)}` : ''}. ` : ''}Nothing is overdue today.`;
       nextAct = dEnd > 30 ? `Review 30 days before expiry` : 'Monitor validity';
-      nextOwner = 'Treasury';
+      nextOwner = 'MAKER';
       nextDue = formatDate(inst.end_date);
       if (isBg && !isReceivedBg) {
         cta = { label: 'Draft extension letter', onClick: () => openLetter('EXTENSION') };
@@ -571,19 +571,56 @@ export const InstrumentDetailPage: React.FC<{
             <div style={{ display: 'grid', gap: '1rem' }}>
               <div className="card">
                 {(inst.flow?.required_documents || []).length === 0 ? <p className="card-sub">No required documents listed.</p> : (inst.flow?.required_documents || []).map((doc: any) => {
-                  const displayState =
-                    doc.state === 'REQUIRED' && !tpl.showClosureDocsAsRequired && isClosureDocType(doc.doc_type)
-                      ? 'AT CLOSURE'
-                      : doc.state;
+                  const docsList: string[] = Array.isArray(inst.docs) ? inst.docs : [];
+                  const uploadedList: any[] = Array.isArray(inst.uploaded_documents) ? inst.uploaded_documents : [];
+                  const matchingUploads = uploadedList.filter((u) => String(u.doc_type || '').toUpperCase() === String(doc.doc_type || '').toUpperCase());
+                  const latestUpload = matchingUploads.length > 0 ? matchingUploads[matchingUploads.length - 1] : null;
+                  const isPresent = docsList.includes(doc.doc_type) || doc.state === 'RECEIVED' || doc.state === 'VERIFIED';
+                  const needsReview = !isPresent && latestUpload?.extraction_status === 'NEEDS_REVIEW';
+                  const displayState = isPresent
+                    ? (doc.state === 'VERIFIED' ? 'VERIFIED' : 'RECEIVED')
+                    : needsReview
+                      ? 'NEEDS REVIEW'
+                      : (doc.state === 'REQUIRED' && !tpl.showClosureDocsAsRequired && isClosureDocType(doc.doc_type) ? 'AT CLOSURE' : doc.state);
+                  const pillBg = displayState === 'VERIFIED' || displayState === 'RECEIVED'
+                    ? 'var(--m-emerald-soft)'
+                    : displayState === 'NEEDS REVIEW'
+                      ? 'var(--m-rose-soft)'
+                      : 'var(--m-surface-muted)';
+                  const pillColor = displayState === 'VERIFIED' || displayState === 'RECEIVED'
+                    ? '#047857'
+                    : displayState === 'NEEDS REVIEW'
+                      ? 'var(--m-rose)'
+                      : 'var(--m-muted)';
+                  const issues: string[] = Array.isArray(latestUpload?.extraction_issues) ? latestUpload.extraction_issues : [];
                   return (
-                    <div key={doc.doc_type} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
-                      <span>{doc.label}</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                        <span className="pill" style={{ background: displayState === 'VERIFIED' || displayState === 'RECEIVED' ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: displayState === 'VERIFIED' || displayState === 'RECEIVED' ? '#047857' : 'var(--m-muted)', fontSize: 10.5 }}>{displayState}</span>
-                        {!tpl.readOnly && (
-                          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType(doc.doc_type)}>Upload</button>
-                        )}
+                    <div key={doc.doc_type} style={{ padding: '0.7rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontWeight: 500 }}>{doc.label}</div>
+                          {latestUpload && (
+                            <div className="mono" style={{ fontSize: 11, color: 'var(--m-muted)', marginTop: 2, wordBreak: 'break-all' }}>
+                              {latestUpload.file_name} · {latestUpload.doc_date || ''}
+                            </div>
+                          )}
+                        </div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                          <span className="pill" style={{ background: pillBg, color: pillColor, fontSize: 10.5 }}>{displayState}</span>
+                          {!tpl.readOnly && (
+                            <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType(doc.doc_type)}>
+                              {latestUpload ? 'Replace' : 'Upload'}
+                            </button>
+                          )}
+                        </div>
                       </div>
+                      {needsReview && issues.length > 0 && (
+                        <div style={{ marginTop: 6, padding: '0.45rem 0.7rem', borderRadius: 8, background: 'var(--m-rose-soft)', color: 'var(--m-rose)', fontSize: 11.5 }}>
+                          <strong>Held for review — not accepted as proof yet:</strong>
+                          <ul style={{ margin: '4px 0 0 0', paddingLeft: '1.1rem' }}>
+                            {issues.map((iss, idx) => <li key={idx}>{iss}</li>)}
+                          </ul>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -823,10 +860,15 @@ export const InstrumentDetailPage: React.FC<{
                     fd.append('instrument_id', String(inst.id));
                     fd.append('doc_type', uploadDocType);
                     apiUpload('/uploads/document', user.email, fd)
-                      .then(() => {
+                      .then((res: any) => {
                         setUploadDocType(null);
                         setUploadFile(null);
-                        onToast(`${docTitle} uploaded.`);
+                        if (res?.extraction_status === 'NEEDS_REVIEW') {
+                          const firstIssue = res?.extraction_issues?.[0] || 'Proof validation failed';
+                          onToast(`Uploaded as NEEDS REVIEW — ${firstIssue}`);
+                        } else {
+                          onToast(`${docTitle} uploaded & marked RECEIVED.`);
+                        }
                         load();
                       })
                       .catch((e) => onToast(`Upload failed: ${e.message}`));
