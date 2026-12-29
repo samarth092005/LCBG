@@ -1,5 +1,27 @@
 import { Injectable, UnauthorizedException, ForbiddenException } from '@nestjs/common';
 import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as path from 'path';
+
+function loadDotEnvOnce() {
+  const candidates = [
+    path.resolve(process.cwd(), '../../.env'),
+    path.resolve(process.cwd(), '.env'),
+  ];
+  const found = candidates.find((p) => fs.existsSync(p));
+  if (!found) return;
+  for (const line of fs.readFileSync(found, 'utf-8').split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const idx = trimmed.indexOf('=');
+    if (idx === -1) continue;
+    const k = trimmed.slice(0, idx).trim();
+    const v = trimmed.slice(idx + 1).trim();
+    if (!(k in process.env)) {
+      process.env[k] = v;
+    }
+  }
+}
 
 export type AppRole = 'CFO' | 'TREASURY_HEAD' | 'TREASURY' | 'FINANCE' | 'BUSINESS' | 'VIEWER' | 'ADMIN';
 
@@ -47,6 +69,7 @@ export class AuthService {
   private readonly accounts: Map<string, AuthAccount>;
 
   constructor() {
+    loadDotEnvOnce();
     if (process.env.NODE_ENV !== 'test') {
       if (!(process.env.AUTH_TOKEN_SECRET || '').trim()) {
         throw new Error('FATAL: AUTH_TOKEN_SECRET must be set in .env before starting the API.');
