@@ -16,7 +16,58 @@ export interface AiCallLog {
   user_email?: string;
 }
 
-const PROMPT_VERSION = 'v1.0.0';
+export interface AiGenerateResult {
+  text: string;
+  provider: string;
+  model: string;
+  latencyMs: number;
+  inputHash: string;
+}
+
+export interface InlineFilePart {
+  mimeType: string;
+  base64Data: string;
+}
+
+export type SupportedProvider = 'gemini' | 'ollama' | 'stub';
+
+const PROMPT_VERSION = 'v2.0.0';
+const DEFAULT_TIMEOUT_MS = 25000;
+
+export function verifyCitations(answerText: string, allowedRefs: string[]): { cited: string[]; unverified: string[] } {
+  const found = answerText.match(/\b[A-Z]{2,8}-(?:LC|BG|SBLC)-\d{4}-\d{3,6}\b/g) || [];
+  const unique = [...new Set(found)];
+  const allowedSet = new Set(allowedRefs.map((r) => r.trim().toUpperCase()).filter(Boolean));
+  const cited: string[] = [];
+  const unverified: string[] = [];
+  for (const ref of unique) {
+    if (allowedSet.size === 0 || allowedSet.has(ref.toUpperCase())) {
+      cited.push(ref);
+    } else {
+      unverified.push(ref);
+    }
+  }
+  return { cited, unverified };
+}
+
+function extractJsonBlock<T>(raw: string): T | null {
+  const fenced = raw.match(/```(?:json)?\s*([\s\S]*?)```/i);
+  const candidate = fenced ? fenced[1].trim() : raw.trim();
+  try {
+    return JSON.parse(candidate) as T;
+  } catch {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start !== -1 && end > start) {
+      try {
+        return JSON.parse(candidate.slice(start, end + 1)) as T;
+      } catch {
+        return null;
+      }
+    }
+    return null;
+  }
+}
 
 @Injectable()
 export class AiService {
@@ -62,7 +113,7 @@ export class AiService {
     }
   }
 
-  private loadDotEnv() {
+  loadDotEnv() {
     if (this.envLoaded) return;
     this.envLoaded = true;
     const candidates = [
@@ -87,75 +138,48 @@ export class AiService {
   getStatus() {
     this.loadDotEnv();
     this.loadCallLog();
-    const key = process.env.GEMINI_API_KEY || process.env.LLM_API_KEY || '';
-    const provider = (process.env.LLM_PROVIDER || (key ? 'gemini' : 'stub')).toLowerCase();
-    const model = provider === 'gemini' ? (process.env.GEMINI_MODEL || 'gemini-2.5-flash') : 'stub-deterministic-v1';
+    const geminiKey = process.env.GEMINI_API_KEY || process.env.LLM_API_KEY || '';
+    const ollamaUrl = (process.env.OLLAMA_BASE_URL || '').trim();
+    const requested = (process.env.LLM_PROVIDER || '').toLowerCase();
+    let provider: SupportedProvider = 'stub';
+    if (requested === 'ollama' || (!requested && ollamaUrl && !geminiKey)) {
+      provider = 'ollama';
+    } else if (requested === 'gemini' || (!requested && geminiKey)) {
+      provider = 'gemini';
+    }
+    const model =
+      provider === 'gemini'
+        ? process.env.GEMINI_MODEL || 'gemini-2.5-flash'
+        : provider === 'ollama'
+          ? process.env.OLLAMA_MODEL || 'qwen2.5:7b-instruct'
+          : 'stub-deterministic-v1';
+
     return {
       enabled: process.env.AGENTS_ENABLED !== 'false',
       provider,
       model,
-      keyConfigured: Boolean(key),
+      keyConfigured: provider === 'gemini' ? Boolean(geminiKey) : provider === 'ollama' ? Boolean(ollamaUrl) : false,
       promptVersion: PROMPT_VERSION,
       callsLogged: this.callLog.length,
+      ocrSupported: provider === 'gemini' || provider === 'ollama',
+      embedProvider: geminiKey ? 'gemini:text-embedding-004' : ollamaUrl ? `ollama:${process.env.OLLAMA_EMBED_MODEL || 'bge-m3'}` : 'bm25-local',
     };
   }
 
-  async generate(
+  private recordLog(
     service: string,
-    systemPrompt: string,
-    userPrompt: string,
+    provider: string,
+    model: string,
+    inputHash: string,
+    latencyMs: number,
+    text: string,
     userEmail?: string,
-  ): Promise<{ text: string; provider: string; model: string; latencyMs: number; inputHash: string }> {
-    this.loadDotEnv();
-    this.loadCallLog();
-    const status = this.getStatus();
-    const apiKey = process.env.GEMINI_API_KEY || process.env.LLM_API_KEY || '';
-    const inputHash = crypto.createHash('sha256').update(`${systemPrompt}\n---\n${userPrompt}`).digest('hex').slice(0, 16);
-    const t0 = Date.now();
-
-    let text = '';
-    let usedProvider = status.provider;
-    let usedModel = status.model;
-
-    if (status.provider === 'gemini' && apiKey) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(usedModel)}:generateContent`;
-        const resp = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
-            generationConfig: { temperature: 0.15 },
-          }),
-        });
-        if (!resp.ok) {
-          const errBody = await resp.text();
-          throw new Error(`Gemini HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
-        }
-        const json: any = await resp.json();
-        const parts = json?.candidates?.[0]?.content?.parts || [];
-        text = parts.map((p: any) => p.text || '').join('').trim();
-      } catch (e: any) {
-        usedProvider = 'stub-fallback';
-        usedModel = 'stub-deterministic-v1';
-        text = `AI temporarily fell back to stub (${e.message}). Please review the live data directly in the portal.`;
-      }
-    } else {
-      usedProvider = 'stub';
-      usedModel = 'stub-deterministic-v1';
-      text = 'Stub mode active (no Gemini key configured). Set LLM_PROVIDER=gemini and GEMINI_API_KEY in .env to enable live answers.';
-    }
-
-    const latencyMs = Date.now() - t0;
+  ) {
     this.callLog.unshift({
       id: this.callLog.length + 1,
       service,
-      provider: usedProvider,
-      model: usedModel,
+      provider,
+      model,
       prompt_version: PROMPT_VERSION,
       input_hash: inputHash,
       latency_ms: latencyMs,
@@ -165,8 +189,164 @@ export class AiService {
     });
     if (this.callLog.length > 200) this.callLog.length = 200;
     this.persistCallLog();
-    if (this.callLog.length > 200) this.callLog.length = 200;
+  }
 
+  async generate(
+    service: string,
+    systemPrompt: string,
+    userPrompt: string,
+    userEmail?: string,
+    inlineFiles?: InlineFilePart[],
+    jsonMode = false,
+  ): Promise<AiGenerateResult> {
+    this.loadDotEnv();
+    this.loadCallLog();
+    const status = this.getStatus();
+    const apiKey = process.env.GEMINI_API_KEY || process.env.LLM_API_KEY || '';
+    const ollamaUrl = (process.env.OLLAMA_BASE_URL || 'http://localhost:11434').replace(/\/+$/, '');
+    const inputHash = crypto
+      .createHash('sha256')
+      .update(`${systemPrompt}\n---\n${userPrompt}\n---\n${(inlineFiles || []).length}`)
+      .digest('hex')
+      .slice(0, 16);
+    const t0 = Date.now();
+
+    let text = '';
+    let usedProvider: string = status.provider;
+    let usedModel = status.model;
+
+    if (status.provider === 'gemini' && apiKey) {
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(usedModel)}:generateContent`;
+        const userParts: Array<Record<string, unknown>> = [{ text: userPrompt }];
+        for (const f of inlineFiles || []) {
+          userParts.push({ inlineData: { mimeType: f.mimeType, data: f.base64Data } });
+        }
+        const genCfg: Record<string, unknown> = { temperature: jsonMode ? 0.0 : 0.15 };
+        if (jsonMode) genCfg.responseMimeType = 'application/json';
+        const resp = await fetch(url, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'x-goog-api-key': apiKey,
+          },
+          body: JSON.stringify({
+            systemInstruction: { parts: [{ text: systemPrompt }] },
+            contents: [{ role: 'user', parts: userParts }],
+            generationConfig: genCfg,
+          }),
+          signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+        });
+        if (!resp.ok) {
+          const errBody = await resp.text();
+          throw new Error(`Gemini HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
+        }
+        const json = (await resp.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+        const parts = json?.candidates?.[0]?.content?.parts || [];
+        text = parts.map((p) => p.text || '').join('').trim();
+      } catch (e: unknown) {
+        usedProvider = 'stub-fallback';
+        usedModel = 'stub-deterministic-v1';
+        const msg = e instanceof Error ? e.message : 'unknown error';
+        text = `AI temporarily fell back to stub (${msg}). Please review the live data directly in the portal.`;
+      }
+    } else if (status.provider === 'ollama') {
+      try {
+        const endpoint = `${ollamaUrl}/api/chat`;
+        const images = (inlineFiles || [])
+          .filter((f) => f.mimeType.startsWith('image/'))
+          .map((f) => f.base64Data);
+        const targetModel =
+          images.length > 0 ? process.env.OLLAMA_VISION_MODEL || 'qwen2.5vl:7b' : usedModel;
+        usedModel = targetModel;
+        const userMsg: Record<string, unknown> = { role: 'user', content: userPrompt };
+        if (images.length > 0) userMsg.images = images;
+        const resp = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            model: targetModel,
+            stream: false,
+            format: jsonMode ? 'json' : undefined,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              userMsg,
+            ],
+            options: { temperature: jsonMode ? 0.0 : 0.15 },
+          }),
+          signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+        });
+        if (!resp.ok) {
+          const errBody = await resp.text();
+          throw new Error(`Ollama HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
+        }
+        const json = (await resp.json()) as { message?: { content?: string } };
+        text = (json?.message?.content || '').trim();
+      } catch (e: unknown) {
+        usedProvider = 'stub-fallback';
+        usedModel = 'stub-deterministic-v1';
+        const msg = e instanceof Error ? e.message : 'unknown error';
+        text = `Local AI (Ollama/HF) unreachable (${msg}). Ensure OLLAMA_BASE_URL is running or switch LLM_PROVIDER=gemini.`;
+      }
+    } else {
+      usedProvider = 'stub';
+      usedModel = 'stub-deterministic-v1';
+      text = 'Stub mode active (no LLM configured). Set LLM_PROVIDER=gemini with GEMINI_API_KEY, or LLM_PROVIDER=ollama with OLLAMA_BASE_URL in .env.';
+    }
+
+    const latencyMs = Date.now() - t0;
+    this.recordLog(service, usedProvider, usedModel, inputHash, latencyMs, text, userEmail);
     return { text, provider: usedProvider, model: usedModel, latencyMs, inputHash };
+  }
+
+  async generateJson<T>(
+    service: string,
+    systemPrompt: string,
+    userPrompt: string,
+    userEmail?: string,
+    inlineFiles?: InlineFilePart[],
+  ): Promise<{ data: T | null; raw: AiGenerateResult }> {
+    const raw = await this.generate(service, systemPrompt, userPrompt, userEmail, inlineFiles, true);
+    return { data: extractJsonBlock<T>(raw.text), raw };
+  }
+
+  /** Optional embedding vector for hybrid RAG (Gemini text-embedding-004 or Ollama bge-m3/bge-small). */
+  async embed(text: string): Promise<number[] | null> {
+    this.loadDotEnv();
+    const apiKey = process.env.GEMINI_API_KEY || process.env.LLM_API_KEY || '';
+    const ollamaUrl = (process.env.OLLAMA_BASE_URL || '').trim().replace(/\/+$/, '');
+    const clipped = text.slice(0, 4000);
+
+    try {
+      if (apiKey && (process.env.LLM_PROVIDER || 'gemini').toLowerCase() !== 'ollama') {
+        const resp = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/models/text-embedding-004:embedContent',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+            body: JSON.stringify({ content: { parts: [{ text: clipped }] } }),
+            signal: AbortSignal.timeout(10000),
+          },
+        );
+        if (!resp.ok) return null;
+        const json = (await resp.json()) as { embedding?: { values?: number[] } };
+        return json?.embedding?.values || null;
+      }
+      if (ollamaUrl) {
+        const embedModel = process.env.OLLAMA_EMBED_MODEL || 'bge-m3';
+        const resp = await fetch(`${ollamaUrl}/api/embeddings`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ model: embedModel, prompt: clipped }),
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!resp.ok) return null;
+        const json = (await resp.json()) as { embedding?: number[] };
+        return json?.embedding || null;
+      }
+    } catch {
+      return null;
+    }
+    return null;
   }
 }

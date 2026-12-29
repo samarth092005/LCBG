@@ -15,6 +15,7 @@ import { UploadsController } from './controllers/uploads.controller';
 import { DataService } from './data.service';
 import { OidcGuard } from './oidc.guard';
 import { PrismaService } from './prisma.service';
+import { RagService } from './rag.service';
 import { ReportsService } from './reports.service';
 
 @Module({
@@ -35,6 +36,7 @@ import { ReportsService } from './reports.service';
     DataService,
     ReportsService,
     AiService,
+    RagService,
     AuthService,
     { provide: APP_GUARD, useClass: OidcGuard },
   ],

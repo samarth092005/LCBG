@@ -24,8 +24,9 @@ import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { Response } from 'express';
-import { AiService } from '../ai.service';
+import { AiService, verifyCitations } from '../ai.service';
 import { AuthService } from '../auth.service';
+import { RagService } from '../rag.service';
 import {
   DOC_ALLOWED_EXT,
   FINANCE_ROLES,
@@ -49,7 +50,78 @@ export class AgentsController {
     private readonly reports: ReportsService,
     private readonly ai: AiService,
     private readonly auth: AuthService,
+    private readonly rag: RagService,
   ) {}
+
+  @Get('rag/status')
+  getRagStatus() {
+    return this.rag.getStatus();
+  }
+
+  @Post('rag/index')
+  async indexRagDocument(
+    @Body() body: { source: string; text: string; docType?: 'POLICY' | 'TARIFF' | 'RULE' | 'DEAL_DOC' | 'RESOLUTION'; dealNo?: string; computeEmbeddings?: boolean },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const res = await this.rag.indexDocument(body);
+    await this.data.logEvent(user, 'RAG_DOCUMENT_INDEXED', 'rag', body.source, null, { added: res.added, dealNo: body.dealNo });
+    return { ok: true, ...res };
+  }
+
+  @Post('rag/search')
+  async searchRag(@Body() body: { query: string; topK?: number; dealNo?: string }) {
+    const hits = await this.rag.search(body?.query || '', { topK: body?.topK ?? 5, dealNo: body?.dealNo, useEmbeddings: true });
+    return { query: body?.query || '', hits };
+  }
+
+  @Post('agents/closure-chase')
+  async draftClosureChase(
+    @Body() body: { deal_no?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    const scoped = (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
+    const target = body?.deal_no
+      ? scoped.filter((i) => i.deal_no === body.deal_no || i.bank_ref_no === body.deal_no)
+      : scoped.filter((i) => i.status === 'OVERDUE_FOR_CLOSURE' || i.status === 'EXPIRING_SOON').slice(0, 5);
+    const ragHits = await this.rag.search('closure checklist cancellation advice margin release', { topK: 2 });
+    const res = await this.ai.generate(
+      'closure_chase',
+      'You are the Closure Chase Agent for TradeVault (DRAFT ONLY — never send emails). List the missing closure steps, estimated margin/commission impact from the facts, and write a crisp draft follow-up message for Treasury review.',
+      `Deals:\n${JSON.stringify(target)}\n\nPolicy references:\n${JSON.stringify(ragHits)}`,
+      user.email,
+    );
+    return {
+      status: 'PENDING_APPROVAL',
+      draftOnly: true,
+      dealCount: target.length,
+      draft: res.text,
+      sources: ragHits.map((h) => h.source),
+    };
+  }
+
+  @Post('agents/recon-investigate')
+  async draftReconInvestigation(
+    @Body() body: { break_id?: string | number; break_type?: string; bank?: string; diff_inr?: number },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    const ragHits = await this.rag.search(`${body?.break_type || ''} ${body?.bank || ''} commission tariff`, { topK: 3 });
+    const res = await this.ai.generate(
+      'recon_investigator',
+      'You are the Recon Break Investigator Agent (DRAFT ONLY). Explain the likely root cause of the SAP vs Bank break using the tariff/policy context, and draft a concise investigation note for Finance review.',
+      `Break:\n${JSON.stringify(body)}\n\nTariff/Policy context:\n${JSON.stringify(ragHits)}`,
+      user.email,
+    );
+    return {
+      status: 'PENDING_APPROVAL',
+      draftOnly: true,
+      note: res.text,
+      sources: ragHits.map((h) => h.source),
+    };
+  }
 
   @Get('agents/proposals')
   async getProposals() {
@@ -69,13 +141,19 @@ export class AgentsController {
   }
 
   @Post('agents/ask')
-  async askAgent(@Body() body: { question: string }, @Headers('x-dev-user') email?: string) {
+  async askAgent(
+    @Body() body: { question: string; history?: Array<{ role: string; text: string }> },
+    @Headers('x-dev-user') email?: string,
+  ) {
     const user = await this.data.getUser(email);
-    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { instruments: [], bank_limits: [], recon_breaks: [], alerts: [] };
-    const insts: any[] = snap.instruments || [];
+    const scopedInsts = (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
+    const snap = this.data.useSnapshot ? this.data.getSnapshot() : { bank_limits: [], recon_breaks: [], alerts: [], blockers: [] };
+    const insts = scopedInsts;
     const overdue = insts.filter((i) => i.status === 'OVERDUE_FOR_CLOSURE');
     const ready = insts.filter((i) => i.status === 'READY_TO_CLOSE');
-    const qLower = (body.question || '').toLowerCase();
+    const recentHistory = Array.isArray(body.history) ? body.history.slice(-6) : [];
+    const searchText = [body.question || '', ...recentHistory.map((h) => h.text || '')].join(' ').toLowerCase();
+    const qLower = searchText;
     const matched = insts
       .filter((i) => {
         const ref = String(i.bank_ref_no || '').toLowerCase();
@@ -136,12 +214,22 @@ export class AgentsController {
         diff_inr: b.diff_inr,
       })),
     };
+    const firstDealNo = matched[0]?.deal_no;
+    const ragHits = await this.rag.search(body.question || '', { topK: 3, dealNo: firstDealNo, useEmbeddings: true });
+    const ragBlock = ragHits.length
+      ? `Policy / Document Sources:\n${ragHits.map((h) => `[${h.source}] ${h.text}`).join('\n')}\n\n`
+      : '';
+    const historyBlock = recentHistory.length
+      ? `Recent conversation:\n${recentHistory.map((h) => `${h.role === 'user' ? 'User' : 'Assistant'}: ${h.text}`).join('\n')}\n\n`
+      : '';
     const res = await this.ai.generate(
       'ask_tradevault',
-      'You are Ask TradeVault, a CFO treasury assistant for an SAP TRM LC/BG Control Tower. Answer strictly from the JSON facts provided. Cite exact bank refs and INR figures in crore/lakh. Use clean plain-English labels (e.g. "Expiring soon" instead of EXPIRING_SOON, "Issue advice" instead of ISSUE_ADVICE). Keep answers crisp (3-5 short bullets or a brief paragraph). If the answer is not in the facts, say exactly: "Not in data." Never claim to modify SAP or send bank emails.',
-      `Facts:\n${JSON.stringify(facts)}\n\nQuestion: ${body.question || ''}`,
+      'You are Ask TradeVault, a CFO treasury assistant for an SAP TRM LC/BG Control Tower. Ground all numbers, deal details, dates, and statuses strictly in the JSON facts provided — never invent figures. Use plain-English labels (e.g. "Expiring soon" instead of EXPIRING_SOON, "Issue advice" instead of ISSUE_ADVICE). Use the recent conversation to resolve follow-ups like "this deal" or "the issue". When asked for steps to clear/resolve an issue (expiring LC/BG, overdue closure, missing docs, recon break), provide crisp practical step-by-step actions referencing the matched deal. Only say "Not in data." if asked for a specific figure or deal that is missing from the facts. Keep answers concise (3-6 bullets). Never claim to modify SAP or send bank emails.',
+      `Facts:\n${JSON.stringify(facts)}\n\n${ragBlock}${historyBlock}Question: ${body.question || ''}`,
       user.email,
     );
+    const allowedRefs = insts.flatMap((i) => [String(i.deal_no || ''), String(i.bank_ref_no || '')]);
+    const citationCheck = verifyCitations(res.text, allowedRefs);
     return {
       question: body.question,
       answer: res.text,
@@ -149,6 +237,8 @@ export class AgentsController {
       model: res.model,
       latencyMs: res.latencyMs,
       inputHash: res.inputHash,
+      sources: ragHits.map((h) => ({ source: h.source, docType: h.docType, dealNo: h.dealNo, score: h.score })),
+      citationsVerified: citationCheck,
       citations: [
         { entity: 'overdue_deals', count: overdue.length },
         { entity: 'bank_limits', count: (snap.bank_limits || []).length },

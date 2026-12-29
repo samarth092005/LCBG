@@ -115,13 +115,14 @@ export const AskDrawer: React.FC<{
     if (!q || busy) return;
     setBusy(true);
     setQuestion('');
+    const history = messages.slice(-6).map((m) => ({ role: m.role, text: m.text }));
     const userMsg: ChatMessage = { id: `u-${Date.now()}`, role: 'user', text: q };
     setMessages((m) => [...m, userMsg]);
     try {
       const isNarr = q.toLowerCase().includes('narrative');
       const res: { narrative?: string; answer?: string } = isNarr
         ? await apiFetch('/agents/narrative', user.email, { method: 'POST', body: JSON.stringify({}) })
-        : await apiFetch('/agents/ask', user.email, { method: 'POST', body: JSON.stringify({ question: q }) });
+        : await apiFetch('/agents/ask', user.email, { method: 'POST', body: JSON.stringify({ question: q, history }) });
       const answer = (isNarr ? res.narrative : res.answer) || 'Not in data.';
       setMessages((m) => [...m, { id: `a-${Date.now()}`, role: 'assistant', text: answer }]);
     } catch (e: unknown) {

@@ -26,6 +26,7 @@ import { promisify } from 'util';
 import type { Response } from 'express';
 import { AiService } from '../ai.service';
 import { AuthService } from '../auth.service';
+import { RagService } from '../rag.service';
 import {
   DOC_ALLOWED_EXT,
   FINANCE_ROLES,
@@ -49,7 +50,86 @@ export class UploadsController {
     private readonly reports: ReportsService,
     private readonly ai: AiService,
     private readonly auth: AuthService,
+    private readonly rag: RagService,
   ) {}
+
+  @Post('documents/ocr-extract')
+  @ApiConsumes('multipart/form-data')
+  @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_BYTES } }))
+  async ocrExtractDocument(
+    @UploadedFile() file: any,
+    @Body('deal_no') dealNo?: string,
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const { ext, sha256 } = assertFileValid(file, DOC_ALLOWED_EXT);
+    const mimeByExt: Record<string, string> = {
+      '.pdf': 'application/pdf',
+      '.png': 'image/png',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+    };
+    const mimeType = mimeByExt[ext] || file.mimetype || 'application/octet-stream';
+
+    interface OcrExtractionResult {
+      doc_type?: string;
+      extracted_text?: string;
+      fields?: Record<string, { value: string | number | null; confidence: 'HIGH' | 'MEDIUM' | 'LOW' }>;
+      warnings?: string[];
+    }
+
+    const systemPrompt =
+      'You are a trade-finance OCR extractor for Indian SAP TRM LC/BG documents. Return ONLY valid JSON with keys: ' +
+      'doc_type (LC_SCAN|BG_SCAN|ISSUE_ADVICE|INVOICE|BILL_OF_LADING|BILL_OF_ENTRY|CANCELLATION_ADVICE|RELEASE_LETTER|BANK_VERIFICATION|OTHER), ' +
+      'extracted_text (concise plain text summary of key clauses), ' +
+      'fields (object with keys bank_ref_no, party_name, currency, amount, tolerance_pct, issue_date, expiry_date, claim_expiry_date, latest_shipment_date, boe_no, boe_date — each {value, confidence: HIGH|MEDIUM|LOW}), ' +
+      'warnings (string[]). Never guess unreadable values; mark them null with LOW confidence.';
+
+    const { data: ocr, raw } = await this.ai.generateJson<OcrExtractionResult>(
+      'ocr_extract',
+      systemPrompt,
+      `Extract structured trade-finance fields from attached file "${file.originalname}"${dealNo ? ` (expected deal: ${dealNo})` : ''}.`,
+      user.email,
+      [{ mimeType, base64Data: file.buffer.toString('base64') }],
+    );
+
+    const fields = ocr?.fields || {};
+    const criticalKeys = ['bank_ref_no', 'currency', 'amount', 'expiry_date'];
+    const lowConfidence = criticalKeys.filter((k) => fields[k] && fields[k].confidence === 'LOW');
+    const reviewStatus = !ocr || lowConfidence.length > 0 ? 'NEEDS_HUMAN_REVIEW' : 'AUTO_EXTRACTED';
+
+    // Index extracted text into RAG for cited follow-up Q&A
+    if (ocr?.extracted_text) {
+      await this.rag.indexDocument({
+        source: `ocr/${file.originalname}`,
+        text: ocr.extracted_text,
+        docType: 'DEAL_DOC',
+        dealNo: dealNo || (fields.bank_ref_no?.value ? String(fields.bank_ref_no.value) : undefined),
+        computeEmbeddings: true,
+      });
+    }
+
+    await this.data.logEvent(user, 'DOCUMENT_OCR_EXTRACTED', 'document', sha256.slice(0, 12), null, {
+      filename: file.originalname,
+      doc_type: ocr?.doc_type || 'OTHER',
+      review_status: reviewStatus,
+      low_confidence_fields: lowConfidence,
+    });
+
+    return {
+      ok: true,
+      filename: file.originalname,
+      sha256,
+      review_status: reviewStatus,
+      low_confidence_fields: lowConfidence,
+      doc_type: ocr?.doc_type || 'OTHER',
+      fields,
+      warnings: ocr?.warnings || [],
+      extracted_text_preview: (ocr?.extracted_text || '').slice(0, 500),
+      provider: raw.provider,
+    };
+  }
 
   @Post('uploads/bank-statement')
   @ApiConsumes('multipart/form-data')
