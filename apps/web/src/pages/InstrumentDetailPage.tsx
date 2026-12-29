@@ -5,6 +5,7 @@ import { apiFetch, apiUpload } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 import { BankBadge } from '../components/BankBadge';
 import { CaseActionsPanel } from '../components/CaseActionsPanel';
+import { getCaseTemplate, isClosureDocType } from '../config/caseTemplate';
 import { StatusPill } from '../components/StatusPill';
 import { formatDate, formatInrExact, formatInrShort } from '../utils/format';
 
@@ -269,6 +270,7 @@ export const InstrumentDetailPage: React.FC<{
   }, [inst]);
 
   if (!inst || !view) return <div className="skel" style={{ height: 260 }} />;
+  const tpl = getCaseTemplate(inst);
 
   const closureChecks: Array<{ item_code: string; item_label: string; done: boolean; auto: boolean }> = inst.closure_checks || [];
   const autoChecks = closureChecks.filter((c) => c.auto);
@@ -283,7 +285,7 @@ export const InstrumentDetailPage: React.FC<{
 
   return (
     <div>
-      <button type="button" className="m-btn m-btn-ghost m-btn-sm" style={{ marginBottom: '0.85rem' }} onClick={() => navigate('/portfolio')}>
+      <button type="button" className="m-btn m-btn-ghost m-btn-sm" style={{ marginBottom: '0.85rem' }} onClick={() => navigate('/register')}>
         <ArrowLeft size={14} /> LC &amp; BG Register
       </button>
 
@@ -315,29 +317,27 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       </div>
 
-      {/* 3. What's Missing (from canonical deal_state) + UC1 / UC3 Live Actions */}
-      {dealState && (dealState.whats_missing?.length > 0 || view.isBg) && (
-        <div className="grid-2" style={{ marginBottom: '1rem' }}>
-          <div className="card">
-            <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>What&rsquo;s missing</h4>
-            {(dealState.whats_missing || []).length === 0 ? (
-              <p className="card-sub">Nothing missing right now.</p>
-            ) : (
+      {/* 3. What's Missing (from canonical deal_state) + Template-driven UC1 / UC3 Action Card */}
+      {dealState && (dealState.whats_missing?.length > 0 || tpl.showActionCard) && (
+        <div className={tpl.showActionCard ? 'grid-2' : undefined} style={{ marginBottom: '1rem' }}>
+          {dealState.whats_missing?.length > 0 && (
+            <div className="card">
+              <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>What&rsquo;s missing</h4>
               <ul style={{ margin: 0, paddingLeft: '1.15rem', fontSize: 13, display: 'grid', gap: 4 }}>
                 {dealState.whats_missing.map((m: string, idx: number) => (
                   <li key={idx}>{m}</li>
                 ))}
               </ul>
-            )}
-          </div>
+            </div>
+          )}
 
-          {view.isBg && !view.isReceivedBg ? (
+          {tpl.showActionCard && tpl.actionMode === 'UC1_CLOSURE' ? (
             <div className="card">
-              <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>UC1 Closure Sign-Off (Maker ≠ Checker)</h4>
+              <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>UC1 Closure Sign-Off (Maker ≠ Approver)</h4>
               <div style={{ fontSize: 12.5, color: 'var(--m-muted)', marginBottom: '0.6rem' }}>
-                Step 1: {inst.uc1_workflow?.owner_confirmed_by ? `Confirmed by ${inst.uc1_workflow.owner_confirmed_by}` : 'Waiting for Contract Owner confirmation'}
+                Step 1: {inst.uc1_workflow?.owner_confirmed_by ? `Confirmed by ${inst.uc1_workflow.owner_confirmed_by}` : 'Waiting for MAKER completion confirmation'}
                 <br />
-                Step 2: {inst.uc1_workflow?.treasury_approved_by ? `Closed by ${inst.uc1_workflow.treasury_approved_by}` : 'Waiting for Treasury closure approval (R11)'}
+                Step 2: {inst.uc1_workflow?.treasury_approved_by ? `Closed by ${inst.uc1_workflow.treasury_approved_by}` : 'Waiting for APPROVER closure sign-off (R11)'}
               </div>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 {user.role !== 'VIEWER' && (
@@ -365,7 +365,7 @@ export const InstrumentDetailPage: React.FC<{
                 )}
               </div>
             </div>
-          ) : view.isReceivedBg ? (
+          ) : tpl.showActionCard && tpl.actionMode === 'UC3_VERIFY' ? (
             <div className="card">
               <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>UC3 Bank Verification (SFMS / IFSC)</h4>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 8 }}>
@@ -525,7 +525,7 @@ export const InstrumentDetailPage: React.FC<{
       {/* 7. Treasury & Finance only — hidden from CFO/Viewer */}
       {isOperator ? (
         <>
-          <div className="ops-divider">Treasury &amp; Finance workspace</div>
+          <div className="ops-divider">Case Workspace · {tpl.label}</div>
           <div className="subtabs">
             {([
               ['docs', `Documents (${(inst.docs || []).length}/${(inst.flow?.required_documents || []).length} uploaded)`],
@@ -540,15 +540,23 @@ export const InstrumentDetailPage: React.FC<{
           {tab === 'docs' && (
             <div style={{ display: 'grid', gap: '1rem' }}>
               <div className="card">
-                {(inst.flow?.required_documents || []).length === 0 ? <p className="card-sub">No required documents listed.</p> : (inst.flow?.required_documents || []).map((doc: any) => (
-                  <div key={doc.doc_type} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
-                    <span>{doc.label}</span>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <span className="pill" style={{ background: doc.state === 'VERIFIED' ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: doc.state === 'VERIFIED' ? '#047857' : 'var(--m-muted)', fontSize: 10.5 }}>{doc.state}</span>
-                      <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType(doc.doc_type)}>Upload</button>
+                {(inst.flow?.required_documents || []).length === 0 ? <p className="card-sub">No required documents listed.</p> : (inst.flow?.required_documents || []).map((doc: any) => {
+                  const displayState =
+                    doc.state === 'REQUIRED' && !tpl.showClosureDocsAsRequired && isClosureDocType(doc.doc_type)
+                      ? 'AT CLOSURE'
+                      : doc.state;
+                  return (
+                    <div key={doc.doc_type} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
+                      <span>{doc.label}</span>
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                        <span className="pill" style={{ background: displayState === 'VERIFIED' || displayState === 'RECEIVED' ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: displayState === 'VERIFIED' || displayState === 'RECEIVED' ? '#047857' : 'var(--m-muted)', fontSize: 10.5 }}>{displayState}</span>
+                        {!tpl.readOnly && (
+                          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType(doc.doc_type)}>Upload</button>
+                        )}
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
 
               {!view.isBg && (
@@ -735,7 +743,7 @@ export const InstrumentDetailPage: React.FC<{
       )}
 
       {isOperator && (
-        <CaseActionsPanel inst={inst} user={user} onReload={load} onToast={onToast} />
+        <CaseActionsPanel inst={inst} user={user} asOf={view.asOf} onReload={load} onToast={onToast} />
       )}
 
       {/* Draft Letter Modal */}

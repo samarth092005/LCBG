@@ -2,27 +2,41 @@ import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { Checkmark, Copy, Document, Printer, Renew } from '@carbon/icons-react';
 import { apiFetch, apiUpload } from '../api/client';
+import { getCaseTemplate } from '../config/caseTemplate';
 import { SessionUser } from './AuthView';
+
+const EVENT_LABELS: Record<string, string> = {
+  ISSUED: 'Issued',
+  AMENDED: 'Amended',
+  CHARGES: 'Charges Debit',
+  PAYMENT: 'Payment',
+  CANCELLATION: 'Cancellation',
+};
 
 export const CaseActionsPanel: React.FC<{
   inst: any;
   user: SessionUser;
+  asOf?: string;
   onReload: () => void;
   onToast: (msg: string) => void;
-}> = ({ inst, user, onReload, onToast }) => {
+}> = ({ inst, user, asOf, onReload, onToast }) => {
   const navigate = useNavigate();
-  const isBg = inst.kind === 'ISSUED_BG' || inst.kind === 'RECEIVED_BG' || inst.kind === 'SBLC';
+  const tpl = getCaseTemplate(inst);
+  const isViewer = user.role === 'VIEWER' || tpl.readOnly;
+  const uploadedDocs: any[] = Array.isArray(inst.uploaded_documents) ? inst.uploaded_documents : [];
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState('');
 
-  // Record Bank Event
-  const [evType, setEvType] = useState<'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION'>('ISSUED');
-  const [evRef, setEvRef] = useState('');
-  const [evDate, setEvDate] = useState('');
+  // Record Bank Event — defaults to app's as_of date and selects real uploaded document ID
+  const [evType, setEvType] = useState<'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION'>(
+    tpl.bankEvents[0] || 'ISSUED',
+  );
+  const [evDocId, setEvDocId] = useState('');
+  const [evDate, setEvDate] = useState(asOf || '2027-03-24');
   const [evNote, setEvNote] = useState('');
 
-  // Custody (BG)
-  const [holder, setHolder] = useState('TREASURY_SAFE');
+  // Custody (BG only, default from template)
+  const [holder, setHolder] = useState<string>(tpl.defaultCustodyHolder);
   const [custNote, setCustNote] = useState('');
 
   // OCR Auto-Read
@@ -33,15 +47,21 @@ export const CaseActionsPanel: React.FC<{
   const [aiOut, setAiOut] = useState<{ title: string; text: string } | null>(null);
 
   const runBankEvent = async () => {
-    if (!evRef.trim()) return setMsg('Document reference is required.');
+    if (!evDocId.trim()) return setMsg('Select an uploaded document first (free text is rejected by backend).');
     setBusy(true);
     setMsg('');
     try {
       await apiFetch(`/instruments/${inst.id}/bank-event`, user.email, {
         method: 'POST',
-        body: JSON.stringify({ event_type: evType, doc_ref: evRef.trim(), event_date: evDate || undefined, note: evNote }),
+        body: JSON.stringify({
+          event_type: evType,
+          document_id: evDocId.trim(),
+          doc_ref: evDocId.trim(),
+          event_date: evDate || undefined,
+          note: evNote,
+        }),
       });
-      setEvRef('');
+      setEvDocId('');
       setEvNote('');
       onToast(`Bank event (${evType}) recorded & logged.`);
       onReload();
@@ -192,55 +212,68 @@ export const CaseActionsPanel: React.FC<{
         </div>
       )}
 
-      {/* 2-col: Record Bank Event + OCR Upload */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1rem' }}>
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-          <h4 className="card-title" style={{ margin: 0 }}>Record Bank Event</h4>
-          <p className="card-sub" style={{ margin: 0 }}>Updates case status and appends to history. Document ref required.</p>
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-            <select className="m-select" value={evType} onChange={(e) => setEvType(e.target.value as any)}>
-              <option value="ISSUED">Issued</option>
-              <option value="AMENDED">Amended</option>
-              <option value="CHARGES">Charges Debit</option>
-              <option value="PAYMENT">Payment</option>
-              <option value="CANCELLATION">Cancellation</option>
-            </select>
-            <input className="m-input mono" type="date" value={evDate} onChange={(e) => setEvDate(e.target.value)} />
-          </div>
-          <input className="m-input mono" placeholder="Bank advice / document ref (required)" value={evRef} onChange={(e) => setEvRef(e.target.value)} />
-          <input className="m-input" placeholder="Short note (optional)" value={evNote} onChange={(e) => setEvNote(e.target.value)} />
-          <button type="button" className="m-btn m-btn-primary m-btn-sm" style={{ alignSelf: 'flex-start' }} disabled={busy || !evRef.trim()} onClick={runBankEvent}>
-            <Checkmark size={13} /> Save Bank Event
-          </button>
-        </div>
-
-        <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
-          <h4 className="card-title" style={{ margin: 0 }}>Auto-Read Document (OCR)</h4>
-          <p className="card-sub" style={{ margin: 0 }}>Upload PDF / PNG / JPG — extracts fields with confidence scores &amp; indexes for Ask AI.</p>
-          <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(e) => setOcrFile(e.target.files?.[0] || null)} />
-          <button type="button" className="m-btn m-btn-soft m-btn-sm" style={{ alignSelf: 'flex-start' }} disabled={busy || !ocrFile} onClick={runOcr}>
-            <Document size={13} /> {busy ? 'Reading…' : 'Scan & Extract'}
-          </button>
-          {ocrResult && (
-            <div style={{ background: 'var(--m-surface-muted)', borderRadius: 8, padding: '0.6rem 0.75rem', fontSize: 12 }}>
-              <div><strong>Type:</strong> {ocrResult.doc_type} · <strong>Review:</strong> {ocrResult.review_status}</div>
-              {ocrResult.low_confidence_fields?.length > 0 && (
-                <div style={{ color: 'var(--m-rose)', marginTop: 2 }}>Low confidence: {ocrResult.low_confidence_fields.join(', ')}</div>
-              )}
-              {ocrResult.extracted_text_preview && (
-                <div style={{ color: 'var(--m-muted)', marginTop: 4 }}>{ocrResult.extracted_text_preview}</div>
-              )}
-              <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
-                <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => verifyDoc(ocrResult.sha256?.slice(0, 12) || String(inst.id), 'verify')}>Verify</button>
-                <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => verifyDoc(ocrResult.sha256?.slice(0, 12) || String(inst.id), 'reject')}>Reject</button>
-              </div>
+      {/* 2-col: Record Bank Event + OCR Upload (hidden in READ_ONLY / VIEWER mode) */}
+      {!isViewer && (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(300px, 1fr))', gap: '1rem' }}>
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+            <h4 className="card-title" style={{ margin: 0 }}>Record Bank Event</h4>
+            <p className="card-sub" style={{ margin: 0 }}>Links a real uploaded proof document and appends to history.</p>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              <select className="m-select" value={evType} onChange={(e) => setEvType(e.target.value as any)}>
+                {tpl.bankEvents.map((ev) => (
+                  <option key={ev} value={ev}>{EVENT_LABELS[ev] || ev}</option>
+                ))}
+              </select>
+              <input className="m-input mono" type="date" value={evDate} onChange={(e) => setEvDate(e.target.value)} />
             </div>
-          )}
-        </div>
-      </div>
+            {uploadedDocs.length > 0 ? (
+              <select className="m-select mono" value={evDocId} onChange={(e) => setEvDocId(e.target.value)}>
+                <option value="">Select uploaded document…</option>
+                {uploadedDocs.map((d: any) => (
+                  <option key={d.id} value={d.id}>
+                    {d.doc_type} · {d.file_name || d.id}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <div style={{ fontSize: 12, color: 'var(--m-muted)', background: 'var(--m-surface-muted)', padding: '0.55rem 0.7rem', borderRadius: 8 }}>
+                No uploaded proof documents yet. Upload the matching advice in <strong>Documents</strong> first, then select it here.
+              </div>
+            )}
+            <input className="m-input" placeholder="Short note (optional)" value={evNote} onChange={(e) => setEvNote(e.target.value)} />
+            <button type="button" className="m-btn m-btn-primary m-btn-sm" style={{ alignSelf: 'flex-start' }} disabled={busy || !evDocId.trim()} onClick={runBankEvent}>
+              <Checkmark size={13} /> Save Bank Event
+            </button>
+          </div>
 
-      {/* Original BG Custody */}
-      {isBg && (
+          <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
+            <h4 className="card-title" style={{ margin: 0 }}>Auto-Read Document (OCR)</h4>
+            <p className="card-sub" style={{ margin: 0 }}>Upload PDF / PNG / JPG — extracts fields with confidence scores &amp; indexes for Ask AI.</p>
+            <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(e) => setOcrFile(e.target.files?.[0] || null)} />
+            <button type="button" className="m-btn m-btn-soft m-btn-sm" style={{ alignSelf: 'flex-start' }} disabled={busy || !ocrFile} onClick={runOcr}>
+              <Document size={13} /> {busy ? 'Reading…' : 'Scan & Extract'}
+            </button>
+            {ocrResult && (
+              <div style={{ background: 'var(--m-surface-muted)', borderRadius: 8, padding: '0.6rem 0.75rem', fontSize: 12 }}>
+                <div><strong>Type:</strong> {ocrResult.doc_type} · <strong>Review:</strong> {ocrResult.review_status}</div>
+                {ocrResult.low_confidence_fields?.length > 0 && (
+                  <div style={{ color: 'var(--m-rose)', marginTop: 2 }}>Low confidence: {ocrResult.low_confidence_fields.join(', ')}</div>
+                )}
+                {ocrResult.extracted_text_preview && (
+                  <div style={{ color: 'var(--m-muted)', marginTop: 4 }}>{ocrResult.extracted_text_preview}</div>
+                )}
+                <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                  <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => verifyDoc(ocrResult.sha256?.slice(0, 12) || String(inst.id), 'verify')}>Verify</button>
+                  <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => verifyDoc(ocrResult.sha256?.slice(0, 12) || String(inst.id), 'reject')}>Reject</button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Original BG Custody (template-controlled: hidden for LCs and Closed cases) */}
+      {tpl.showCustody && !isViewer && (
         <div className="card" style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <strong style={{ fontSize: 13 }}>Original BG Custody:</strong>
           <select className="m-select" style={{ width: 170 }} value={holder} onChange={(e) => setHolder(e.target.value)}>
