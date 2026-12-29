@@ -272,9 +272,37 @@ export class ReconController {
   @Get('recon/tieout')
   async getPeriodTieout(@Headers('x-dev-user') email?: string) {
     await this.data.getUser(email);
+    const asOf = await this.data.getAsOfDate();
+    const period = asOf.slice(0, 7);
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
-      return { rows: snap.period_tieouts || [] };
+      if (Array.isArray(snap.period_tieouts) && snap.period_tieouts.length > 0) {
+        return { rows: snap.period_tieouts };
+      }
+      const byBank: Record<string, { period: string; bank_short: string; instrument_count: number; trm_total_inr: number; fi_total_inr: number; bank_total_inr: number }> = {};
+      for (const inst of snap.instruments || []) {
+        if (inst.status === 'CLOSED' || inst.direction === 'RECEIVED') continue;
+        const code = String(inst.bank_short || '').toUpperCase();
+        if (!code) continue;
+        if (!byBank[code]) {
+          byBank[code] = { period, bank_short: code, instrument_count: 0, trm_total_inr: 0, fi_total_inr: 0, bank_total_inr: 0 };
+        }
+        const amt = Number(inst.amount_inr || 0);
+        byBank[code].instrument_count += 1;
+        byBank[code].trm_total_inr += amt;
+        byBank[code].fi_total_inr += amt;
+      }
+      for (const st of (snap.statement_rows || snap.bank_statements || []) as any[]) {
+        const code = String(st.bank_short || st.bank || '').toUpperCase();
+        if (byBank[code]) {
+          byBank[code].bank_total_inr += Number(st.limit_used_inr || 0);
+        }
+      }
+      const rows = Object.values(byBank).map((r) => {
+        const diff = r.bank_total_inr > 0 ? r.trm_total_inr - r.bank_total_inr : 0;
+        return { ...r, diff_inr: diff, status: Math.abs(diff) <= 1 ? 'RECONCILED' : 'BREAK' };
+      });
+      return { rows };
     }
     return { rows: [] };
   }

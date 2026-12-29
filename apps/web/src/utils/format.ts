@@ -4,14 +4,18 @@
 
 export function formatInrShort(val?: number | null): string {
   const v = Number(val || 0);
-  if (Math.abs(v) >= 1e7) {
-    return `₹${(v / 1e7).toFixed(2)} cr`;
+  const sign = v < 0 ? '-' : '';
+  const abs = Math.abs(v);
+  if (abs >= 1e7) {
+    return `${sign}₹${(abs / 1e7).toFixed(2)} cr`;
   }
-  return `₹${(v / 1e5).toFixed(2)} L`;
+  return `${sign}₹${(abs / 1e5).toFixed(2)} L`;
 }
 
 export function formatInrExact(val?: number | null): string {
-  return `₹${Number(val || 0).toLocaleString('en-IN', {
+  const v = Number(val || 0);
+  const sign = v < 0 ? '-' : '';
+  return `${sign}₹${Math.abs(v).toLocaleString('en-IN', {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   })}`;

@@ -16,6 +16,9 @@ const BREAK_LABELS: Record<string, string> = {
   MARGIN_DIFF: 'Margin difference',
   DUPLICATE_DEBIT: 'Duplicate bank debit',
   UNPOSTED_FLOW: 'Unposted SAP flow',
+  FLOW_NOT_POSTED: 'SAP flow not posted to FI',
+  CHARGE_AFTER_CANCEL: 'Charge billed after cancellation',
+  BENEFICIARY_MISMATCH: 'Beneficiary mismatch',
 };
 
 function labelBreak(type?: string): string {
@@ -25,6 +28,7 @@ function labelBreak(type?: string): string {
 
 export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
   const navigate = useNavigate();
+  const isApprover = ['APPROVER', 'TREASURY_HEAD', 'CFO', 'ADMIN'].includes(user.role);
   const [sub, setSub] = useState<'tieout' | 'breaks' | 'money' | 'statements' | 'signoff'>('breaks');
   const [rows, setRows] = useState<any[]>([]);
   const [moneyBreaks, setMoneyBreaks] = useState<any[]>([]);
@@ -94,6 +98,8 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
           <button
             type="button"
             className="m-btn m-btn-primary"
+            disabled={!isApprover}
+            title={!isApprover ? 'Approver role required to sign off a period' : undefined}
             onClick={() => apiFetch('/recon/signoffs', user.email, { method: 'POST', body: JSON.stringify({ period }) })
               .then(() => { setStatusMsg({ kind: 'ok', text: `Period ${period} signed off.` }); onToast(`Period ${period} signed off.`); load(); })
               .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
@@ -131,7 +137,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                 {moneyBreaks.length === 0 ? (
                   <tr><td colSpan={7} style={{ textAlign: 'center', color: 'var(--m-subtle)', padding: '1.5rem' }}>No money-chain breaks found.</td></tr>
                 ) : moneyBreaks.map((mb, idx) => (
-                  <tr key={`${mb.code}-${idx}`} className={mb.deal_no ? 'clickable' : undefined} onClick={() => mb.deal_no && navigate(`/instruments/${mb.deal_no}`)}>
+                  <tr key={`${mb.code}-${idx}`} className={mb.deal_no ? 'clickable' : undefined} onClick={() => mb.deal_no && navigate(`/cases/${mb.deal_no}`)}>
                     <td className="mono" style={{ fontWeight: 700 }}>{mb.code}</td>
                     <td>
                       <span className="pill" style={{ background: mb.severity === 'CRITICAL' ? 'var(--m-rose-soft)' : mb.severity === 'HIGH' ? 'var(--m-amber-soft, #fef3c7)' : 'var(--m-accent-soft)', color: mb.severity === 'CRITICAL' ? 'var(--m-rose)' : mb.severity === 'HIGH' ? '#b45309' : 'var(--m-accent)' }}>
@@ -237,7 +243,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                       <button
                         type="button"
                         className="m-btn m-btn-ghost m-btn-sm"
-                        onClick={() => navigate(`/instruments/${selected.instrument_id || selected.deal_no}`)}
+                        onClick={() => navigate(`/cases/${selected.instrument_id || selected.deal_no}`)}
                       >
                         Open deal <ArrowRight size={13} />
                       </button>
@@ -286,7 +292,9 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                     <button
                       type="button"
                       className="m-btn m-btn-primary m-btn-sm"
-                      onClick={() => apiFetch(`/recon/breaks/${selected.id}/accept`, user.email, { method: 'POST', body: JSON.stringify({ reason: note || 'Accepted by Finance' }) })
+                      disabled={!isApprover}
+                      title={!isApprover ? 'Approver role required to accept breaks' : undefined}
+                      onClick={() => apiFetch(`/recon/breaks/${selected.id}/accept`, user.email, { method: 'POST', body: JSON.stringify({ reason: note || 'Accepted by Approver' }) })
                         .then(() => { setNote(''); setStatusMsg({ kind: 'ok', text: 'Break accepted.' }); onToast('Break accepted.'); load(); })
                         .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
                     >

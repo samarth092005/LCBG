@@ -12,17 +12,20 @@ const barBg = (pct: number) =>
   pct >= 90 ? 'var(--m-rose-soft, rgba(220,38,38,0.12))' : pct >= 75 ? 'rgba(217,119,6,0.12)' : 'var(--m-emerald-soft, rgba(5,150,105,0.12))';
 
 export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) => void }> = ({ user, onNavigate }) => {
+  const isApprover = ['APPROVER', 'TREASURY_HEAD', 'CFO', 'ADMIN'].includes(user.role);
   const [sub, setSub] = useState<'util' | 'whatif'>('util');
   const [limits, setLimits] = useState<any[]>([]);
   const [banks, setBanks] = useState<any[]>([]);
+  const [bankStats, setBankStats] = useState<Record<string, any>>({});
   const [instruments, setInstruments] = useState<any[]>([]);
   const [reqBank, setReqBank] = useState('ICICI');
   const [reqType, setReqType] = useState<'BG' | 'LC'>('BG');
-  const [reqAmt, setReqAmt] = useState(60000000);
+  const [reqAmtCr, setReqAmtCr] = useState(6);
   const [result, setResult] = useState<any>(null);
+  const [showEditor, setShowEditor] = useState(false);
   const [limBank, setLimBank] = useState('HDFC');
   const [limType, setLimType] = useState<'TOTAL' | 'BG' | 'LC'>('TOTAL');
-  const [limAmt, setLimAmt] = useState('');
+  const [limAmtCr, setLimAmtCr] = useState('');
   const [limMsg, setLimMsg] = useState('');
 
   const reload = () => {
@@ -30,6 +33,7 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
       .then((d) => {
         setLimits(d.limits || []);
         setBanks(d.banks || []);
+        setBankStats(d.bank_stats || {});
       })
       .catch(() => {});
     apiFetch('/instruments', user.email)
@@ -39,9 +43,24 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
 
   useEffect(() => { reload(); }, [user.email]);
 
+  // Pre-fill existing limit when bank/bucket changes
+  useEffect(() => {
+    const existing = limits.find((l) => String(l.bank_short || '').toUpperCase() === limBank && l.limit_type === limType);
+    if (existing?.sanctioned_inr) {
+      setLimAmtCr(String(Math.round((Number(existing.sanctioned_inr) / 1e7) * 100) / 100));
+    } else {
+      setLimAmtCr('');
+    }
+  }, [limBank, limType, limits]);
+
   const saveLimit = async () => {
     setLimMsg('');
-    const bankObj = banks.find((b) => b.short_code === limBank);
+    const bankObj = banks.find((b) => String(b.short_code || '').toUpperCase() === limBank);
+    const inr = Math.round(Number(limAmtCr || 0) * 1e7);
+    if (!inr || inr <= 0) {
+      setLimMsg('Enter a valid amount in Crores (> 0).');
+      return;
+    }
     try {
       await apiFetch('/facility-limits', user.email, {
         method: 'POST',
@@ -49,11 +68,11 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
           bank_id: bankObj?.id,
           bank_short: limBank,
           limit_type: limType,
-          sanctioned_inr: Number(limAmt || 0),
+          sanctioned_inr: inr,
         }),
       });
-      setLimMsg(`Saved ${limBank} ${limType} limit: ${formatInrShort(Number(limAmt || 0))}.`);
-      setLimAmt('');
+      setLimMsg(`Saved ${limBank} ${limType} limit: ${formatInrShort(inr)}.`);
+      setShowEditor(false);
       reload();
     } catch (e: unknown) {
       setLimMsg(e instanceof Error ? e.message : 'Failed to save limit');
@@ -69,25 +88,41 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
 
     const tight = limits.filter((l) => l.limit_type !== 'TOTAL' && Number(l.utilisation_pct || 0) >= 90);
 
-    const openInsts = instruments.filter((i) => i.status !== 'CLOSED' && i.direction !== 'RECEIVED');
-    const marginFd = openInsts.reduce((s, i) => s + Number(i.required_margin_inr || 0), 0);
-    const commPaid = instruments.reduce((s, i) => s + Number(i.commission_paid_inr || i.charges_paid_inr || 0), 0);
-    const wastedComm = instruments.reduce((s, i) => s + Number(i.commission_wasted_to_date || 0), 0);
-
     const byBank: Record<string, any> = {};
     for (const l of limits) {
-      const code = l.bank_short;
-      if (!byBank[code]) byBank[code] = { bank: code, BG: null, LC: null, TOTAL: null, margin: 0, comm: 0, openCount: 0, overdueCount: 0 };
+      const code = String(l.bank_short || '').toUpperCase();
+      if (!byBank[code]) byBank[code] = { bank: code, BG: null, LC: null, TOTAL: null, margin: 0, comm: 0, wasted: 0, openCount: 0, overdueCount: 0 };
       byBank[code][l.limit_type] = l;
     }
-    for (const i of openInsts) {
-      const code = i.bank_short;
-      if (!byBank[code]) continue;
-      byBank[code].margin += Number(i.required_margin_inr || 0);
-      byBank[code].comm += Number(i.commission_paid_inr || i.charges_paid_inr || 0);
-      byBank[code].openCount += 1;
-      if (i.status === 'OVERDUE_FOR_CLOSURE' || i.status === 'READY_TO_CLOSE') byBank[code].overdueCount += 1;
+
+    // Prefer backend-computed bank_stats (single source of truth), fallback to instruments list
+    const hasStats = Object.keys(bankStats).length > 0;
+    if (hasStats) {
+      for (const [code, st] of Object.entries(bankStats)) {
+        if (!byBank[code]) continue;
+        byBank[code].openCount = Number(st.open_count || 0);
+        byBank[code].overdueCount = Number(st.overdue_count || 0);
+        byBank[code].margin = Number(st.margin_fd_inr || 0);
+        byBank[code].comm = Number(st.charges_paid_inr || 0);
+        byBank[code].wasted = Number(st.wasted_commission_inr || 0);
+      }
+    } else {
+      const openInsts = instruments.filter((i) => i.status !== 'CLOSED' && String(i.direction || '').toUpperCase() !== 'RECEIVED');
+      for (const i of openInsts) {
+        const code = String(i.bank_short || '').toUpperCase();
+        if (!byBank[code]) continue;
+        byBank[code].margin += Number(i.required_margin_inr || 0);
+        byBank[code].comm += Number(i.commission_paid_inr || i.charges_paid_inr || i.commission_to_date || 0);
+        byBank[code].wasted += Number(i.commission_wasted_to_date || 0);
+        byBank[code].openCount += 1;
+        if (i.status === 'OVERDUE_FOR_CLOSURE' || i.status === 'READY_TO_CLOSE') byBank[code].overdueCount += 1;
+      }
     }
+
+    const bankRows = Object.values(byBank);
+    const marginFd = bankRows.reduce((s, r) => s + Number(r.margin || 0), 0);
+    const commPaid = bankRows.reduce((s, r) => s + Number(r.comm || 0), 0);
+    const wastedComm = bankRows.reduce((s, r) => s + Number(r.wasted || 0), 0);
 
     return {
       sanctioned,
@@ -98,15 +133,15 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
       marginFd,
       commPaid,
       wastedComm,
-      bankRows: Object.values(byBank),
+      bankRows,
     };
-  }, [limits, instruments]);
+  }, [limits, bankStats, instruments]);
 
   const runCheck = () => {
-    const bankId = banks.find((b) => b.short_code === reqBank)?.id || 3;
+    const bankId = banks.find((b) => String(b.short_code || '').toUpperCase() === reqBank)?.id || 3;
     apiFetch('/limits/what-if', user.email, {
       method: 'POST',
-      body: JSON.stringify({ bankId, type: reqType, amountInr: reqAmt }),
+      body: JSON.stringify({ bankId, type: reqType, amountInr: Math.round(Number(reqAmtCr || 0) * 1e7) }),
     }).then(setResult);
   };
 
@@ -170,48 +205,62 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
               <strong>{summary.tight.map((t) => `${t.bank_short} ${t.limit_type}`).join(', ')}</strong> {summary.tight.length === 1 ? 'is' : 'are'} above 90% utilisation. Closing overdue BGs frees limit and margin FD.
             </span>
           </div>
-          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => onNavigate('/portfolio?tab=closure&view=overdue')}>
+          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => onNavigate('/register?status=OVERDUE_FOR_CLOSURE')}>
             Review overdue closures <ArrowRight size={14} />
           </button>
         </div>
       )}
 
-      <div className="subtabs">
-        <button type="button" className={`subtab ${sub === 'util' ? 'active' : ''}`} onClick={() => setSub('util')}>
-          Banks &amp; Charges ({summary.bankRows.length})
-        </button>
-        <button type="button" className={`subtab ${sub === 'whatif' ? 'active' : ''}`} onClick={() => setSub('whatif')}>
-          What-If Simulator
-        </button>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: '0.75rem' }}>
+        <div className="subtabs" style={{ marginBottom: 0 }}>
+          <button type="button" className={`subtab ${sub === 'util' ? 'active' : ''}`} onClick={() => setSub('util')}>
+            Banks &amp; Charges ({summary.bankRows.length})
+          </button>
+          <button type="button" className={`subtab ${sub === 'whatif' ? 'active' : ''}`} onClick={() => setSub('whatif')}>
+            What-If Simulator
+          </button>
+        </div>
+        {isApprover && (
+          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setShowEditor((v) => !v)}>
+            {showEditor ? 'Close editor' : 'Edit Limit'}
+          </button>
+        )}
       </div>
 
-      {/* Inline Facility Limit Editor */}
-      <div className="card" style={{ marginBottom: '1rem', padding: '0.85rem 1rem' }}>
-        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
-          <div>
-            <label className="m-label">Bank</label>
-            <select className="m-select" style={{ width: 120 }} value={limBank} onChange={(e) => setLimBank(e.target.value)}>
-              {['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => <option key={b}>{b}</option>)}
-            </select>
-          </div>
-          <div>
-            <label className="m-label">Bucket</label>
-            <select className="m-select" style={{ width: 110 }} value={limType} onChange={(e) => setLimType(e.target.value as 'TOTAL' | 'BG' | 'LC')}>
-              <option value="TOTAL">TOTAL</option>
-              <option value="BG">BG</option>
-              <option value="LC">LC</option>
-            </select>
-          </div>
-          <div>
-            <label className="m-label">Sanctioned Limit (INR)</label>
-            <input className="m-input mono" type="number" placeholder="e.g. 500000000" value={limAmt} onChange={(e) => setLimAmt(e.target.value)} style={{ width: 180 }} />
-          </div>
-          <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={!limAmt} onClick={saveLimit}>
-            Save Facility Limit
-          </button>
-          {limMsg && <span style={{ fontSize: 12.5, color: 'var(--m-muted)' }}>{limMsg}</span>}
+      {limMsg && (
+        <div className="card" style={{ marginBottom: '0.85rem', padding: '0.6rem 0.9rem', fontSize: 12.5, color: 'var(--m-muted)' }}>
+          {limMsg}
         </div>
-      </div>
+      )}
+
+      {/* Collapsible Facility Limit Editor (APPROVER only, ₹ Crores input) */}
+      {isApprover && showEditor && (
+        <div className="card" style={{ marginBottom: '1rem', padding: '0.85rem 1rem' }}>
+          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'flex-end' }}>
+            <div>
+              <label className="m-label">Bank</label>
+              <select className="m-select" style={{ width: 120 }} value={limBank} onChange={(e) => setLimBank(e.target.value)}>
+                {['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => <option key={b}>{b}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="m-label">Bucket</label>
+              <select className="m-select" style={{ width: 110 }} value={limType} onChange={(e) => setLimType(e.target.value as 'TOTAL' | 'BG' | 'LC')}>
+                <option value="TOTAL">TOTAL</option>
+                <option value="BG">BG</option>
+                <option value="LC">LC</option>
+              </select>
+            </div>
+            <div>
+              <label className="m-label">Sanctioned Limit (₹ Crores)</label>
+              <input className="m-input mono" type="number" step="0.5" placeholder="e.g. 50" value={limAmtCr} onChange={(e) => setLimAmtCr(e.target.value)} style={{ width: 160 }} />
+            </div>
+            <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={!limAmtCr} onClick={saveLimit}>
+              Save {limAmtCr ? formatInrShort(Number(limAmtCr) * 1e7) : 'Limit'}
+            </button>
+          </div>
+        </div>
+      )}
 
       {sub === 'whatif' ? (
         <div className="card">
@@ -231,8 +280,8 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
               </select>
             </div>
             <div>
-              <label className="m-label">Amount (INR)</label>
-              <input className="m-input mono" type="number" value={reqAmt} onChange={(e) => setReqAmt(Number(e.target.value))} />
+              <label className="m-label">Amount (₹ Crores)</label>
+              <input className="m-input mono" type="number" step="0.5" value={reqAmtCr} onChange={(e) => setReqAmtCr(Number(e.target.value))} style={{ width: 140 }} />
             </div>
             <button type="button" className="m-btn m-btn-primary" onClick={runCheck}>Run check</button>
           </div>
@@ -245,7 +294,7 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
                   {result.suggestions.map((s: any, idx: number) => (
                     <div key={idx} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 12.5 }}>
                       <span>{s.kind === 'CLOSE_OVERDUE' ? `Close ${s.instruments.length} overdue/ready instruments at ${reqBank} → frees ${formatInrShort(s.freesInr)}` : `Switch to ${s.bank} (${formatInrShort(s.headroomInr)} free)`}</span>
-                      {s.kind === 'CLOSE_OVERDUE' && <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => onNavigate('/portfolio?tab=closure&view=overdue')}>Open closure list</button>}
+                      {s.kind === 'CLOSE_OVERDUE' && <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => onNavigate('/register?status=OVERDUE_FOR_CLOSURE')}>Open closure list</button>}
                     </div>
                   ))}
                 </div>
@@ -281,8 +330,8 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
                   <div style={{ height: 8, borderRadius: 999, background: barBg(bg.utilisation_pct), overflow: 'hidden' }}>
                     <div style={{ height: '100%', width: `${Math.min(100, bg.utilisation_pct)}%`, background: barColor(bg.utilisation_pct), borderRadius: 999 }} />
                   </div>
-                  <div style={{ fontSize: 11, color: 'var(--m-muted)', marginTop: 4 }}>
-                    {formatInrShort(bg.used_inr)} used · {formatInrShort(bg.headroom_inr)} free
+                  <div style={{ fontSize: 11, color: Number(bg.headroom_inr) <= 0 ? '#dc2626' : 'var(--m-muted)', marginTop: 4 }}>
+                    {formatInrShort(bg.used_inr)} used · {Number(bg.headroom_inr) <= 0 ? 'Exhausted' : `${formatInrShort(bg.headroom_inr)} free`}
                   </div>
                 </div>
 
@@ -308,7 +357,7 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
                     type="button"
                     className="m-btn m-btn-ghost m-btn-sm"
                     style={{ marginTop: 6, padding: '2px 8px', fontSize: 11.5 }}
-                    onClick={() => onNavigate(`/portfolio?bank=${row.bank}`)}
+                    onClick={() => onNavigate(`/register?bank=${row.bank}`)}
                   >
                     View deals <ArrowRight size={12} />
                   </button>

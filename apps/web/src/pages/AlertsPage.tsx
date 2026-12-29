@@ -13,6 +13,8 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
   const [group, setGroup] = useState<'all' | 'overdue' | 'week' | 'decisions' | 'data'>('all');
   const [sev, setSev] = useState('ALL');
   const [scope, setScope] = useState<'ALL' | 'INSTRUMENT' | 'BANK'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'OPEN' | 'ALL'>('OPEN');
+  const [q, setQ] = useState('');
   const [selected, setSelected] = useState<any>(null);
   const [decision, setDecision] = useState('RELEASE');
   const [note, setNote] = useState('');
@@ -24,10 +26,15 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
   };
   useEffect(() => { load(); }, [user.email]);
 
-  const bySev = sev === 'ALL' ? rows : rows.filter((a) => a.severity === sev);
+  const byStatus = statusFilter === 'ALL' ? rows : rows.filter((a) => a.status === 'OPEN');
+  const bySev = sev === 'ALL' ? byStatus : byStatus.filter((a) => a.severity === sev);
   const isBankAlert = (a: any) => !a.deal_no || ['A10', 'A23', 'A24'].includes(a.rule_id);
   const byScope = scope === 'ALL' ? bySev : scope === 'BANK' ? bySev.filter(isBankAlert) : bySev.filter((a) => !isBankAlert(a));
   const shown = byScope.filter((a) => {
+    if (q.trim()) {
+      const ql = q.trim().toLowerCase();
+      if (!`${a.title || ''} ${a.rule_id || ''} ${a.deal_no || ''} ${a.recommended_action || ''}`.toLowerCase().includes(ql)) return false;
+    }
     if (group === 'all') return true;
     const t = `${a.title || ''} ${a.rule_id || ''}`.toLowerCase();
     if (group === 'overdue') return t.includes('overdue') || ['A5', 'A18', 'A19', 'A20'].includes(a.rule_id);
@@ -53,38 +60,50 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
       {/* Single clean tab row (zero nested tabs) */}
       <div className="subtabs">
         <button type="button" className={`subtab ${tab === 'alerts' ? 'active' : ''}`} onClick={() => setTab('alerts')}>
-          Alerts ({rows.length})
+          Alerts ({rows.filter((a) => a.status === 'OPEN').length})
         </button>
         <button type="button" className={`subtab ${tab === 'blockers' ? 'active' : ''}`} onClick={() => setTab('blockers')}>
           Blockers ({openBlockers.length})
         </button>
-        <button type="button" className={`subtab ${tab === 'timers' ? 'active' : ''}`} onClick={() => setTab('timers')}>
-          Deadlines ({timers.length})
-        </button>
+        {timers.length > 0 && (
+          <button type="button" className={`subtab ${tab === 'timers' ? 'active' : ''}`} onClick={() => setTab('timers')}>
+            Deadlines ({timers.length})
+          </button>
+        )}
       </div>
 
       {tab === 'alerts' && (
         <>
-          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
-            <div className="chips" style={{ marginBottom: 0 }}>
-              {([
-                ['all', 'All'],
-                ['overdue', 'Overdue'],
-                ['week', 'Due soon'],
-                ['decisions', 'CFO Decisions'],
-                ['data', 'Data issues'],
-              ] as const).map(([k, lbl]) => (
-                <button key={k} type="button" className={`chip ${group === k ? 'active' : ''}`} onClick={() => setGroup(k)}>{lbl}</button>
-              ))}
-            </div>
-            <div className="chips" style={{ marginBottom: 0 }}>
-              {['ALL', 'CRITICAL', 'HIGH', 'MEDIUM'].map((s) => (
-                <button key={s} type="button" className={`chip ${sev === s ? 'active' : ''}`} onClick={() => setSev(s)}>{s}</button>
-              ))}
-              {([['ALL', 'All'], ['INSTRUMENT', 'Deals'], ['BANK', 'Banks']] as const).map(([k, lbl]) => (
-                <button key={k} type="button" className={`chip ${scope === k ? 'active' : ''}`} onClick={() => setScope(k)}>{lbl}</button>
-              ))}
-            </div>
+          <div className="card" style={{ padding: '0.7rem 0.9rem', marginBottom: '0.75rem', display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+            <input
+              className="m-input"
+              placeholder="Search deal, rule, or alert…"
+              value={q}
+              onChange={(e) => setQ(e.target.value)}
+              style={{ flex: 1, minWidth: 180 }}
+            />
+            <select className="m-select" value={group} onChange={(e) => setGroup(e.target.value as any)} style={{ width: 'auto' }}>
+              <option value="all">All groups</option>
+              <option value="overdue">Overdue</option>
+              <option value="week">Due soon</option>
+              <option value="decisions">Approver Decisions</option>
+              <option value="data">Data issues</option>
+            </select>
+            <select className="m-select" value={sev} onChange={(e) => setSev(e.target.value)} style={{ width: 'auto' }}>
+              <option value="ALL">All severities</option>
+              <option value="CRITICAL">Critical</option>
+              <option value="HIGH">High</option>
+              <option value="MEDIUM">Medium</option>
+            </select>
+            <select className="m-select" value={scope} onChange={(e) => setScope(e.target.value as any)} style={{ width: 'auto' }}>
+              <option value="ALL">All scopes</option>
+              <option value="INSTRUMENT">Deals</option>
+              <option value="BANK">Banks</option>
+            </select>
+            <select className="m-select" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value as any)} style={{ width: 'auto' }}>
+              <option value="OPEN">Open only</option>
+              <option value="ALL">Include closed</option>
+            </select>
           </div>
 
           <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
@@ -102,7 +121,17 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                           {a.severity}
                         </span>
                       </td>
-                      <td style={{ fontWeight: 500 }}>{a.title}</td>
+                      <td style={{ fontWeight: 500 }}>
+                        {a.deal_no ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate(`/cases/${a.deal_no}`)}
+                            style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer', textDecoration: 'underline', textDecorationColor: 'var(--m-border)' }}
+                          >
+                            {a.title}
+                          </button>
+                        ) : a.title}
+                      </td>
                       <td style={{ fontSize: 12, color: 'var(--m-muted)' }}>{a.recommended_action}</td>
                       <td className="mono" style={{ fontSize: 11.5 }}>{a.status}</td>
                       <td style={{ textAlign: 'right' }}>
@@ -133,7 +162,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                     <td className="mono" style={{ fontSize: 11.5 }}>{b.whose_move}</td>
                     <td><span className="pill" style={{ background: b.severity === 'CRITICAL' ? 'var(--m-rose-soft)' : 'var(--m-amber-soft, #fef3c7)', color: b.severity === 'CRITICAL' ? 'var(--m-rose)' : '#b45309' }}>{b.severity}</span></td>
                     <td style={{ textAlign: 'right', display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-                      <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate(`/instruments/${b.deal_no}`)}>
+                      <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate(`/cases/${b.deal_no}`)}>
                         Open <ArrowRight size={12} />
                       </button>
                       <button

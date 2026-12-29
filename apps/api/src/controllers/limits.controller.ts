@@ -56,7 +56,21 @@ export class LimitsController {
     const asOf = await this.data.getAsOfDate();
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
-      return { asOf, banks: snap.banks || [], limits: snap.bank_limits || [] };
+      const stats: Record<string, { open_count: number; overdue_count: number; margin_fd_inr: number; charges_paid_inr: number; wasted_commission_inr: number }> = {};
+      for (const inst of snap.instruments || []) {
+        if (inst.status === 'CLOSED' || String(inst.direction || '').toUpperCase() === 'RECEIVED') continue;
+        const code = String(inst.bank_short || '').toUpperCase();
+        if (!code) continue;
+        if (!stats[code]) {
+          stats[code] = { open_count: 0, overdue_count: 0, margin_fd_inr: 0, charges_paid_inr: 0, wasted_commission_inr: 0 };
+        }
+        stats[code].open_count += 1;
+        if (inst.status === 'OVERDUE_FOR_CLOSURE' || inst.status === 'READY_TO_CLOSE') stats[code].overdue_count += 1;
+        stats[code].margin_fd_inr += Number(inst.required_margin_inr || 0);
+        stats[code].charges_paid_inr += Number(inst.commission_paid_inr || inst.charges_paid_inr || inst.commission_to_date || 0);
+        stats[code].wasted_commission_inr += Number(inst.commission_wasted_to_date || 0);
+      }
+      return { asOf, banks: snap.banks || [], limits: snap.bank_limits || [], bank_stats: stats };
     }
     const banks = await this.data.prisma.bank.findMany({ orderBy: { id: 'asc' } });
     const latestSnap = await this.data.prisma.limitSnapshot.findFirst({ orderBy: { asOf: 'desc' } });
