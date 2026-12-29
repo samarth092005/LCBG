@@ -690,35 +690,105 @@ export const InstrumentDetailPage: React.FC<{
         </>
       )}
 
-      {/* Upload Modal */}
-      {uploadDocType && (
-        <div className="modal-center" onClick={() => setUploadDocType(null)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 0.5rem 0' }}>Upload {uploadDocType}</h3>
-            <input type="file" onChange={(e) => setUploadFile(e.target.files?.[0] || null)} />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-              <button type="button" className="m-btn m-btn-ghost" onClick={() => setUploadDocType(null)}>Cancel</button>
-              <button
-                type="button"
-                className="m-btn m-btn-primary"
-                disabled={!uploadFile}
-                onClick={() => {
-                  if (!uploadFile) return;
-                  const fd = new FormData();
-                  fd.append('file', uploadFile);
-                  fd.append('instrument_id', String(inst.id));
-                  fd.append('doc_type', uploadDocType);
-                  apiUpload('/uploads/document', user.email, fd).then(() => {
-                    setUploadDocType(null); setUploadFile(null); onToast('Document uploaded.'); load();
-                  });
+      {/* Upload Modal — clean drag & drop card */}
+      {uploadDocType && (() => {
+        const docMeta = (inst.flow?.required_documents || []).find((d: any) => d.doc_type === uploadDocType);
+        const docTitle = docMeta?.label || uploadDocType.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+        const sizeLabel = uploadFile
+          ? uploadFile.size >= 1024 * 1024
+            ? `${(uploadFile.size / (1024 * 1024)).toFixed(2)} MB`
+            : `${Math.max(1, Math.round(uploadFile.size / 1024))} KB`
+          : '';
+        return (
+          <div className="modal-center" onClick={() => { setUploadDocType(null); setUploadFile(null); }}>
+            <div className="modal-box" style={{ maxWidth: 460 }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.75rem' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>Upload {docTitle}</h3>
+                  <div className="mono" style={{ fontSize: 11.5, color: 'var(--m-muted)', marginTop: 2 }}>
+                    {inst.bank_ref_no || inst.deal_no} · PDF, PNG, JPG or XLSX (max 20 MB)
+                  </div>
+                </div>
+                <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => { setUploadDocType(null); setUploadFile(null); }}>✕</button>
+              </div>
+
+              <label
+                onDragOver={(e) => e.preventDefault()}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  const dropped = e.dataTransfer.files?.[0];
+                  if (dropped) setUploadFile(dropped);
+                }}
+                style={{
+                  display: 'flex',
+                  flexDirection: 'column',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6,
+                  padding: '1.75rem 1.25rem',
+                  borderRadius: 12,
+                  border: `1.5px dashed ${uploadFile ? 'var(--m-emerald, #059669)' : 'var(--m-border)'}`,
+                  background: uploadFile ? 'var(--m-emerald-soft, rgba(5,150,105,0.06))' : 'var(--m-surface-muted)',
+                  cursor: 'pointer',
+                  textAlign: 'center',
                 }}
               >
-                Upload
-              </button>
+                <input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.xlsx,.csv"
+                  style={{ display: 'none' }}
+                  onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                />
+                {uploadFile ? (
+                  <>
+                    <div style={{ fontWeight: 600, fontSize: 13.5, wordBreak: 'break-all' }}>{uploadFile.name}</div>
+                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>{sizeLabel} · Ready to upload</div>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-ghost m-btn-sm"
+                      style={{ marginTop: 4, fontSize: 11.5 }}
+                      onClick={(e) => { e.preventDefault(); e.stopPropagation(); setUploadFile(null); }}
+                    >
+                      Choose different file
+                    </button>
+                  </>
+                ) : (
+                  <>
+                    <div style={{ fontWeight: 600, fontSize: 13.5 }}>Click to choose a file or drag &amp; drop</div>
+                    <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Scanned bank advice, release letter, or signed PDF</div>
+                  </>
+                )}
+              </label>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1.1rem' }}>
+                <button type="button" className="m-btn m-btn-ghost" onClick={() => { setUploadDocType(null); setUploadFile(null); }}>Cancel</button>
+                <button
+                  type="button"
+                  className="m-btn m-btn-primary"
+                  disabled={!uploadFile}
+                  onClick={() => {
+                    if (!uploadFile) return;
+                    const fd = new FormData();
+                    fd.append('file', uploadFile);
+                    fd.append('instrument_id', String(inst.id));
+                    fd.append('doc_type', uploadDocType);
+                    apiUpload('/uploads/document', user.email, fd)
+                      .then(() => {
+                        setUploadDocType(null);
+                        setUploadFile(null);
+                        onToast(`${docTitle} uploaded.`);
+                        load();
+                      })
+                      .catch((e) => onToast(`Upload failed: ${e.message}`));
+                  }}
+                >
+                  Upload Document
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* CaseActionsPanel now lives cleanly inside the Actions & Events tab */}
 

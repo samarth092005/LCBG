@@ -249,7 +249,41 @@ export const CaseActionsPanel: React.FC<{
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>
             <h4 className="card-title" style={{ margin: 0 }}>Auto-Read Document (OCR)</h4>
             <p className="card-sub" style={{ margin: 0 }}>Upload PDF / PNG / JPG — extracts fields with confidence scores &amp; indexes for Ask AI.</p>
-            <input type="file" accept=".pdf,.png,.jpg,.jpeg" onChange={(e) => setOcrFile(e.target.files?.[0] || null)} />
+            <label
+              onDragOver={(e) => e.preventDefault()}
+              onDrop={(e) => {
+                e.preventDefault();
+                const dropped = e.dataTransfer.files?.[0];
+                if (dropped) setOcrFile(dropped);
+              }}
+              style={{
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                justifyContent: 'center',
+                gap: 4,
+                padding: '1.1rem 0.9rem',
+                borderRadius: 10,
+                border: `1.5px dashed ${ocrFile ? 'var(--m-emerald, #059669)' : 'var(--m-border)'}`,
+                background: ocrFile ? 'var(--m-emerald-soft, rgba(5,150,105,0.06))' : 'var(--m-surface-muted)',
+                cursor: 'pointer',
+                textAlign: 'center',
+                fontSize: 12.5,
+              }}
+            >
+              <input type="file" accept=".pdf,.png,.jpg,.jpeg" style={{ display: 'none' }} onChange={(e) => setOcrFile(e.target.files?.[0] || null)} />
+              {ocrFile ? (
+                <>
+                  <strong style={{ wordBreak: 'break-all' }}>{ocrFile.name}</strong>
+                  <span style={{ fontSize: 11, color: 'var(--m-muted)' }}>{Math.max(1, Math.round(ocrFile.size / 1024))} KB · Click to replace</span>
+                </>
+              ) : (
+                <>
+                  <strong>Click or drop PDF / PNG / JPG</strong>
+                  <span style={{ fontSize: 11, color: 'var(--m-muted)' }}>Auto-reads fields &amp; indexes for Ask AI</span>
+                </>
+              )}
+            </label>
             <button type="button" className="m-btn m-btn-soft m-btn-sm" style={{ alignSelf: 'flex-start' }} disabled={busy || !ocrFile} onClick={runOcr}>
               <Document size={13} /> {busy ? 'Reading…' : 'Scan & Extract'}
             </button>
