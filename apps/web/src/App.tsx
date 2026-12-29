@@ -75,11 +75,15 @@ export default function App() {
 
   useEffect(() => {
     if (!user) return;
-    apiFetch('/alerts', user.email)
-      .then((d) => setOpenAlerts((d.rows || []).filter((a: any) => a.status === 'OPEN').length))
-      .catch(() => {});
     apiFetch('/instruments', user.email)
       .then((d) => setCmdInsts(d.rows || []))
+      .catch(() => {});
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    apiFetch('/alerts', user.email)
+      .then((d) => setOpenAlerts((d.rows || []).filter((a: any) => a.status === 'OPEN').length))
       .catch(() => {});
   }, [user, location.pathname]);
 
@@ -110,18 +114,36 @@ export default function App() {
     { label: 'Settings', path: '/settings', Icon: Settings, active: location.pathname.startsWith('/settings') },
   ];
 
+  const fmtStatus = (s?: string) =>
+    String(s || '').replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase());
+
   const cmdItems = [
-    ...navItems.map((n) => ({ id: n.path, label: n.label, hint: 'Tab', action: () => navigate(n.path) })),
-    ...['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => ({ id: `bank-${b}`, label: `Bank: ${b}`, hint: 'Filter', action: () => navigate('/limits') })),
-    ...cmdInsts.slice(0, 60).map((i) => ({
+    ...navItems.map((n) => ({
+      id: n.path,
+      label: n.label,
+      hint: 'Page',
+      group: 'Navigation',
+      action: () => navigate(n.path),
+    })),
+    ...['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => ({
+      id: `bank-${b}`,
+      label: `${b} deals`,
+      hint: 'Filter register',
+      group: 'Banks',
+      keywords: `bank ${b}`,
+      action: () => navigate(`/register?bank=${b}`),
+    })),
+    ...cmdInsts.map((i) => ({
       id: `inst-${i.id}`,
       label: `${i.bank_ref_no || i.deal_no} · ${i.counterparty_name || ''}`,
-      hint: `${i.bank_short || ''} · ${i.status}`,
-      action: () => navigate(`/instruments/${i.id}`),
+      hint: `${i.bank_short || ''} · ${fmtStatus(i.status)}`,
+      group: 'Deals',
+      keywords: `${i.deal_no || ''} ${i.bank_ref_no || ''} ${i.bank_short || ''} ${i.counterparty_name || ''} ${i.kind || ''} ${i.status || ''}`,
+      action: () => navigate(`/cases/${i.id}`),
     })),
-    { id: 'closure', label: 'Register → Overdue Closure', hint: 'Recover stuck money', action: () => navigate('/register?status=OVERDUE_FOR_CLOSURE') },
-    { id: 'theme', label: dark ? 'Switch to Light Mode' : 'Switch to Dark Mode', hint: 'Theme', action: () => setDark((d) => !d) },
-    { id: 'logout', label: 'Sign out', hint: 'Session', action: handleLogout },
+    { id: 'closure', label: 'Register → Overdue Closure', hint: 'Recover stuck money', group: 'Actions', action: () => navigate('/register?status=OVERDUE_FOR_CLOSURE') },
+    { id: 'theme', label: dark ? 'Switch to Light Mode' : 'Switch to Dark Mode', hint: 'Theme', group: 'Actions', action: () => setDark((d) => !d) },
+    { id: 'logout', label: 'Sign out', hint: 'Session', group: 'Actions', action: handleLogout },
   ];
 
   const initials = user.name.split(' ').map((s) => s[0]).join('').slice(0, 2).toUpperCase();
