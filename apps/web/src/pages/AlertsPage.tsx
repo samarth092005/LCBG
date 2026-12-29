@@ -1,13 +1,16 @@
 import React, { useEffect, useState } from 'react';
-import { Add, ListChecked } from '@carbon/icons-react';
+import { useNavigate } from 'react-router-dom';
+import { ArrowRight } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
-import { WorkbenchPage } from './WorkbenchPage';
 
 export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
-  const [tab, setTab] = useState<'alerts' | 'timers' | 'tasks' | 'request'>('alerts');
+  const navigate = useNavigate();
+  const [tab, setTab] = useState<'alerts' | 'blockers' | 'timers'>('alerts');
   const [rows, setRows] = useState<any[]>([]);
+  const [blockers, setBlockers] = useState<any[]>([]);
   const [timers, setTimers] = useState<any[]>([]);
+  const [group, setGroup] = useState<'all' | 'overdue' | 'week' | 'decisions' | 'data'>('all');
   const [sev, setSev] = useState('ALL');
   const [scope, setScope] = useState<'ALL' | 'INSTRUMENT' | 'BANK'>('ALL');
   const [selected, setSelected] = useState<any>(null);
@@ -16,24 +19,25 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
 
   const load = () => {
     apiFetch('/alerts', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
+    apiFetch('/blockers', user.email).then((d) => setBlockers(d.rows || [])).catch(() => {});
     apiFetch('/timers', user.email).then((d) => setTimers(d.rows || [])).catch(() => {});
   };
   useEffect(() => { load(); }, [user.email]);
 
-  const [group, setGroup] = useState<'all' | 'overdue' | 'week' | 'decisions' | 'data'>('all');
   const bySev = sev === 'ALL' ? rows : rows.filter((a) => a.severity === sev);
   const isBankAlert = (a: any) => !a.deal_no || ['A10', 'A23', 'A24'].includes(a.rule_id);
   const byScope = scope === 'ALL' ? bySev : scope === 'BANK' ? bySev.filter(isBankAlert) : bySev.filter((a) => !isBankAlert(a));
   const shown = byScope.filter((a) => {
     if (group === 'all') return true;
     const t = `${a.title || ''} ${a.rule_id || ''}`.toLowerCase();
-    if (group === 'overdue') return t.includes('overdue') || a.rule_id === 'A5' || a.rule_id === 'A18' || a.rule_id === 'A19' || a.rule_id === 'A20';
-    if (group === 'week') return t.includes('expir') || a.rule_id === 'A2' || a.rule_id === 'A3' || a.rule_id === 'A9' || a.rule_id === 'A13' || a.rule_id === 'A15';
-    if (group === 'decisions') return a.severity === 'CRITICAL' || a.rule_id === 'A7' || a.rule_id === 'A10' || a.rule_id === 'A22';
-    if (group === 'data') return t.includes('data') || t.includes('verify') || a.rule_id === 'A11' || a.rule_id === 'A12';
+    if (group === 'overdue') return t.includes('overdue') || ['A5', 'A18', 'A19', 'A20'].includes(a.rule_id);
+    if (group === 'week') return t.includes('expir') || ['A2', 'A3', 'A9', 'A13', 'A15'].includes(a.rule_id);
+    if (group === 'decisions') return a.severity === 'CRITICAL' || ['A7', 'A10', 'A22'].includes(a.rule_id);
+    if (group === 'data') return t.includes('data') || t.includes('verify') || ['A11', 'A12'].includes(a.rule_id);
     return true;
   });
-  const bankCount = rows.filter(isBankAlert).length;
+
+  const openBlockers = blockers.filter((b) => b.status !== 'RESOLVED');
 
   return (
     <div>
@@ -41,32 +45,111 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
         <div>
           <h1 className="page-h1">Action Queue</h1>
           <p className="page-sub">
-            {rows.filter((a) => a.status === 'OPEN').length} open items · grouped by urgency · {timers.length} tracked deadlines
+            {rows.filter((a) => a.status === 'OPEN').length} open alerts · {openBlockers.length} blockers · {timers.length} tracked deadlines
           </p>
         </div>
-        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setTab('tasks')}>
-            <ListChecked size={15} /> Tasks &amp; Blockers
-          </button>
-          <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => setTab('request')}>
-            <Add size={15} /> Request LC / BG
-          </button>
-        </div>
       </div>
 
+      {/* Single clean tab row (zero nested tabs) */}
       <div className="subtabs">
-        <button type="button" className={`subtab ${group === 'all' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('all'); }}>All ({rows.length})</button>
-        <button type="button" className={`subtab ${group === 'overdue' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('overdue'); }}>Overdue</button>
-        <button type="button" className={`subtab ${group === 'week' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('week'); }}>Due this week</button>
-        <button type="button" className={`subtab ${group === 'decisions' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('decisions'); }}>Decisions for CFO</button>
-        <button type="button" className={`subtab ${group === 'data' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('data'); }}>Data issues</button>
-        <button type="button" className={`subtab ${tab === 'timers' ? 'active' : ''}`} onClick={() => setTab('timers')}>Deadlines ({timers.length})</button>
-        <button type="button" className={`subtab ${tab === 'tasks' ? 'active' : ''}`} onClick={() => setTab('tasks')}>Tasks &amp; Blockers</button>
-        <button type="button" className={`subtab ${tab === 'request' ? 'active' : ''}`} onClick={() => setTab('request')}>Request LC / BG</button>
+        <button type="button" className={`subtab ${tab === 'alerts' ? 'active' : ''}`} onClick={() => setTab('alerts')}>
+          Alerts ({rows.length})
+        </button>
+        <button type="button" className={`subtab ${tab === 'blockers' ? 'active' : ''}`} onClick={() => setTab('blockers')}>
+          Blockers ({openBlockers.length})
+        </button>
+        <button type="button" className={`subtab ${tab === 'timers' ? 'active' : ''}`} onClick={() => setTab('timers')}>
+          Deadlines ({timers.length})
+        </button>
       </div>
 
-      {(tab === 'tasks' || tab === 'request') && (
-        <WorkbenchPage user={user} onToast={onToast} initialTab={tab} embedded />
+      {tab === 'alerts' && (
+        <>
+          <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
+            <div className="chips" style={{ marginBottom: 0 }}>
+              {([
+                ['all', 'All'],
+                ['overdue', 'Overdue'],
+                ['week', 'Due soon'],
+                ['decisions', 'CFO Decisions'],
+                ['data', 'Data issues'],
+              ] as const).map(([k, lbl]) => (
+                <button key={k} type="button" className={`chip ${group === k ? 'active' : ''}`} onClick={() => setGroup(k)}>{lbl}</button>
+              ))}
+            </div>
+            <div className="chips" style={{ marginBottom: 0 }}>
+              {['ALL', 'CRITICAL', 'HIGH', 'MEDIUM'].map((s) => (
+                <button key={s} type="button" className={`chip ${sev === s ? 'active' : ''}`} onClick={() => setSev(s)}>{s}</button>
+              ))}
+              {([['ALL', 'All'], ['INSTRUMENT', 'Deals'], ['BANK', 'Banks']] as const).map(([k, lbl]) => (
+                <button key={k} type="button" className={`chip ${scope === k ? 'active' : ''}`} onClick={() => setScope(k)}>{lbl}</button>
+              ))}
+            </div>
+          </div>
+
+          <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+            <div className="m-table-wrap">
+              <table className="m-table">
+                <thead><tr><th>Rule</th><th>Severity</th><th>Title</th><th>Recommended action</th><th>Status</th><th /></tr></thead>
+                <tbody>
+                  {shown.length === 0 ? (
+                    <tr><td colSpan={6} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--m-muted)' }}>No alerts match this filter.</td></tr>
+                  ) : shown.map((a) => (
+                    <tr key={a.id}>
+                      <td className="mono">{a.rule_id}</td>
+                      <td>
+                        <span className="pill" style={{ background: a.severity === 'CRITICAL' ? 'var(--m-rose-soft)' : a.severity === 'HIGH' ? 'var(--m-amber-soft)' : 'var(--m-accent-soft)', color: a.severity === 'CRITICAL' ? 'var(--m-rose)' : a.severity === 'HIGH' ? '#b45309' : 'var(--m-accent)' }}>
+                          {a.severity}
+                        </span>
+                      </td>
+                      <td style={{ fontWeight: 500 }}>{a.title}</td>
+                      <td style={{ fontSize: 12, color: 'var(--m-muted)' }}>{a.recommended_action}</td>
+                      <td className="mono" style={{ fontSize: 11.5 }}>{a.status}</td>
+                      <td style={{ textAlign: 'right' }}>
+                        <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setSelected(a)}>Decide</button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      )}
+
+      {tab === 'blockers' && (
+        <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+          <div className="m-table-wrap">
+            <table className="m-table">
+              <thead><tr><th>Deal</th><th>Rule</th><th>Why blocked</th><th>Owner</th><th>Severity</th><th /></tr></thead>
+              <tbody>
+                {openBlockers.length === 0 ? (
+                  <tr><td colSpan={6} style={{ textAlign: 'center', padding: '1.5rem', color: 'var(--m-muted)' }}>No open blockers right now.</td></tr>
+                ) : openBlockers.map((b) => (
+                  <tr key={b.id}>
+                    <td className="mono" style={{ fontWeight: 600 }}>{b.deal_no}</td>
+                    <td className="mono">{b.rule_id}</td>
+                    <td>{b.why}</td>
+                    <td className="mono" style={{ fontSize: 11.5 }}>{b.whose_move}</td>
+                    <td><span className="pill" style={{ background: b.severity === 'CRITICAL' ? 'var(--m-rose-soft)' : 'var(--m-amber-soft, #fef3c7)', color: b.severity === 'CRITICAL' ? 'var(--m-rose)' : '#b45309' }}>{b.severity}</span></td>
+                    <td style={{ textAlign: 'right', display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+                      <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate(`/instruments/${b.deal_no}`)}>
+                        Open <ArrowRight size={12} />
+                      </button>
+                      <button
+                        type="button"
+                        className="m-btn m-btn-soft m-btn-sm"
+                        onClick={() => apiFetch(`/blockers/${b.id}/resolve`, user.email, { method: 'POST', body: JSON.stringify({ note: 'Resolved from Action Queue' }) }).then(() => { onToast('Blocker resolved.'); load(); }).catch((e) => onToast(e.message))}
+                      >
+                        Resolve
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
       )}
 
       {tab === 'timers' && (
@@ -91,48 +174,6 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
           </div>
         </div>
       )}
-
-      {tab === 'alerts' && (<>
-
-      <div style={{ display: 'flex', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '0.75rem' }}>
-        <div className="chips" style={{ marginBottom: 0 }}>
-          {['ALL', 'CRITICAL', 'HIGH', 'MEDIUM'].map((s) => (
-            <button key={s} type="button" className={`chip ${sev === s ? 'active' : ''}`} onClick={() => setSev(s)}>{s}</button>
-          ))}
-        </div>
-        <div className="chips" style={{ marginBottom: 0 }}>
-          {([['ALL', 'All scopes'], ['INSTRUMENT', 'Instrument'], ['BANK', 'Bank-level']] as const).map(([k, lbl]) => (
-            <button key={k} type="button" className={`chip ${scope === k ? 'active' : ''}`} onClick={() => setScope(k)}>{lbl}</button>
-          ))}
-        </div>
-      </div>
-
-      <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
-        <div className="m-table-wrap">
-          <table className="m-table">
-            <thead><tr><th>Rule</th><th>Severity</th><th>Title</th><th>Recommended action</th><th>Status</th><th /></tr></thead>
-            <tbody>
-              {shown.map((a) => (
-                <tr key={a.id}>
-                  <td className="mono">{a.rule_id}</td>
-                  <td>
-                    <span className="pill" style={{ background: a.severity === 'CRITICAL' ? 'var(--m-rose-soft)' : a.severity === 'HIGH' ? 'var(--m-amber-soft)' : 'var(--m-accent-soft)', color: a.severity === 'CRITICAL' ? 'var(--m-rose)' : a.severity === 'HIGH' ? '#b45309' : 'var(--m-accent)' }}>
-                      {a.severity}
-                    </span>
-                  </td>
-                  <td style={{ fontWeight: 500 }}>{a.title}</td>
-                  <td style={{ fontSize: 12, color: 'var(--m-muted)' }}>{a.recommended_action}</td>
-                  <td className="mono" style={{ fontSize: 11.5 }}>{a.status}</td>
-                  <td style={{ textAlign: 'right' }}>
-                    <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setSelected(a)}>Decide</button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
-      </>)}
 
       {selected && (
         <div className="modal-center" onClick={() => setSelected(null)}>
