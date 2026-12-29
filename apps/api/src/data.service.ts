@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, UnauthorizedException } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { InstrumentDto, SnapshotInstrument, SnapshotPayload, SnapshotUser } from './common/types';
@@ -111,7 +111,7 @@ export class DataService {
     const email = emailHeader?.trim();
     if (this.useSnapshot) {
       const users: SnapshotUser[] = this.getSnapshot().users || [];
-      const u = users.find((x) => x.email === email) || users.find((x) => x.role === 'CFO');
+      const u = email ? users.find((x) => x.email === email) : undefined;
       if (u) {
         return {
           id: String(u.id ?? ''),
@@ -149,13 +149,7 @@ export class DataService {
         };
       }
     }
-    return {
-      email: 'cfo@demo.local',
-      name: 'Rajesh Mehta',
-      role: 'CFO',
-      is_finance_controller: false,
-      profit_centers: [],
-    };
+    throw new UnauthorizedException('Authentication required — no default CFO fallback.');
   }
 
   async getAsOfDate(): Promise<string> {

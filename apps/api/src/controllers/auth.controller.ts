@@ -26,6 +26,7 @@ import { promisify } from 'util';
 import type { Response } from 'express';
 import { AiService } from '../ai.service';
 import { AuthService } from '../auth.service';
+import { Public } from '../common/auth.guard';
 import {
   DOC_ALLOWED_EXT,
   FINANCE_ROLES,
@@ -51,6 +52,7 @@ export class AuthController {
     private readonly auth: AuthService,
   ) {}
 
+  @Public()
   @Get('health')
   getHealth() {
     return {
@@ -60,6 +62,7 @@ export class AuthController {
     };
   }
 
+  @Public()
   @Post('auth/login')
   login(@Body() body: { email?: string; password?: string }) {
     return this.auth.login(body?.email || '', body?.password || '');

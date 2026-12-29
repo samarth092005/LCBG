@@ -300,6 +300,12 @@ export class UploadsController {
     const filename = (body?.filename || 'document.txt').trim();
     const text = body?.text || '';
     const sha256 = crypto.createHash('sha256').update(text, 'utf-8').digest('hex');
+    const isSimulatedDeal = this.data.useSnapshot;
+    const aiGate = this.ai.assertAiAllowedForDeal(isSimulatedDeal, 'extract_and_check_doc', user.email);
+    if (!aiGate.allowed) {
+      await this.data.logEvent(user, 'AI_DATA_BLOCKED', 'document', filename, null, { reason: aiGate.reason, sha256 });
+      return { ok: false, blocked_by_guard: true, reason: aiGate.reason, sha256 };
+    }
     let lcTerms: Record<string, unknown> | null = null;
     let snapInst: any = null;
     if (body?.instrument_id && this.data.useSnapshot) {

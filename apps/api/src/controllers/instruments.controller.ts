@@ -488,6 +488,42 @@ export class InstrumentsController {
     return { instrument_id: id, required_documents: [], docs: [] };
   }
 
+  @Get('instruments/:id/deal-state')
+  async getDealState(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    const asOf = await this.data.getAsOfDate();
+    if (!this.data.useSnapshot) {
+      const dbInst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(id) } }).catch(() => null);
+      if (!dbInst) throw new NotFoundException('Instrument not found');
+      return runPythonJson(
+        'import json, sys; from datetime import date; from lcbg_engine.deal_state import build_deal_state; p=json.loads(sys.stdin.read()); print(json.dumps(build_deal_state(p["inst"], as_of=date.fromisoformat(p["as_of"]), default_source="SAP")))',
+        {
+          inst: {
+            deal_no: dbInst.dealNo,
+            bank_ref_no: dbInst.bankRefNo,
+            kind: dbInst.kind,
+            status: dbInst.status,
+            amount_inr: Number(dbInst.amountInr || 0),
+            start_date: dbInst.startDate?.toISOString().slice(0, 10) || null,
+            end_date: dbInst.endDate?.toISOString().slice(0, 10) || null,
+            claim_expiry_date: dbInst.claimExpiryDate?.toISOString().slice(0, 10) || null,
+            maturity_date: dbInst.maturityDate?.toISOString().slice(0, 10) || null,
+            docs: [],
+          },
+          as_of: asOf,
+        },
+      );
+    }
+    const snap = this.data.getSnapshot();
+    const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const blockers = (snap.blockers || []).filter((b: any) => b.deal_no === inst.deal_no && b.status !== 'RESOLVED');
+    return runPythonJson(
+      'import json, sys; from datetime import date; from lcbg_engine.deal_state import build_deal_state; p=json.loads(sys.stdin.read()); print(json.dumps(build_deal_state(p["inst"], as_of=date.fromisoformat(p["as_of"]), blockers=p["blockers"], default_source="SIMULATED")))',
+      { inst, as_of: asOf, blockers },
+    );
+  }
+
   @Post('instruments/:id/rederive')
   async rederiveInstrument(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
@@ -550,52 +586,6 @@ export class InstrumentsController {
     return { ok: true, deal_no: id, as_of: asOf, blockers: [] };
   }
 
-  @Get('instruments/:id/deal-state')
-  async getDealState(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
-    await this.data.getUser(email);
-    const asOf = await this.data.getAsOfDate();
-    if (!this.data.useSnapshot) {
-      return { deal_no: id, as_of: asOf, summary: 'No snapshot active.', whats_missing: [], blockers: [] };
-    }
-    const snap = this.data.getSnapshot();
-    const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);
-    if (!inst) throw new NotFoundException('Instrument not found');
-    const blockers = (snap.blockers || []).filter((b: any) => b.deal_no === inst.deal_no && b.status !== 'RESOLVED');
-    const docs: string[] = inst.docs || [];
-    const isBg = ['ISSUED_BG', 'RECEIVED_BG', 'SBLC'].includes(inst.kind);
-    const isReceivedBg = inst.kind === 'RECEIVED_BG';
-    const whatsMissing: string[] = [];
-    if (isBg && !isReceivedBg && !inst.claim_expiry_date && inst.status !== 'CLOSED') whatsMissing.push('Claim expiry date missing');
-    if (isReceivedBg && !docs.includes('BANK_VERIFICATION')) whatsMissing.push('Issuing bank verification letter (DB-02)');
-    if (!isBg && inst.status === 'PAYMENT_DUE' && !docs.includes('ACCEPTANCE_ADVICE')) whatsMissing.push('Bank acceptance advice proof');
-    if (isBg && ['OVERDUE_FOR_CLOSURE', 'READY_TO_CLOSE'].includes(inst.status) && !docs.includes('CANCELLATION_ADVICE')) whatsMissing.push('Bank cancellation advice (R11)');
-
-    return {
-      deal_no: inst.deal_no,
-      kind: inst.kind,
-      status: inst.status,
-      as_of: asOf,
-      summary: blockers.length
-        ? `Blocked: ${blockers[0].why}`
-        : whatsMissing.length
-          ? `Action needed: ${whatsMissing[0]}.`
-          : inst.status === 'CLOSED'
-            ? 'Closed with proof on file.'
-            : 'Active and within validity.',
-      whats_missing: whatsMissing,
-      blockers,
-      provenance: {
-        deal_no: inst.bank_ref_no ? 'SAP' : 'SIMULATED',
-        bank_ref_no: inst.bank_ref_no ? 'BANK' : 'MISSING',
-        docs: docs.length ? 'DOCUMENT' : 'MISSING',
-      },
-      gates: {
-        advance_blocked: isReceivedBg && !docs.includes('BANK_VERIFICATION'),
-        closure_allowed: !isBg || docs.includes('CANCELLATION_ADVICE'),
-      },
-    };
-  }
-
   @Post('requests/precheck')
   async precheckRequest(
     @Body() body: { kind: 'IMPORT_LC' | 'ISSUED_BG'; bank: string; amount_inr: number; end_date?: string; claim_expiry_date?: string; counterparty?: string },
@@ -634,7 +624,13 @@ export class InstrumentsController {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
     if (!this.data.useSnapshot) {
-      throw new ForbiddenException('Snapshot mode inactive — wire DB handler for live Postgres.');
+      const dbInst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(id) } });
+      if (!dbInst) throw new NotFoundException('Instrument not found');
+      await this.data.logEvent(user, body.step === 'OWNER_CONFIRM' ? 'UC1_OWNER_CONFIRMED' : 'UC1_TREASURY_CLOSED', 'instrument', id, null, { note: body.note || '', step: body.step }, dbInst.id);
+      if (body.step === 'TREASURY_CLOSE') {
+        await this.data.prisma.instrument.update({ where: { id: dbInst.id }, data: { status: 'CLOSED' } });
+      }
+      return { ok: true, step: body.step, persisted: 'postgres' };
     }
     const snap = this.data.getSnapshot();
     const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);
@@ -676,7 +672,14 @@ export class InstrumentsController {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
     if (!this.data.useSnapshot) {
-      throw new ForbiddenException('Snapshot mode inactive — wire DB handler for live Postgres.');
+      const dbInst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(id) } });
+      if (!dbInst) throw new NotFoundException('Instrument not found');
+      const status = body.confirmation_status || 'PENDING';
+      if (status === 'CONFIRMED' && (!(body.sfms_ref || '').trim() || !(body.ifsc_code || '').trim())) {
+        throw new ConflictException('SFMS reference and IFSC code are required before marking a received BG as CONFIRMED.');
+      }
+      await this.data.logEvent(user, 'UC3_BANK_VERIFICATION', 'instrument', id, null, { sfms_ref: body.sfms_ref, ifsc_code: body.ifsc_code, status }, dbInst.id);
+      return { ok: true, confirmation_status: status === 'PENDING' ? 'SUBMITTED' : status, advance_blocked: status !== 'CONFIRMED', persisted: 'postgres' };
     }
     const snap = this.data.getSnapshot();
     const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);

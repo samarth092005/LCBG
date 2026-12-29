@@ -135,6 +135,33 @@ export class AiService {
     }
   }
 
+  isRealDataAllowed(): boolean {
+    this.loadDotEnv();
+    return String(process.env.AI_ALLOW_REAL_DATA || 'false').toLowerCase() === 'true';
+  }
+
+  assertAiAllowedForDeal(isSimulated: boolean, service: string, userEmail?: string): { allowed: boolean; reason?: string } {
+    if (isSimulated || this.isRealDataAllowed()) {
+      return { allowed: true };
+    }
+    this.loadCallLog();
+    this.callLog.unshift({
+      id: this.callLog.length + 1,
+      service: `${service}:BLOCKED`,
+      provider: 'guard',
+      model: 'ai-data-guard',
+      prompt_version: PROMPT_VERSION,
+      input_hash: 'blocked-real-data',
+      latency_ms: 0,
+      occurred_at: new Date().toISOString(),
+      output_preview: 'Refused: AI_ALLOW_REAL_DATA=false prevents sending real deal/document data to external AI.',
+      user_email: userEmail,
+    });
+    if (this.callLog.length > 200) this.callLog.length = 200;
+    this.persistCallLog();
+    return { allowed: false, reason: 'AI_ALLOW_REAL_DATA=false: external AI blocked for real deals.' };
+  }
+
   getStatus() {
     this.loadDotEnv();
     this.loadCallLog();

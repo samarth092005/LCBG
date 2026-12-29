@@ -12,6 +12,7 @@ import { LimitsController } from './controllers/limits.controller';
 import { ReconController } from './controllers/recon.controller';
 import { ReportsController } from './controllers/reports.controller';
 import { UploadsController } from './controllers/uploads.controller';
+import { BearerAuthGuard } from './common/auth.guard';
 import { DataService } from './data.service';
 import { OidcGuard } from './oidc.guard';
 import { PrismaService } from './prisma.service';
@@ -38,7 +39,7 @@ import { ReportsService } from './reports.service';
     AiService,
     RagService,
     AuthService,
-    { provide: APP_GUARD, useClass: OidcGuard },
+    { provide: APP_GUARD, useClass: BearerAuthGuard },
   ],
 })
 export class AppModule {}

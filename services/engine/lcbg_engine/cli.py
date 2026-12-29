@@ -114,6 +114,21 @@ def cmd_send_alerts(args: argparse.Namespace) -> None:
     print(json.dumps(result, indent=2, default=str))
 
 
+def cmd_s21_fields(args: argparse.Namespace) -> None:
+    """Print field-availability report (PRESENT / PARTIAL / MISSING) for a local CSV export (no network call)."""
+    import csv
+    from lcbg_engine.connectors.s21.helpers import build_field_availability_report
+    csv_path = Path(args.csv)
+    if not csv_path.exists():
+        print(f"CSV not found: {csv_path}")
+        return
+    with csv_path.open("r", encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    fields = list(rows[0].keys()) if rows else []
+    rep = build_field_availability_report(rows, fields)
+    print(json.dumps({"file": str(csv_path), "rows": len(rows), "fields": rep}, indent=2))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="lcbg", description="LC & BG Reconciliation Control Tower Engine")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -157,6 +172,11 @@ def main() -> None:
     p_pull.add_argument("--max-rows", type=int, default=None, help="Limit rows per dataset (first test: 5)")
     p_pull.add_argument("--dry-run", action="store_true", help="Show what would be requested; no network call")
     p_pull.set_defaults(func=cmd_s21_pull)
+
+    p_flds = sub.add_parser("s21-fields", help="Print PRESENT/PARTIAL/MISSING field report for an S21 CSV export")
+    p_flds.add_argument("--csv", required=True, help="Path to local S21 CSV file")
+    p_flds.set_defaults(func=cmd_s21_fields)
+
 
     p_rec = sub.add_parser("reconcile", help="Re-run reconciliation and alerts against existing DB data")
     p_rec.add_argument("--as-of", default=os.environ.get("AS_OF_DATE", "2027-03-24"))
