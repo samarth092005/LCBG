@@ -8,9 +8,15 @@ import { formatInrShort } from '../utils/format';
 
 type TabKey = 'tasks' | 'blockers' | 'request' | 'approvals';
 
-export const WorkbenchPage: React.FC<{ user: SessionUser; onToast?: (msg: string) => void }> = ({ user, onToast }) => {
+export const WorkbenchPage: React.FC<{
+  user: SessionUser;
+  onToast?: (msg: string) => void;
+  initialTab?: TabKey;
+  embedded?: boolean;
+}> = ({ user, onToast, initialTab = 'tasks', embedded = false }) => {
   const navigate = useNavigate();
-  const [tab, setTab] = useState<TabKey>('tasks');
+  const [tab, setTab] = useState<TabKey>(initialTab);
+  useEffect(() => { setTab(initialTab); }, [initialTab]);
   const [rows, setRows] = useState<any[]>([]);
   const [blockers, setBlockers] = useState<any[]>([]);
   const [proposals, setProposals] = useState<any[]>([]);
@@ -147,17 +153,19 @@ export const WorkbenchPage: React.FC<{ user: SessionUser; onToast?: (msg: string
 
   return (
     <div>
-      <div className="page-head">
-        <div>
-          <h1 className="page-h1">Action Queue</h1>
-          <p className="page-sub">
-            {rows.length} tasks · {openBlockers.length} open blockers · {pendingApprovals.length} pending approvals
-          </p>
+      {!embedded && (
+        <div className="page-head">
+          <div>
+            <h1 className="page-h1">Action Queue</h1>
+            <p className="page-sub">
+              {rows.length} tasks · {openBlockers.length} open blockers · {pendingApprovals.length} pending approvals
+            </p>
+          </div>
+          <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => setTab('request')}>
+            <Add size={14} /> Request LC / BG
+          </button>
         </div>
-        <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => setTab('request')}>
-          <Add size={14} /> Request LC / BG
-        </button>
-      </div>
+      )}
 
       {msg && (
         <div

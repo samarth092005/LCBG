@@ -1,12 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Add, ListChecked } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
+import { WorkbenchPage } from './WorkbenchPage';
 
 export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
-  const navigate = useNavigate();
-  const [tab, setTab] = useState<'alerts' | 'timers'>('alerts');
+  const [tab, setTab] = useState<'alerts' | 'timers' | 'tasks' | 'request'>('alerts');
   const [rows, setRows] = useState<any[]>([]);
   const [timers, setTimers] = useState<any[]>([]);
   const [sev, setSev] = useState('ALL');
@@ -46,10 +45,10 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
           </p>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
-          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => navigate('/tasks')}>
+          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setTab('tasks')}>
             <ListChecked size={15} /> Tasks &amp; Blockers
           </button>
-          <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => navigate('/tasks')}>
+          <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => setTab('request')}>
             <Add size={15} /> Request LC / BG
           </button>
         </div>
@@ -62,7 +61,13 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
         <button type="button" className={`subtab ${group === 'decisions' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('decisions'); }}>Decisions for CFO</button>
         <button type="button" className={`subtab ${group === 'data' && tab === 'alerts' ? 'active' : ''}`} onClick={() => { setTab('alerts'); setGroup('data'); }}>Data issues</button>
         <button type="button" className={`subtab ${tab === 'timers' ? 'active' : ''}`} onClick={() => setTab('timers')}>Deadlines ({timers.length})</button>
+        <button type="button" className={`subtab ${tab === 'tasks' ? 'active' : ''}`} onClick={() => setTab('tasks')}>Tasks &amp; Blockers</button>
+        <button type="button" className={`subtab ${tab === 'request' ? 'active' : ''}`} onClick={() => setTab('request')}>Request LC / BG</button>
       </div>
+
+      {(tab === 'tasks' || tab === 'request') && (
+        <WorkbenchPage user={user} onToast={onToast} initialTab={tab} embedded />
+      )}
 
       {tab === 'timers' && (
         <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
