@@ -1,8 +1,11 @@
 import React, { useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { Add, ListChecked } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 
 export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
+  const navigate = useNavigate();
   const [tab, setTab] = useState<'alerts' | 'timers'>('alerts');
   const [rows, setRows] = useState<any[]>([]);
   const [timers, setTimers] = useState<any[]>([]);
@@ -41,6 +44,14 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
           <p className="page-sub">
             {rows.filter((a) => a.status === 'OPEN').length} open items · grouped by urgency · {timers.length} tracked deadlines
           </p>
+        </div>
+        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => navigate('/tasks')}>
+            <ListChecked size={15} /> Tasks &amp; Blockers
+          </button>
+          <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => navigate('/tasks')}>
+            <Add size={15} /> Request LC / BG
+          </button>
         </div>
       </div>
 
