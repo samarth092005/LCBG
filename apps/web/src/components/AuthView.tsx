@@ -9,13 +9,9 @@ export interface SessionUser {
 }
 
 export const DEMO_USERS: SessionUser[] = [
-  { email: 'cfo@demo.local', name: 'Rajesh Mehta', role: 'CFO', companyCode: '1000' },
-  { email: 'treasury.head@demo.local', name: 'Priya Nair', role: 'TREASURY_HEAD', companyCode: '1000' },
-  { email: 'treasury1@demo.local', name: 'Amit Kulkarni', role: 'TREASURY', companyCode: '1000' },
-  { email: 'finance@demo.local', name: 'Vikram Rao', role: 'FINANCE', companyCode: '1000' },
-  { email: 'projects@demo.local', name: 'Sunil Patil', role: 'BUSINESS', companyCode: '1000' },
+  { email: 'maker@demo.local', name: 'Amit Kulkarni', role: 'MAKER', companyCode: '1000' },
+  { email: 'approver@demo.local', name: 'Priya Nair', role: 'APPROVER', companyCode: '1000' },
   { email: 'viewer@demo.local', name: 'Kavita Shah', role: 'VIEWER', companyCode: '1000' },
-  { email: 'admin@demo.local', name: 'Admin', role: 'ADMIN', companyCode: '1000' },
 ];
 
 export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => void }> = ({ onAuth }) => {
@@ -23,7 +19,7 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [companyCode, setCompanyCode] = useState('1000');
-  const [role, setRole] = useState('CFO');
+  const [role, setRole] = useState('MAKER');
   const [password, setPassword] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
   const [error, setError] = useState('');
@@ -178,12 +174,9 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
                 <div className="m-field">
                   <label className="m-label">Role</label>
                   <select className="m-select auth-input" value={role} onChange={(e) => setRole(e.target.value)}>
-                    <option value="CFO">CFO</option>
-                    <option value="TREASURY_HEAD">Treasury Head</option>
-                    <option value="TREASURY">Treasury Ops</option>
-                    <option value="FINANCE">Finance Controller</option>
-                    <option value="BUSINESS">Business User</option>
-                    <option value="VIEWER">Viewer</option>
+                    <option value="MAKER">Maker (Operations)</option>
+                    <option value="APPROVER">Approver (Head / CFO)</option>
+                    <option value="VIEWER">Viewer (Read-only)</option>
                   </select>
                 </div>
               </div>

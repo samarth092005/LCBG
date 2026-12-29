@@ -26,24 +26,16 @@ export const APPROVAL_GATES = new Set([
 ]);
 
 export function getDoaLimitForRole(role: string): number {
-  switch ((role || '').toUpperCase()) {
-    case 'CFO':
-    case 'ADMIN':
-      return 500_000_000;
-    case 'TREASURY_HEAD':
-      return 50_000_000;
-    case 'TREASURY':
-      return 10_000_000;
-    default:
-      return 0;
+  const up = (role || '').toUpperCase();
+  if (up === 'APPROVER' || up === 'CFO' || up === 'ADMIN' || up === 'TREASURY_HEAD') {
+    return 500_000_000;
   }
+  return 0;
 }
 
 export function getRequiredDoaTier(amountInr: number): { tier: string; approverRole: string } {
-  if (amountInr > 500_000_000) return { tier: 'BOARD', approverRole: 'BOARD' };
-  if (amountInr > 50_000_000) return { tier: 'CFO', approverRole: 'CFO' };
-  if (amountInr > 10_000_000) return { tier: 'TREASURY_HEAD', approverRole: 'TREASURY_HEAD' };
-  return { tier: 'TREASURY', approverRole: 'TREASURY' };
+  if (amountInr > 500_000_000) return { tier: 'BOARD', approverRole: 'APPROVER' };
+  return { tier: 'APPROVER', approverRole: 'APPROVER' };
 }
 
 function daysBetween(fromIso: string | null | undefined, toIso: string): number {
@@ -80,7 +72,7 @@ export function deriveBlockersForInstrument(
       rule_id: 'DB-02',
       label: 'Verify received BG with issuing bank',
       why: 'Received BG has not been verified with the issuing bank.',
-      who_fixes: 'TREASURY',
+      who_fixes: 'MAKER',
       whose_move: 'BANK',
       reason_code: 'VERIFY_PENDING',
       days_waiting: daysBetween(inst.end_date, asOf),
@@ -101,7 +93,7 @@ export function deriveBlockersForInstrument(
       rule_id: 'DOC-CHECK',
       label: 'Upload acceptance advice',
       why: 'Payment due in SAP, but bank acceptance advice proof is not uploaded.',
-      who_fixes: 'TREASURY',
+      who_fixes: 'MAKER',
       whose_move: 'BANK',
       reason_code: 'MISSING_PROOF',
       days_waiting: daysBetween(inst.maturity_date || inst.end_date, asOf),
@@ -122,7 +114,7 @@ export function deriveBlockersForInstrument(
       rule_id: 'R11',
       label: 'Upload cancellation advice',
       why: 'Claim period passed, but bank cancellation advice is missing.',
-      who_fixes: 'TREASURY',
+      who_fixes: 'MAKER',
       whose_move: 'BANK',
       reason_code: 'CANCEL_ADVICE_PENDING',
       days_waiting: daysBetween(inst.claim_expiry_date || inst.end_date, asOf),
@@ -143,7 +135,7 @@ export function deriveBlockersForInstrument(
       rule_id: 'R04',
       label: 'Decide extend or release',
       why: 'Instrument is expiring soon — confirm whether to extend or release.',
-      who_fixes: 'BUSINESS',
+      who_fixes: 'MAKER',
       whose_move: 'US',
       reason_code: 'EXPIRY_DECISION_PENDING',
       days_waiting: 0,
@@ -163,7 +155,7 @@ export function deriveBlockersForInstrument(
       rule_id: 'DB-01',
       label: 'Flag SAP data issue',
       why: 'SAP master data is incomplete or invalid (missing claim date or bank ref).',
-      who_fixes: 'TREASURY',
+      who_fixes: 'MAKER',
       whose_move: 'SAP',
       reason_code: 'DATA_ISSUE',
       days_waiting: 0,

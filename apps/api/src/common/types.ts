@@ -9,7 +9,7 @@ export interface SnapshotUser {
   id?: string | number;
   email: string;
   name: string;
-  role: 'CFO' | 'TREASURY_HEAD' | 'TREASURY' | 'FINANCE' | 'BUSINESS' | 'VIEWER' | 'ADMIN';
+  role: 'MAKER' | 'APPROVER' | 'VIEWER' | 'CFO' | 'TREASURY_HEAD' | 'TREASURY' | 'FINANCE' | 'BUSINESS' | 'ADMIN';
   is_finance_controller?: boolean;
   profit_centers?: string[];
 }

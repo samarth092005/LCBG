@@ -5,13 +5,9 @@ import { DEMO_USERS, SessionUser } from '../components/AuthView';
 type SettingsTab = 'workspace' | 'sources';
 
 const ROLE_SUMMARY: Record<string, string> = {
-  CFO: 'Full read access across all portfolios, reports, and executive approvals.',
-  TREASURY_HEAD: 'Approves discrepancies, extensions, closures, and party-check overrides.',
-  TREASURY: 'Uploads bank advices, manages deal evidence, and drafts bank letters.',
-  FINANCE: 'Reconciles FI noted items, margin FDs, commission, and period tie-outs.',
-  BUSINESS: 'Views linked POs / contracts and responds to project release requests.',
-  VIEWER: 'Read-only access to dashboards and reports.',
-  ADMIN: 'Manages users and data source configuration.',
+  MAKER: 'Daily operations: creates LC/BG requests, uploads bank advices & statements, drafts chase letters, confirms completion, and flags SAP issues.',
+  APPROVER: 'Approves all 5 gates, confirms cancellations & received BG verifications, accepts recon breaks, signs off periods, and manages facility limits.',
+  VIEWER: 'Read-only access to dashboards, register, and reports.',
 };
 
 export const SettingsPage: React.FC<{

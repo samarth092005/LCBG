@@ -1,6 +1,7 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import * as fs from 'fs';
 import * as path from 'path';
+import { normalizeRole, type AppRole } from './auth.service';
 import type { InstrumentDto, SnapshotInstrument, SnapshotPayload, SnapshotUser } from './common/types';
 import { PrismaService } from './prisma.service';
 
@@ -8,7 +9,7 @@ export interface DevUser {
   id?: string;
   email: string;
   name: string;
-  role: 'CFO' | 'TREASURY_HEAD' | 'TREASURY' | 'FINANCE' | 'BUSINESS' | 'VIEWER' | 'ADMIN';
+  role: AppRole;
   is_finance_controller: boolean;
   profit_centers: string[];
 }
@@ -117,7 +118,7 @@ export class DataService {
           id: String(u.id ?? ''),
           email: u.email,
           name: u.name,
-          role: u.role,
+          role: normalizeRole(u.role),
           is_finance_controller: Boolean(u.is_finance_controller),
           profit_centers: u.profit_centers || [],
         };
@@ -131,7 +132,7 @@ export class DataService {
             id: found.id.toString(),
             email: found.email,
             name: found.name,
-            role: found.role as DevUser['role'],
+            role: normalizeRole(found.role),
             is_finance_controller: found.isFinanceController,
             profit_centers: found.profitCenters || [],
           };
@@ -143,7 +144,7 @@ export class DataService {
           id: cfo.id.toString(),
           email: cfo.email,
           name: cfo.name,
-          role: cfo.role as DevUser['role'],
+          role: normalizeRole(cfo.role),
           is_finance_controller: cfo.isFinanceController,
           profit_centers: cfo.profitCenters || [],
         };
@@ -184,7 +185,7 @@ export class DataService {
   async getScopedInstruments(user: DevUser, business?: string): Promise<SnapshotInstrument[]> {
     if (this.useSnapshot) {
       let rows: SnapshotInstrument[] = this.getSnapshot().instruments || [];
-      if (user.role === 'BUSINESS' && user.profit_centers.length > 0) {
+      if (user.role === 'MAKER' && user.profit_centers.length > 0) {
         rows = rows.filter((i) => Boolean(i.profit_center && user.profit_centers.includes(i.profit_center)));
       }
       if (business && business !== 'All') {
@@ -193,7 +194,7 @@ export class DataService {
       return rows;
     }
     const where: { profitCenter?: { in: string[] }; business?: string } = {};
-    if (user.role === 'BUSINESS' && user.profit_centers.length > 0) {
+    if (user.role === 'MAKER' && user.profit_centers.length > 0) {
       where.profitCenter = { in: user.profit_centers };
     }
     if (business && business !== 'All') {

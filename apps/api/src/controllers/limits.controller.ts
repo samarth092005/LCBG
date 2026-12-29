@@ -25,7 +25,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { Response } from 'express';
 import { AiService } from '../ai.service';
-import { AuthService } from '../auth.service';
+import { AuthService, normalizeRole } from '../auth.service';
 import {
   DOC_ALLOWED_EXT,
   FINANCE_ROLES,
@@ -161,8 +161,8 @@ export class LimitsController {
   @Post('facility-limits')
   async upsertFacilityLimit(@Body() body: any, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
-    if (!FINANCE_ROLES.has(user.role) && user.role !== 'ADMIN') {
-      throw new ForbiddenException('Only FINANCE, TREASURY_HEAD, or ADMIN can edit facility limits');
+    if (normalizeRole(user.role) !== 'APPROVER') {
+      throw new ForbiddenException('Only APPROVER can edit facility limits');
     }
     const row = await this.data.prisma.facilityLimit.create({
       data: {

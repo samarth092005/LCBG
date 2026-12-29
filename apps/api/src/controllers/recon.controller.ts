@@ -25,7 +25,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { Response } from 'express';
 import { AiService } from '../ai.service';
-import { AuthService } from '../auth.service';
+import { AuthService, normalizeRole } from '../auth.service';
 import { deriveBlockersForInstrument } from '../common/blockers.util';
 import {
   DOC_ALLOWED_EXT,
@@ -129,7 +129,7 @@ export class ReconController {
   @Post('recon/breaks/:id/accept')
   async acceptBreak(@Param('id') id: string, @Body() body: { reason: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
-    if (!FINANCE_ROLES.has(user.role)) throw new ForbiddenException('Only FINANCE or TREASURY_HEAD can accept breaks');
+    if (normalizeRole(user.role) !== 'APPROVER') throw new ForbiddenException('Only APPROVER can accept breaks');
     if (this.data.useSnapshot) {
       const brk = (this.data.getSnapshot().recon_breaks || []).find((b: any) => String(b.id) === id);
       if (!brk) throw new NotFoundException('Break not found');

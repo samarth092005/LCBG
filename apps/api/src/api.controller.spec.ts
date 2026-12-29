@@ -66,11 +66,12 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
   });
 
   test('getInstrument enforces BUSINESS profit_center RBAC in snapshot mode', async () => {
+    // Legacy BUSINESS profit_center check now applies to MAKER
     const mockData = {
       useSnapshot: true,
       getUser: jest.fn().mockResolvedValue({
         email: 'projects@demo.local',
-        role: 'BUSINESS',
+        role: 'MAKER',
         profit_centers: ['PC-A'],
       }),
       getSnapshot: jest.fn().mockReturnValue({
@@ -143,7 +144,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
     expect(blockers.length).toBe(1);
     expect(blockers[0].deal_no).toBe('3000001009');
     expect(blockers[0].fix_type).toBe('UPLOAD');
-    expect(blockers[0].who_fixes).toBe('TREASURY');
+    expect(blockers[0].who_fixes).toBe('MAKER');
     expect(blockers[0].label).toContain('Upload cancellation advice');
 
     const mockSnap = {
@@ -176,9 +177,10 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
         { id: 'p-1', gate: 'CREATION', amount_inr: 25_000_000, status: 'PENDING', created_by: 'treasury1@demo.local' },
       ],
     };
+    // MAKER cannot approve proposals (APPROVER only)
     const mockData = {
       useSnapshot: true,
-      getUser: jest.fn().mockResolvedValue({ email: 'treasury2@demo.local', role: 'TREASURY', profit_centers: [] }),
+      getUser: jest.fn().mockResolvedValue({ email: 'maker2@demo.local', role: 'MAKER', profit_centers: [] }),
       getSnapshot: jest.fn().mockReturnValue(mockSnap),
       persistSnapshot: jest.fn(),
       logEvent: jest.fn(),
@@ -250,19 +252,17 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
         logEvent: jest.fn(),
       }) as unknown as DataService;
 
-    // TREASURY cannot perform OWNER_CONFIRM (BUSINESS)
-    const ctrlT = new InstrumentsController(makeData('t1@demo.local', 'TREASURY'), {} as ReportsService, new AiService(), new AuthService());
-    await expect(ctrlT.uc1Signoff('10', { step: 'OWNER_CONFIRM' }, 't1@demo.local')).rejects.toThrow(ForbiddenException);
-    // TREASURY cannot perform TREASURY_CLOSE (TREASURY_HEAD)
-    await expect(ctrlT.uc1Signoff('10', { step: 'TREASURY_CLOSE' }, 't1@demo.local')).rejects.toThrow(ForbiddenException);
-    // TREASURY cannot mark verify-bank CONFIRMED (TREASURY_HEAD)
+    // MAKER cannot perform TREASURY_CLOSE (APPROVER only)
+    const ctrlT = new InstrumentsController(makeData('maker@demo.local', 'MAKER'), {} as ReportsService, new AiService(), new AuthService());
+    await expect(ctrlT.uc1Signoff('10', { step: 'TREASURY_CLOSE' }, 'maker@demo.local')).rejects.toThrow(ForbiddenException);
+    // MAKER cannot mark verify-bank CONFIRMED (APPROVER only)
     await expect(
-      ctrlT.verifyReceivedBgBank('10', { confirmation_status: 'CONFIRMED', sfms_ref: 'S1', ifsc_code: 'HDFC0001' }, 't1@demo.local'),
+      ctrlT.verifyReceivedBgBank('10', { confirmation_status: 'CONFIRMED', sfms_ref: 'S1', ifsc_code: 'HDFC0001' }, 'maker@demo.local'),
     ).rejects.toThrow(ForbiddenException);
 
-    // TREASURY_HEAD cannot close in Postgres without owner confirm
-    const ctrlH = new InstrumentsController(makeData('head@demo.local', 'TREASURY_HEAD'), {} as ReportsService, new AiService(), new AuthService());
-    await expect(ctrlH.uc1Signoff('10', { step: 'TREASURY_CLOSE' }, 'head@demo.local')).rejects.toThrow(ConflictException);
+    // APPROVER cannot close in Postgres without prior Step 1 confirmation
+    const ctrlH = new InstrumentsController(makeData('approver@demo.local', 'APPROVER'), {} as ReportsService, new AiService(), new AuthService());
+    await expect(ctrlH.uc1Signoff('10', { step: 'TREASURY_CLOSE' }, 'approver@demo.local')).rejects.toThrow(ConflictException);
     expect(mockPrisma.instrument.update).not.toHaveBeenCalled();
   });
 

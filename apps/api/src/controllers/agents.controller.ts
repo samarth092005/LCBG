@@ -25,7 +25,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { Response } from 'express';
 import { AiService, isDealSimulated, verifyCitations } from '../ai.service';
-import { AuthService } from '../auth.service';
+import { AuthService, normalizeRole } from '../auth.service';
 import { APPROVAL_GATES, getDoaLimitForRole, normalizeGateName } from '../common/blockers.util';
 import { RagService } from '../rag.service';
 import {
@@ -508,8 +508,8 @@ export class AgentsController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
-    if (!['CFO', 'TREASURY_HEAD', 'TREASURY', 'ADMIN'].includes(user.role)) {
-      throw new ForbiddenException('Insufficient role to approve gate proposals.');
+    if (normalizeRole(user.role) !== 'APPROVER') {
+      throw new ForbiddenException('Only APPROVER role can approve gate proposals.');
     }
     const doaLimit = getDoaLimitForRole(user.role);
     if (this.data.useSnapshot) {

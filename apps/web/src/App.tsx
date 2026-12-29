@@ -167,7 +167,7 @@ export default function App() {
             <Route
               path="/"
               element={
-                user.role === 'CFO' || user.role === 'VIEWER'
+                user.role === 'VIEWER'
                   ? <OverviewPage user={user} onNavigate={navigate} onToast={showToast} />
                   : <Navigate to="/tasks" replace />
               }

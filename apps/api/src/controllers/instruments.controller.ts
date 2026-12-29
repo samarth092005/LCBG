@@ -25,7 +25,7 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import type { Response } from 'express';
 import { AiService } from '../ai.service';
-import { AuthService } from '../auth.service';
+import { AuthService, normalizeRole } from '../auth.service';
 import { deriveBlockersForInstrument, getRequiredDoaTier } from '../common/blockers.util';
 import {
   DOC_ALLOWED_EXT,
@@ -101,7 +101,7 @@ export class InstrumentsController {
       const inst = (snap.instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
       if (!inst) throw new NotFoundException('Instrument not found');
       if (
-        user.role === 'BUSINESS' &&
+        normalizeRole(user.role) === 'MAKER' &&
         user.profit_centers.length > 0 &&
         inst.profit_center &&
         !user.profit_centers.includes(inst.profit_center)
@@ -131,7 +131,7 @@ export class InstrumentsController {
       },
     });
     if (!inst) throw new NotFoundException('Instrument not found');
-    if (user.role === 'BUSINESS' && user.profit_centers.length > 0 && inst.profitCenter && !user.profit_centers.includes(inst.profitCenter)) {
+    if (normalizeRole(user.role) === 'MAKER' && user.profit_centers.length > 0 && inst.profitCenter && !user.profit_centers.includes(inst.profitCenter)) {
       throw new ForbiddenException('Instrument outside your profit centre scope');
     }
     const history = await this.data.prisma.eventLog.findMany({
@@ -165,8 +165,8 @@ export class InstrumentsController {
   @Get('instruments/:id/postings')
   async getPostings(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
-    if (!FINANCE_ROLES.has(user.role)) {
-      throw new ForbiddenException('FI postings and reference keys are restricted to FINANCE and TREASURY_HEAD');
+    if (!FINANCE_ROLES.has(normalizeRole(user.role))) {
+      throw new ForbiddenException('FI postings and reference keys are restricted to MAKER and APPROVER.');
     }
     if (this.data.useSnapshot) {
       const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id);
@@ -441,8 +441,8 @@ export class InstrumentsController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
-    if (user.role !== 'TREASURY_HEAD') {
-      throw new ForbiddenException('Only TREASURY_HEAD can override a party check (Spec §4).');
+    if (normalizeRole(user.role) !== 'APPROVER') {
+      throw new ForbiddenException('Only APPROVER can override a party check (Spec §4).');
     }
     if (!body.reason || body.reason.trim().length < 20) {
       throw new ConflictException('Override reason must be at least 20 characters.');
@@ -733,11 +733,8 @@ export class InstrumentsController {
   ) {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
-    if (body.step === 'OWNER_CONFIRM' && user.role !== 'BUSINESS') {
-      throw new ForbiddenException('Only BUSINESS (Contract Owner) can perform OWNER_CONFIRM.');
-    }
-    if (body.step === 'TREASURY_CLOSE' && user.role !== 'TREASURY_HEAD') {
-      throw new ForbiddenException('Only TREASURY_HEAD can perform TREASURY_CLOSE.');
+    if (body.step === 'TREASURY_CLOSE' && normalizeRole(user.role) !== 'APPROVER') {
+      throw new ForbiddenException('Only APPROVER can perform TREASURY_CLOSE.');
     }
     if (!this.data.useSnapshot) {
       const dbInst = await this.data.prisma.instrument.findUnique({
@@ -824,8 +821,8 @@ export class InstrumentsController {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
     const status = body.confirmation_status || 'PENDING';
-    if (status === 'CONFIRMED' && user.role !== 'TREASURY_HEAD') {
-      throw new ForbiddenException('Only TREASURY_HEAD can confirm bank verification.');
+    if (status === 'CONFIRMED' && normalizeRole(user.role) !== 'APPROVER') {
+      throw new ForbiddenException('Only APPROVER can confirm bank verification.');
     }
     if (!this.data.useSnapshot) {
       const dbInst = await this.data.prisma.instrument.findUnique({

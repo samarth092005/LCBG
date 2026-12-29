@@ -23,7 +23,14 @@ function loadDotEnvOnce() {
   }
 }
 
-export type AppRole = 'CFO' | 'TREASURY_HEAD' | 'TREASURY' | 'FINANCE' | 'BUSINESS' | 'VIEWER' | 'ADMIN';
+export type AppRole = 'MAKER' | 'APPROVER' | 'VIEWER';
+
+export function normalizeRole(raw?: string | null): AppRole {
+  const up = String(raw || '').trim().toUpperCase();
+  if (up === 'APPROVER' || up === 'TREASURY_HEAD' || up === 'CFO' || up === 'ADMIN') return 'APPROVER';
+  if (up === 'VIEWER') return 'VIEWER';
+  return 'MAKER';
+}
 
 export interface AuthAccount {
   email: string;
@@ -81,13 +88,17 @@ export class AuthService {
     const seedPw = (process.env.DEMO_USER_PASSWORD || '').trim();
     const list: AuthAccount[] = seedPw
       ? [
-          makeAccount('cfo@demo.local', 'Rajesh Mehta', 'CFO', 500_000_000, seedPw),
-          makeAccount('treasury.head@demo.local', 'Priya Nair', 'TREASURY_HEAD', 50_000_000, seedPw),
-          makeAccount('treasury1@demo.local', 'Amit Kulkarni', 'TREASURY', 10_000_000, seedPw),
-          makeAccount('finance@demo.local', 'Vikram Rao', 'FINANCE', 0, seedPw),
-          makeAccount('projects@demo.local', 'Sunil Patil', 'BUSINESS', 0, seedPw),
+          // Primary 3-role accounts
+          makeAccount('maker@demo.local', 'Amit Kulkarni', 'MAKER', 0, seedPw),
+          makeAccount('approver@demo.local', 'Priya Nair', 'APPROVER', 500_000_000, seedPw),
           makeAccount('viewer@demo.local', 'Kavita Shah', 'VIEWER', 0, seedPw),
-          makeAccount('admin@demo.local', 'Admin', 'ADMIN', 0, seedPw),
+          // Backward-compatible legacy email aliases mapped to the 3 roles
+          makeAccount('cfo@demo.local', 'Rajesh Mehta', 'APPROVER', 500_000_000, seedPw),
+          makeAccount('treasury.head@demo.local', 'Priya Nair', 'APPROVER', 500_000_000, seedPw),
+          makeAccount('treasury1@demo.local', 'Amit Kulkarni', 'MAKER', 0, seedPw),
+          makeAccount('finance@demo.local', 'Vikram Rao', 'MAKER', 0, seedPw),
+          makeAccount('projects@demo.local', 'Sunil Patil', 'MAKER', 0, seedPw),
+          makeAccount('admin@demo.local', 'Admin', 'APPROVER', 500_000_000, seedPw),
         ]
       : [];
     this.accounts = new Map(list.map((a) => [a.email.toLowerCase(), a]));
@@ -132,15 +143,21 @@ export class AuthService {
     try {
       const data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf-8'));
       if (!data.exp || data.exp < Date.now()) return null;
-      return { email: data.email, role: data.role, name: data.name, companyCode: data.companyCode || '1000' };
+      return { email: data.email, role: normalizeRole(data.role), name: data.name, companyCode: data.companyCode || '1000' };
     } catch {
       return null;
     }
   }
 
   assertCanWrite(role: string): void {
-    if (role === 'VIEWER') {
+    if (normalizeRole(role) === 'VIEWER') {
       throw new ForbiddenException('VIEWER role is read-only.');
+    }
+  }
+
+  assertApprover(role: string, actionLabel = 'this action'): void {
+    if (normalizeRole(role) !== 'APPROVER') {
+      throw new ForbiddenException(`Only APPROVER role is allowed to perform ${actionLabel}.`);
     }
   }
 
