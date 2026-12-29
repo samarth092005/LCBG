@@ -43,7 +43,15 @@ export const InstrumentDetailPage: React.FC<{
   const { id } = useParams();
   const navigate = useNavigate();
   const [inst, setInst] = useState<any>(null);
-  const [tab, setTab] = useState<'overview' | 'docs' | 'actions' | 'checks' | 'history' | 'tech'>('overview');
+  const [tab, setTab] = useState<'overview' | 'docs' | 'checks' | 'history'>('overview');
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [showRecordEvent, setShowRecordEvent] = useState(false);
+  const [aiExplain, setAiExplain] = useState<string | null>(null);
+  const [showCloseModal, setShowCloseModal] = useState(false);
+  const [closeNote, setCloseNote] = useState('');
+  const [closeBusy, setCloseBusy] = useState(false);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [postings, setPostings] = useState<any[] | null>(null);
   const [postingsErr, setPostingsErr] = useState('');
   const [letter, setLetter] = useState<any>(null);
@@ -289,15 +297,82 @@ export const InstrumentDetailPage: React.FC<{
         <ArrowLeft size={14} /> LC &amp; BG Register
       </button>
 
-      {/* 1. Header line */}
-      <div style={{ marginBottom: '1rem' }}>
-        <h1 className="page-h1 mono" style={{ fontSize: '1.65rem' }}>{inst.bank_ref_no || inst.deal_no}</h1>
-        <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.35rem', fontSize: 13, color: 'var(--m-muted)' }}>
-          <StatusPill status={inst.status} />
-          <BankBadge code={inst.bank_short} />
-          <span>{subtitle}</span>
+      {/* 1. Header line with right-aligned More menu */}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
+        <div>
+          <h1 className="page-h1 mono" style={{ fontSize: '1.65rem' }}>{inst.bank_ref_no || inst.deal_no}</h1>
+          <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.35rem', fontSize: 13, color: 'var(--m-muted)' }}>
+            <StatusPill status={inst.status} />
+            <BankBadge code={inst.bank_short} />
+            <span>{subtitle}</span>
+          </div>
         </div>
+        {isOperator && (
+          <div style={{ position: 'relative' }}>
+            <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => setMoreOpen((v) => !v)}>
+              ⋯ More
+            </button>
+            {moreOpen && (
+              <div
+                className="card"
+                style={{
+                  position: 'absolute',
+                  right: 0,
+                  top: '110%',
+                  zIndex: 40,
+                  minWidth: 205,
+                  padding: '0.35rem',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 2,
+                  boxShadow: '0 8px 24px rgba(15,23,42,0.12)',
+                }}
+              >
+                <button
+                  type="button"
+                  className="m-btn m-btn-ghost m-btn-sm"
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    void apiFetch('/agents/explain', user.email, {
+                      method: 'POST',
+                      body: JSON.stringify({ instrumentId: String(inst.id), deal_no: inst.deal_no, blocker: inst.status }),
+                    })
+                      .then((res: any) => setAiExplain(res.explanation || res.text || 'No explanation returned.'))
+                      .catch((e: any) => onToast(e?.message || 'AI explain failed'));
+                  }}
+                >
+                  AI Explain
+                </button>
+                <button
+                  type="button"
+                  className="m-btn m-btn-ghost m-btn-sm"
+                  style={{ justifyContent: 'flex-start' }}
+                  onClick={() => {
+                    setMoreOpen(false);
+                    navigate('/reconcile');
+                  }}
+                >
+                  Open SAP vs Bank Check →
+                </button>
+              </div>
+            )}
+          </div>
+        )}
       </div>
+
+      {/* Inline dismissible AI Explanation card (never vanishes like a toast) */}
+      {aiExplain && (
+        <div className="card" style={{ marginBottom: '0.9rem', borderLeft: '3px solid var(--m-accent)' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+            <strong style={{ fontSize: 13 }}>AI Case Explanation</strong>
+            <button type="button" className="m-btn m-btn-ghost m-btn-sm" style={{ padding: '2px 6px' }} onClick={() => setAiExplain(null)}>
+              Dismiss
+            </button>
+          </div>
+          <div style={{ fontSize: 13, lineHeight: 1.5, color: 'var(--m-ink)' }}>{aiExplain}</div>
+        </div>
+      )}
 
       {/* 2. Two-sentence story + Next step */}
       <div className={`card story-card ${view.tone}`}>
@@ -309,11 +384,18 @@ export const InstrumentDetailPage: React.FC<{
           <div className="story-next-lbl">Next step</div>
           <div style={{ fontWeight: 600, fontSize: 14 }}>{view.nextAct}</div>
           <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Owner: {view.nextOwner} · Due: {view.nextDue}</div>
-          {view.cta && (
-            <button type="button" className="m-btn m-btn-primary m-btn-sm" style={{ marginTop: '0.45rem', alignSelf: 'flex-start' }} onClick={view.cta.onClick}>
-              {view.cta.label}
-            </button>
-          )}
+          <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.45rem' }}>
+            {view.cta && (
+              <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={view.cta.onClick}>
+                {view.cta.label}
+              </button>
+            )}
+            {inst.status === 'EXPIRING_SOON' && isOperator && (
+              <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setShowCloseModal(true)}>
+                Release / Close
+              </button>
+            )}
+          </div>
         </div>
       </div>
 
@@ -482,10 +564,8 @@ export const InstrumentDetailPage: React.FC<{
         {([
           ['overview', 'Overview'],
           ['docs', `Documents (${(inst.docs || []).length}/${(inst.flow?.required_documents || []).length})`],
-          ...(isOperator ? [['actions', 'Actions & Events'] as const] : []),
-          ['checks', `Checks (${closureChecks.filter((c) => c.done).length}/${closureChecks.length})`],
-          ['history', `History (${(inst.history || []).length})`],
-          ...(isOperator ? [['tech', 'Technical'] as const] : []),
+          ['checks', `Checks & Close (${closureChecks.filter((c) => c.done).length}/${closureChecks.length})`],
+          ['history', `History & Details (${(inst.history || []).length})`],
         ] as const).map(([k, lbl]) => (
           <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
         ))}
@@ -555,14 +635,21 @@ export const InstrumentDetailPage: React.FC<{
                 </tr>
               </tbody>
             </table>
-            <div style={{ fontSize: 11.5, color: 'var(--m-muted)', marginTop: '0.6rem' }}>{tpl.bankMissingHint}</div>
+            <div style={{ fontSize: 11.5, color: 'var(--m-muted)', marginTop: '0.6rem' }}>
+              <button
+                type="button"
+                className="m-btn m-btn-ghost m-btn-sm"
+                style={{ padding: 0, fontSize: 11.5, color: 'var(--m-accent)' }}
+                onClick={() => navigate('/reconcile')}
+              >
+                {tpl.bankMissingHint} →
+              </button>
+            </div>
           </div>
         </div>
       )}
 
-      {tab === 'actions' && isOperator && (
-        <CaseActionsPanel inst={inst} user={user} asOf={view.asOf} onGoDocs={() => setTab('docs')} onReload={load} onToast={onToast} />
-      )}
+      {/* Secondary operational workspace tabs */}
 
       {true && (
         <>
@@ -625,157 +712,242 @@ export const InstrumentDetailPage: React.FC<{
                   );
                 })}
               </div>
-
-              {!view.isBg && (
-                <div className="card">
-                  <h4 className="card-title" style={{ marginBottom: '0.35rem' }}>Check LC Document</h4>
-                  <p className="card-sub" style={{ marginBottom: '0.7rem' }}>
-                    Paste invoice, B/L, or MT700 text to extract key fields and validate against this LC&rsquo;s terms.
-                  </p>
-                  <div style={{ display: 'grid', gap: 8 }}>
-                    <input className="m-input mono" placeholder="Filename (e.g. commercial_invoice.txt)" value={checkFileName} onChange={(e) => setCheckFileName(e.target.value)} />
-                    <textarea
-                      className="m-input mono"
-                      rows={4}
-                      placeholder={`COMMERCIAL INVOICE\nLC No: ${inst.bank_ref_no || inst.deal_no}\nTotal Amount: INR ${inst.amount_inr || ''}\nOn-Board Date: 2027-04-01`}
-                      value={checkText}
-                      onChange={(e) => setCheckText(e.target.value)}
-                    />
-                    <button
-                      type="button"
-                      className="m-btn m-btn-primary m-btn-sm"
-                      style={{ justifySelf: 'flex-start' }}
-                      disabled={checkingDoc || !checkText.trim()}
-                      onClick={() => {
-                        setCheckingDoc(true);
-                        apiFetch('/documents/extract-and-check', user.email, {
-                          method: 'POST',
-                          body: JSON.stringify({ filename: checkFileName, text: checkText, instrument_id: String(inst.id) }),
-                        })
-                          .then((res) => {
-                            setDocCheckRes(res);
-                            onToast(`Checked: ${res.doc_type}`);
-                          })
-                          .catch((e) => onToast(e.message))
-                          .finally(() => setCheckingDoc(false));
-                      }}
-                    >
-                      {checkingDoc ? 'Checking…' : 'Run LC Check'}
-                    </button>
-                  </div>
-
-                  {docCheckRes && (
-                    <div style={{ marginTop: '0.9rem', paddingTop: '0.75rem', borderTop: '1px solid var(--m-border)', fontSize: 12.5 }}>
-                      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 8 }}>
-                        <span>Type: <strong className="mono">{docCheckRes.doc_type}</strong></span>
-                        <span className="pill" style={{ background: docCheckRes.injection_detected ? 'var(--m-rose-soft)' : 'var(--m-emerald-soft)', color: docCheckRes.injection_detected ? '#dc2626' : '#047857', fontSize: 10.5 }}>
-                          {docCheckRes.injection_detected ? 'PROMPT INJECTION FLAGGED' : docCheckRes.status}
-                        </span>
-                      </div>
-                      {docCheckRes.extracted_fields && Object.keys(docCheckRes.extracted_fields).length > 0 && (
-                        <div className="mono" style={{ fontSize: 11.5, color: 'var(--m-muted)', marginBottom: 8 }}>
-                          Extracted: {JSON.stringify(docCheckRes.extracted_fields)}
-                        </div>
-                      )}
-                      {(docCheckRes.dl_checks || []).map((chk: any) => (
-                        <div key={chk.rule_id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.35rem 0', borderBottom: '1px solid var(--m-border)', gap: 8 }}>
-                          <span><strong className="mono">{chk.rule_id}</strong> — {chk.message}</span>
-                          <span
-                            className="pill"
-                            style={{
-                              fontSize: 10.5,
-                              background: chk.status === 'PASS' ? 'var(--m-emerald-soft)' : chk.status === 'FAIL' ? 'var(--m-rose-soft)' : 'rgba(217,119,6,0.14)',
-                              color: chk.status === 'PASS' ? '#047857' : chk.status === 'FAIL' ? '#dc2626' : '#b45309',
-                            }}
-                          >
-                            {chk.status}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
             </div>
           )}
 
           {tab === 'checks' && (
-            <div className="grid-2">
-              <div className="card">
-                <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>Auto checks (SAP / Bank)</h4>
-                {autoChecks.map((c) => (
-                  <div key={c.item_code} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.5rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
-                    <span>{c.item_label}</span>
-                    <span className="pill" style={{ background: c.done ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: c.done ? '#047857' : 'var(--m-muted)', fontSize: 10.5 }}>{c.done ? 'VERIFIED' : 'PENDING'}</span>
+            <div style={{ display: 'grid', gap: '0.9rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                {['ACTIVE', 'EXPIRING_SOON', 'REQUESTED', 'IN_APPROVAL'].includes(String(inst.status || '').toUpperCase()) ? (
+                  <div className="card" style={{ flex: 1, padding: '0.65rem 0.9rem', fontSize: 12.5, color: 'var(--m-muted)', background: 'var(--m-surface-muted)' }}>
+                    Closure checks unlock once you decide to release or close this {view.isBg ? 'BG' : 'LC'}.
                   </div>
-                ))}
+                ) : (
+                  <span style={{ fontSize: 12, color: 'var(--m-subtle)' }}>
+                    {lastSyncedAt ? `Last synced: ${lastSyncedAt}` : 'Click Sync checks to refresh status from SAP / Bank data.'}
+                  </span>
+                )}
+                {isOperator && (
+                  <button
+                    type="button"
+                    className="m-btn m-btn-soft m-btn-sm"
+                    disabled={syncBusy}
+                    onClick={async () => {
+                      setSyncBusy(true);
+                      try {
+                        await apiFetch(`/instruments/${id}/rederive`, user.email, { method: 'POST', body: JSON.stringify({}) });
+                        setLastSyncedAt(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+                        onToast('Checks synced & status updated.');
+                        load();
+                      } catch (e: unknown) {
+                        onToast(e instanceof Error ? e.message : 'Sync failed');
+                      } finally {
+                        setSyncBusy(false);
+                      }
+                    }}
+                  >
+                    {syncBusy ? 'Syncing…' : '↻ Sync checks'}
+                  </button>
+                )}
               </div>
-              <div className="card">
-                <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>Manual checks</h4>
-                {manualChecks.map((c) => (
-                  <div key={c.item_code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.55rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13, gap: 8 }}>
-                    <span>{c.item_label}</span>
-                    <button
-                      type="button"
-                      className={`m-btn m-btn-sm ${c.done ? 'm-btn-ghost' : 'm-btn-soft'}`}
-                      onClick={() => apiFetch(`/instruments/${id}/closure-checks/${c.item_code}`, user.email, { method: 'POST', body: JSON.stringify({ done: !c.done }) }).then(() => { onToast(`${c.item_code} updated.`); load(); })}
-                    >
-                      {c.done ? 'Re-open' : 'Clear Check'}
-                    </button>
-                  </div>
-                ))}
+              <div className="grid-2">
+                <div className="card">
+                  <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>Auto checks (SAP / Bank)</h4>
+                  {autoChecks.map((c) => (
+                    <div key={c.item_code} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.5rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
+                      <span>{c.item_label}</span>
+                      <span className="pill" style={{ background: c.done ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: c.done ? '#047857' : 'var(--m-muted)', fontSize: 10.5 }}>{c.done ? 'VERIFIED' : 'PENDING'}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="card">
+                  <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>Manual checks</h4>
+                  {manualChecks.map((c) => (
+                    <div key={c.item_code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.55rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13, gap: 8 }}>
+                      <span>{c.item_label}</span>
+                      <button
+                        type="button"
+                        className={`m-btn m-btn-sm ${c.done ? 'm-btn-ghost' : 'm-btn-soft'}`}
+                        onClick={() => apiFetch(`/instruments/${id}/closure-checks/${c.item_code}`, user.email, { method: 'POST', body: JSON.stringify({ done: !c.done }) }).then(() => { onToast(`${c.item_code} updated.`); load(); })}
+                      >
+                        {c.done ? 'Re-open' : 'Clear Check'}
+                      </button>
+                    </div>
+                  ))}
+                </div>
               </div>
             </div>
           )}
 
           {tab === 'history' && (
-            <div className="card">
-              {(inst.history || []).length === 0 ? <p className="card-sub">No portal edits recorded yet.</p> : inst.history.map((h: any) => (
-                <div key={h.id} style={{ padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}><CheckmarkFilled size={13} color="#10b981" /> {h.event_type}</div>
-                  <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)' }}>{h.occurred_at} · {h.actor_id}</div>
+            <div style={{ display: 'grid', gap: '1rem' }}>
+              <div className="card">
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem', gap: 8 }}>
+                  <h4 className="card-title" style={{ margin: 0 }}>Timeline</h4>
+                  {isOperator && (
+                    <button
+                      type="button"
+                      className="m-btn m-btn-ghost m-btn-sm"
+                      onClick={() => setShowRecordEvent((v) => !v)}
+                    >
+                      {showRecordEvent ? 'Hide event form' : '+ Record bank event'}
+                    </button>
+                  )}
                 </div>
-              ))}
-            </div>
-          )}
+                {isOperator && showRecordEvent && (
+                  <div style={{ marginBottom: '1rem' }}>
+                    <CaseActionsPanel minimal inst={inst} user={user} asOf={view.asOf} onGoDocs={() => setTab('docs')} onReload={load} onToast={onToast} />
+                  </div>
+                )}
+                {(inst.history || []).length === 0 ? <p className="card-sub">No portal edits recorded yet.</p> : inst.history.map((h: any) => (
+                  <div key={h.id} style={{ padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}><CheckmarkFilled size={13} color="#10b981" /> {h.event_type}</div>
+                    <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)' }}>{h.occurred_at} · {h.actor_id}</div>
+                  </div>
+                ))}
+              </div>
 
-          {tab === 'tech' && (
-            <div className="grid-2">
-              <div className="card">
-                <h4 className="card-title" style={{ marginBottom: '0.75rem' }}>Portal-entered fields</h4>
-                {view.isBg && (
-                  <div className="m-field"><label className="m-label">Claim expiry date (YYYY-MM-DD)</label><input className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} /></div>
-                )}
-                <div className="m-field"><label className="m-label">Bank reference no</label><input className="m-input mono" value={bankRefEdit} onChange={(e) => setBankRefEdit(e.target.value)} /></div>
-                <div className="m-field"><label className="m-label">Margin FD no</label><input className="m-input mono" value={fdEdit} onChange={(e) => setFdEdit(e.target.value)} /></div>
-                <button
-                  type="button"
-                  className="m-btn m-btn-primary m-btn-sm"
-                  onClick={() => apiFetch(`/instruments/${id}/portal-fields`, user.email, { method: 'PATCH', body: JSON.stringify({ claim_expiry_date: claimEdit || null, bank_ref_no: bankRefEdit || null, margin_fd_no: fdEdit || null }) }).then(() => { onToast('Saved & logged.'); load(); })}
-                >
-                  Save fields
-                </button>
-              </div>
-              <div className="card">
-                <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>SAP details &amp; FI postings</h4>
-                <div className="mono" style={{ fontSize: 12, color: 'var(--m-muted)', marginBottom: '0.75rem' }}>
-                  Deal no: {inst.deal_no} · Kind: {inst.kind} · v{inst.version_no}
-                </div>
-                {postingsErr ? <p className="card-sub">{postingsErr}</p> : (
-                  <table className="m-table">
-                    <thead><tr><th>FI Doc</th><th>GL</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
-                    <tbody>
-                      {(postings || []).map((p, idx) => (
-                        <tr key={idx}><td className="mono">{p.fi_doc_no}</td><td className="mono">{p.gl_account}</td><td className="num mono">{formatInrExact(p.amount)}</td></tr>
-                      ))}
-                    </tbody>
-                  </table>
-                )}
-              </div>
+              {isOperator && (
+                <details className="card">
+                  <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13.5, userSelect: 'none' }}>
+                    SAP &amp; Technical Details
+                  </summary>
+                  <div className="grid-2" style={{ marginTop: '0.9rem' }}>
+                    <div>
+                      <h4 className="card-title" style={{ marginBottom: '0.75rem' }}>Portal-entered fields</h4>
+                      {view.isBg && (
+                        <div className="m-field"><label className="m-label">Claim expiry date (YYYY-MM-DD)</label><input className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} /></div>
+                      )}
+                      <div className="m-field"><label className="m-label">Bank reference no</label><input className="m-input mono" value={bankRefEdit} onChange={(e) => setBankRefEdit(e.target.value)} /></div>
+                      <div className="m-field"><label className="m-label">Margin FD no</label><input className="m-input mono" value={fdEdit} onChange={(e) => setFdEdit(e.target.value)} /></div>
+                      <button
+                        type="button"
+                        className="m-btn m-btn-primary m-btn-sm"
+                        onClick={() => apiFetch(`/instruments/${id}/portal-fields`, user.email, { method: 'PATCH', body: JSON.stringify({ claim_expiry_date: claimEdit || null, bank_ref_no: bankRefEdit || null, margin_fd_no: fdEdit || null }) }).then(() => { onToast('Saved & logged.'); load(); })}
+                      >
+                        Save fields
+                      </button>
+                    </div>
+                    <div>
+                      <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>SAP details &amp; FI postings</h4>
+                      <div className="mono" style={{ fontSize: 12, color: 'var(--m-muted)', marginBottom: '0.75rem' }}>
+                        Deal no: {inst.deal_no} · Kind: {inst.kind} · v{inst.version_no}
+                      </div>
+                      {postingsErr ? <p className="card-sub">{postingsErr}</p> : (
+                        <table className="m-table">
+                          <thead><tr><th>FI Doc</th><th>GL</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
+                          <tbody>
+                            {(postings || []).map((p, idx) => (
+                              <tr key={idx}><td className="mono">{p.fi_doc_no}</td><td className="mono">{p.gl_account}</td><td className="num mono">{formatInrExact(p.amount)}</td></tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      )}
+                    </div>
+                  </div>
+                </details>
+              )}
             </div>
           )}
         </>
       )}
+
+      {/* Release / Close Confirmation Modal — styled consistently with modal-center / modal-box */}
+      {showCloseModal && (() => {
+        const checksDone = closureChecks.filter((c) => c.done).length;
+        return (
+          <div className="modal-center" onClick={() => setShowCloseModal(false)}>
+            <div className="modal-box" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.85rem' }}>
+                <div>
+                  <h3 style={{ margin: 0, fontSize: 16 }}>Start Release / Closure</h3>
+                  <div className="mono" style={{ fontSize: 11.5, color: 'var(--m-muted)', marginTop: 2 }}>
+                    {inst.bank_ref_no || inst.deal_no} · {inst.bank_short || ''} · Gate: Closure Approval
+                  </div>
+                </div>
+                <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => setShowCloseModal(false)}>✕</button>
+              </div>
+
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(3, 1fr)',
+                  gap: '0.5rem',
+                  padding: '0.7rem 0.85rem',
+                  borderRadius: 10,
+                  background: 'var(--m-surface-muted)',
+                  marginBottom: '0.9rem',
+                  fontSize: 12,
+                }}
+              >
+                <div>
+                  <div style={{ fontSize: 10.5, color: 'var(--m-muted)' }}>Limit Freed</div>
+                  <div className="mono" style={{ fontWeight: 600, marginTop: 2 }}>{view.amtShort}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 10.5, color: 'var(--m-muted)' }}>Margin FD</div>
+                  <div className="mono" style={{ fontWeight: 600, marginTop: 2 }}>{view.marginShort}</div>
+                </div>
+                <div>
+                  <div style={{ fontSize: 10.5, color: 'var(--m-muted)' }}>Checks Done</div>
+                  <div className="mono" style={{ fontWeight: 600, marginTop: 2 }}>{checksDone}/{closureChecks.length}</div>
+                </div>
+              </div>
+
+              <div className="m-field" style={{ marginBottom: '0.4rem' }}>
+                <label className="m-label">Reason or note for Approver (optional)</label>
+                <textarea
+                  className="m-textarea"
+                  rows={3}
+                  placeholder="e.g. Contract completed, release letter attached, requesting closure approval…"
+                  value={closeNote}
+                  onChange={(e) => setCloseNote(e.target.value)}
+                />
+              </div>
+              <div style={{ fontSize: 11.5, color: 'var(--m-muted)', marginBottom: '1.1rem' }}>
+                Submits a proposal to the Action Queue for a different <strong>APPROVER</strong> to review (maker ≠ checker). Nothing is modified in SAP.
+              </div>
+
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem' }}>
+                <button type="button" className="m-btn m-btn-ghost" onClick={() => setShowCloseModal(false)}>
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="m-btn m-btn-primary"
+                  disabled={closeBusy}
+                  onClick={async () => {
+                    setCloseBusy(true);
+                    try {
+                      await apiFetch('/agents/proposals', user.email, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          gate: 'CLOSURE_NO_ORIGINAL',
+                          instrument_id: String(inst.id),
+                          deal_no: inst.deal_no,
+                          amount_inr: Number(inst.amount_inr || 0),
+                          summary: closeNote.trim() || `Request release / closure for ${inst.bank_ref_no || inst.deal_no}.`,
+                        }),
+                      });
+                      setShowCloseModal(false);
+                      setCloseNote('');
+                      setTab('checks');
+                      onToast('Closure proposal submitted to Action Queue.');
+                      load();
+                    } catch (e: unknown) {
+                      onToast(e instanceof Error ? e.message : 'Failed to submit closure proposal');
+                    } finally {
+                      setCloseBusy(false);
+                    }
+                  }}
+                >
+                  {closeBusy ? 'Submitting…' : 'Submit Closure Proposal'}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Upload Modal — clean drag & drop card */}
       {uploadDocType && (() => {
