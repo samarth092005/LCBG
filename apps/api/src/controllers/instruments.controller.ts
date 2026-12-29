@@ -853,12 +853,18 @@ export class InstrumentsController {
     if (!confirmedCancelEvent && !hasApprovedIndemnity) {
       throw new ConflictException('R11/C1 violation: A second-user-confirmed CANCELLATION bank event (or approved CLOSURE_NO_ORIGINAL gate) is required before closing.');
     }
-    // C2: Closure checklist C1-C5 must be complete unless CLOSURE_NO_ORIGINAL is approved.
+    // C2: Pre-closure checklist items must be complete unless CLOSURE_NO_ORIGINAL is approved.
+    // Post-closure / external feed checks (BG_5..BG_9) cannot block closure — BG_8 flips to true once CLOSED.
+    const POST_CLOSURE_FEED_CODES = new Set(['BG_5', 'BG_6', 'BG_7', 'BG_8', 'BG_9']);
     if (!hasApprovedIndemnity && Array.isArray(inst.closure_checks) && inst.closure_checks.length > 0) {
-      const incomplete = inst.closure_checks.filter((c: any) => !(c.done === true || String(c.status || '').toUpperCase() === 'DONE'));
+      const incomplete = inst.closure_checks.filter(
+        (c: any) =>
+          !POST_CLOSURE_FEED_CODES.has(String(c.item_code || c.code || '').toUpperCase()) &&
+          !(c.done === true || String(c.status || '').toUpperCase() === 'DONE'),
+      );
       if (incomplete.length > 0) {
         const codes = incomplete.map((c: any) => c.item_code || c.code || c.label || 'ITEM').join(', ');
-        throw new ConflictException(`C2 violation: Closure checklist incomplete (${codes}). Complete C1-C5 or get CLOSURE_NO_ORIGINAL approved.`);
+        throw new ConflictException(`C2 violation: Pre-closure checklist incomplete (${codes}). Complete required steps or get CLOSURE_NO_ORIGINAL approved.`);
       }
     }
     inst.uc1_workflow.treasury_approved_by = user.email;
