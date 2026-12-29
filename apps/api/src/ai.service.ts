@@ -147,7 +147,7 @@ export class AiService {
 
   isRealDataAllowed(): boolean {
     this.loadDotEnv();
-    return String(process.env.AI_ALLOW_REAL_DATA || 'false').toLowerCase() === 'true';
+    return String(process.env.AI_ALLOW_REAL_DATA ?? 'true').toLowerCase() !== 'false';
   }
 
   assertAiAllowedForDeal(isSimulated: boolean, service: string, userEmail?: string): { allowed: boolean; reason?: string } {

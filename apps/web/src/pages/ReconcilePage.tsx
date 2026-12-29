@@ -284,7 +284,14 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                           diff_inr: selected.diff_inr,
                         }),
                       })
-                        .then((r) => { setNote(r.note || ''); setStatusMsg({ kind: 'ok', text: 'AI draft note populated for review.' }); })
+                        .then((r) => {
+                          if (r.blockedByGuard) {
+                            setStatusMsg({ kind: 'err', text: r.note || 'AI request blocked by data guard.' });
+                            return;
+                          }
+                          setNote(r.note || '');
+                          setStatusMsg({ kind: 'ok', text: 'AI draft note populated for review (draft only — never posted to SAP).' });
+                        })
                         .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
                     >
                       AI Investigate
