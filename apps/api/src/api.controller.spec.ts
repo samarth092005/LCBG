@@ -11,7 +11,7 @@ import { AgentOrchestratorService } from './agent-orchestrator.service';
 import { AgentToolsService, assertSafeToolName } from './agent-tools.service';
 import { AiService, isDealSimulated } from './ai.service';
 import { AuthService } from './auth.service';
-import { deriveBlockersForInstrument } from './common/blockers.util';
+import { deriveBlockersForInstrument, syncAutoClosureChecks } from './common/blockers.util';
 import { AgentsController } from './controllers/agents.controller';
 import { InstrumentsController } from './controllers/instruments.controller';
 import { ReconController } from './controllers/recon.controller';
@@ -356,6 +356,34 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
     }
   });
 
+  test('syncAutoClosureChecks updates BG_1..BG_4 and BG_8 from docs/workflow/status without faking feed checks', () => {
+    const inst: any = {
+      status: 'OVERDUE_FOR_CLOSURE',
+      docs: ['BG_SCAN', 'RELEASE_LETTER', 'CANCELLATION_ADVICE'],
+      claim_expiry_date: '2027-03-09',
+      uc1_workflow: { owner_confirmed_by: 'maker@demo.local' },
+      closure_checks: [
+        { item_code: 'BG_1', done: false, auto: false },
+        { item_code: 'BG_2', done: false, auto: false },
+        { item_code: 'BG_3', done: false, auto: true },
+        { item_code: 'BG_4', done: false, auto: true },
+        { item_code: 'BG_5', done: false, auto: true },
+        { item_code: 'BG_8', done: false, auto: true },
+      ],
+    };
+    expect(syncAutoClosureChecks(inst, '2027-03-24')).toBe(4);
+    expect(inst.closure_checks.find((c: any) => c.item_code === 'BG_1').done).toBe(true);
+    expect(inst.closure_checks.find((c: any) => c.item_code === 'BG_2').done).toBe(true);
+    expect(inst.closure_checks.find((c: any) => c.item_code === 'BG_3').done).toBe(true);
+    expect(inst.closure_checks.find((c: any) => c.item_code === 'BG_4').done).toBe(true);
+    expect(inst.closure_checks.find((c: any) => c.item_code === 'BG_5').done).toBe(false);
+    expect(inst.closure_checks.find((c: any) => c.item_code === 'BG_8').done).toBe(false);
+
+    inst.status = 'CLOSED';
+    expect(syncAutoClosureChecks(inst, '2027-03-24')).toBe(5);
+    expect(inst.closure_checks.find((c: any) => c.item_code === 'BG_8').done).toBe(true);
+  });
+
   // ---- Tests for Agent Tools & Multi-Agent Orchestrator ----
 
   test('assertSafeToolName blocks mutating/unknown tools and permits read-only tools', () => {
@@ -494,11 +522,11 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
 
   // ---- Phase 1 Security Tests (SEC-04, SEC-06, SEC-07, SEC-13) ----
 
-  test('SEC-04: MAKER role is no longer in FINANCE_ROLES', async () => {
+  test('SEC-04: Option A 3-role model restricts FINANCE_ROLES to APPROVER only', async () => {
     const { FINANCE_ROLES } = await import('./common/constants');
     expect(FINANCE_ROLES.has('MAKER')).toBe(false);
+    expect(FINANCE_ROLES.has('VIEWER')).toBe(false);
     expect(FINANCE_ROLES.has('APPROVER')).toBe(true);
-    expect(FINANCE_ROLES.has('FINANCE')).toBe(true);
   });
 
   test('SEC-06 & SEC-07: AuthService rate-limits brute force logins and revokes tokens on logout', () => {

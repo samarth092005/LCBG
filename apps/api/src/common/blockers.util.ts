@@ -230,3 +230,44 @@ export function normalizeGateName(raw: string | undefined): string {
   if (up.includes('CLOSURE') || up.includes('INDEMN') || up.includes('NO_ORIGINAL')) return 'CLOSURE_NO_ORIGINAL';
   return 'CREATION';
 }
+
+/**
+ * Portal-driven closure-check synchronization.
+ * Automatically updates BG/LC closure checks from real uploaded docs,
+ * UC1 workflow sign-offs, claim expiry dates, and deal status.
+ * Feed-only checks (BG_5, BG_6, BG_7, BG_9) are never faked.
+ */
+export function syncAutoClosureChecks(
+  inst: {
+    status?: string | null;
+    docs?: string[] | null;
+    claim_expiry_date?: string | null;
+    uc1_workflow?: { owner_confirmed_by?: string | null; treasury_approved_by?: string | null } | null;
+    closure_checks?: Array<{ item_code: string; item_label?: string; done: boolean; auto?: boolean }> | null;
+    closure_items_done?: number;
+    closure_items_total?: number;
+  },
+  asOf: string,
+): number {
+  const checks = Array.isArray(inst.closure_checks) ? inst.closure_checks : [];
+  if (checks.length === 0) return 0;
+
+  const docs = new Set((inst.docs || []).map((d) => String(d).toUpperCase()));
+  const status = String(inst.status || '').toUpperCase();
+  const claimExpired = Boolean(inst.claim_expiry_date && String(inst.claim_expiry_date).slice(0, 10) < String(asOf).slice(0, 10));
+  const ownerConfirmed = Boolean(inst.uc1_workflow?.owner_confirmed_by);
+
+  for (const cc of checks) {
+    const code = String(cc.item_code || '').toUpperCase();
+    if (code === 'BG_1' && ownerConfirmed) cc.done = true;
+    else if (code === 'BG_2' && docs.has('RELEASE_LETTER')) cc.done = true;
+    else if (code === 'BG_3') cc.done = docs.has('CANCELLATION_ADVICE');
+    else if (code === 'BG_4') cc.done = claimExpired || status === 'CLOSED';
+    else if (code === 'BG_8') cc.done = status === 'CLOSED';
+  }
+
+  const doneCount = checks.filter((c) => c.done).length;
+  inst.closure_items_done = doneCount;
+  inst.closure_items_total = checks.length;
+  return doneCount;
+}

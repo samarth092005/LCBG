@@ -26,7 +26,7 @@ import { promisify } from 'util';
 import type { Response } from 'express';
 import { AiService } from '../ai.service';
 import { AuthService, normalizeRole } from '../auth.service';
-import { checkLegalCounterpartyName, deriveBlockersForInstrument, getRequiredDoaTier } from '../common/blockers.util';
+import { checkLegalCounterpartyName, deriveBlockersForInstrument, getRequiredDoaTier, syncAutoClosureChecks } from '../common/blockers.util';
 import {
   DOC_ALLOWED_EXT,
   FINANCE_ROLES,
@@ -108,6 +108,8 @@ export class InstrumentsController {
       ) {
         throw new ForbiddenException('Instrument outside your profit centre scope');
       }
+      const asOf = await this.data.getAsOfDate();
+      syncAutoClosureChecks(inst, asOf);
       return {
         ...inst,
         alerts: (snap.alerts || []).filter((a: any) => a.deal_no === inst.deal_no),
@@ -286,8 +288,10 @@ export class InstrumentsController {
 
   @Get('instruments/:id/closure-checks')
   async getClosureChecks(@Param('id') id: string) {
+    const asOf = await this.data.getAsOfDate();
     if (this.data.useSnapshot) {
       const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id);
+      if (inst) syncAutoClosureChecks(inst, asOf);
       return { rows: inst?.closure_checks || [] };
     }
     const rows = await this.data.prisma.closureCheck.findMany({
@@ -305,6 +309,7 @@ export class InstrumentsController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
     if (this.data.useSnapshot) {
       const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id);
       if (!inst) throw new NotFoundException('Instrument not found');
@@ -321,6 +326,7 @@ export class InstrumentsController {
       }
       cc.done = Boolean(body.done);
       inst.closure_items_done = (inst.closure_checks || []).filter((c: any) => c.done).length;
+      this.data.persistSnapshot();
       await this.data.logEvent(user, 'CLOSURE_CHECK_UPDATED', 'closure_check', `${id}:${code}`, null, { done: body.done });
       return cc;
     }
@@ -829,6 +835,7 @@ export class InstrumentsController {
       inst.uc1_workflow.owner_confirmed_by = user.email;
       inst.uc1_workflow.owner_confirmed_at = new Date().toISOString();
       inst.uc1_workflow.owner_note = body.note || 'Underlying contract completed, no pending obligation.';
+      syncAutoClosureChecks(inst, await this.data.getAsOfDate());
       this.data.persistSnapshot();
       await this.data.logEvent(user, 'UC1_OWNER_CONFIRMED', 'instrument', String(inst.id), null, inst.uc1_workflow);
       return { ok: true, step: 'OWNER_CONFIRM', uc1_workflow: inst.uc1_workflow };
@@ -858,6 +865,7 @@ export class InstrumentsController {
     inst.uc1_workflow.treasury_approved_at = new Date().toISOString();
     inst.uc1_workflow.treasury_note = body.note || 'Approved for closure after bank cancellation verification.';
     inst.status = 'CLOSED';
+    syncAutoClosureChecks(inst, await this.data.getAsOfDate());
     this.data.persistSnapshot();
     await this.data.logEvent(user, 'UC1_TREASURY_CLOSED', 'instrument', String(inst.id), null, inst.uc1_workflow);
     return { ok: true, step: 'TREASURY_CLOSE', status: inst.status, uc1_workflow: inst.uc1_workflow };

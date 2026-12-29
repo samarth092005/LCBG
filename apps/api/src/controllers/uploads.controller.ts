@@ -27,6 +27,7 @@ import { extractAndVerifyAdvice } from '../common/doc-extractor.util';
 import type { Response } from 'express';
 import { AiService, isDealSimulated } from '../ai.service';
 import { AuthService } from '../auth.service';
+import { syncAutoClosureChecks } from '../common/blockers.util';
 import { RagService } from '../rag.service';
 import {
   DOC_ALLOWED_EXT,
@@ -247,6 +248,7 @@ export class UploadsController {
         extraction_status: extraction?.status || null,
         extraction_issues: extraction?.issues || [],
       });
+      syncAutoClosureChecks(snapInst, await this.data.getAsOfDate());
       this.data.persistSnapshot();
       await this.data.logEvent(user, 'DOCUMENT_UPLOADED', 'document', docId, null, { instrumentId, docType, fileName: safeName, sha256 });
       return { ok: true, id: docId, instrumentId, docType, fileName: safeName, sha256, docs: snapInst.docs };
@@ -378,7 +380,8 @@ export class UploadsController {
       const result = { ok: true, sha256, checked_at: new Date().toISOString(), checked_by: user.email, ...parsed };
       if (snapInst) {
         snapInst.last_doc_check = result;
-        this.data.persistSnapshot();
+        syncAutoClosureChecks(snapInst, await this.data.getAsOfDate());
+      this.data.persistSnapshot();
       }
       return result;
     } catch (e: unknown) {
