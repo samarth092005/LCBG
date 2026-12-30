@@ -1127,20 +1127,34 @@ export class InstrumentsController {
       }
 
       if (body.event_type === 'CANCELLATION' && body.withdraw) {
-        const pendingIdx = (inst.bank_events || []).findIndex(
-          (e: any) => e.event_type === 'CANCELLATION' && e.confirmation_status === 'PENDING_CONFIRMATION',
+        const events: any[] = Array.isArray(inst.bank_events) ? inst.bank_events : [];
+        const userLower = user.email.toLowerCase();
+        const toRemove = events.filter(
+          (e: any) =>
+            e.event_type === 'CANCELLATION' &&
+            e.confirmation_status === 'PENDING_CONFIRMATION' &&
+            String(e.recorded_by || '').toLowerCase() === userLower,
         );
-        if (pendingIdx === -1) {
+        if (toRemove.length === 0) {
+          const anyPending = events.find(
+            (e: any) => e.event_type === 'CANCELLATION' && e.confirmation_status === 'PENDING_CONFIRMATION',
+          );
+          if (anyPending) {
+            throw new ForbiddenException('Only the user who recorded this pending event can withdraw it.');
+          }
           throw new ConflictException('No pending cancellation bank event found to withdraw.');
         }
-        const pending = inst.bank_events[pendingIdx];
-        if (String(pending.recorded_by || '').toLowerCase() !== user.email.toLowerCase()) {
-          throw new ForbiddenException('Only the user who recorded this pending event can withdraw it.');
-        }
-        inst.bank_events.splice(pendingIdx, 1);
+        inst.bank_events = events.filter(
+          (e: any) =>
+            !(
+              e.event_type === 'CANCELLATION' &&
+              e.confirmation_status === 'PENDING_CONFIRMATION' &&
+              String(e.recorded_by || '').toLowerCase() === userLower
+            ),
+        );
         this.data.persistSnapshot();
-        await this.data.logEvent(user, 'BANK_EVENT_CANCELLATION_WITHDRAWN', 'instrument', String(inst.id), pending, null);
-        return { ok: true, status: inst.status, withdrawn: true };
+        await this.data.logEvent(user, 'BANK_EVENT_CANCELLATION_WITHDRAWN', 'instrument', String(inst.id), { removed: toRemove.length }, null);
+        return { ok: true, status: inst.status, withdrawn: true, removed: toRemove.length };
       }
 
       if (strictTypes.has(body.event_type)) {
