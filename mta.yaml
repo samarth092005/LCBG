@@ -1,7 +1,7 @@
 _schema-version: "3.3.0"
 ID: tradevault-lcbg
 version: 1.0.0
-description: TradeVault — LC & BG Control Tower for SAP S/4HANA TRM (Read-Only S21 Integration)
+description: TradeDesk — LC & BG Control Tower for SAP S/4HANA TRM (Read-Only S21 Integration)
 
 parameters:
   enable-parallel-deployments: true

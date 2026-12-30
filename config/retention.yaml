@@ -1,0 +1,5 @@
+# Data retention & archival policy (dry-run only — never silently deletes audit data)
+audit_event_log_years: 8       # Immutable statutory/audit trail
+uploaded_docs_years: 8         # LC/BG scans, cancellation advice, bank letters
+email_intake_queue_days: 90    # Reviewed staging items in data/intake_queue/
+dlq_resolved_days: 30          # Resolved dead-letter queue entries

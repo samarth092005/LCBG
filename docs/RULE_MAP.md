@@ -1,6 +1,6 @@
 # Canonical Rule Map (I-14 — Single Source of Truth)
 
-Maps the 30-page Brief's **R01–R15** to TradeVault's deterministic guardrails (`guardrails.py`), daily exceptions (`exceptions.py`), workflow blockers (`blockers.py`), and declarative YAML configs (`config/`).
+Maps the 30-page Brief's **R01–R15** to TradeDesk's deterministic guardrails (`guardrails.py`), daily exceptions (`exceptions.py`), workflow blockers (`blockers.py`), and declarative YAML configs (`config/`).
 
 > **Role model:** Strictly 3 roles — `MAKER`, `APPROVER` (**= CFO**), `VIEWER`. Thresholds live in `config/doa.yaml` and `config/thresholds.yaml`.
 

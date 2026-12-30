@@ -180,7 +180,7 @@ export function toCsv(columns: string[], rows: Record<string, unknown>[]): strin
 
 export async function toXlsxBuffer(report: ReportResult): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
-  wb.creator = 'TradeVault';
+  wb.creator = 'TradeDesk';
   wb.created = new Date();
   const ws = wb.addWorksheet(report.id, {
     views: [{ state: 'frozen', ySplit: 4 }],
@@ -192,7 +192,7 @@ export async function toXlsxBuffer(report: ReportResult): Promise<Buffer> {
   // Title banner
   ws.mergeCells(1, 1, 1, colCount);
   const titleCell = ws.getCell(1, 1);
-  titleCell.value = `TradeVault — ${report.id}: ${report.name}`;
+  titleCell.value = `TradeDesk — ${report.id}: ${report.name}`;
   titleCell.font = { bold: true, size: 13, color: { argb: 'FF111827' } };
   titleCell.alignment = { vertical: 'middle' };
   ws.getRow(1).height = 24;
@@ -298,7 +298,7 @@ export async function toPdfBuffer(report: ReportResult): Promise<Buffer> {
         .fillColor('#64748B')
         .font('Helvetica')
         .fontSize(8)
-        .text(`Generated: ${generated}  |  Total rows: ${report.rows.length}  |  TradeVault (Read-Only SAP TRM)`, startX, 43);
+        .text(`Generated: ${generated}  |  Total rows: ${report.rows.length}  |  TradeDesk (Read-Only SAP TRM)`, startX, 43);
       doc.moveTo(startX, 56).lineTo(startX + pageWidth, 56).strokeColor('#CBD5E1').lineWidth(0.75).stroke();
       return 64;
     };
@@ -388,7 +388,7 @@ export async function toPdfBuffer(report: ReportResult): Promise<Buffer> {
         .fillColor('#94A3B8')
         .font('Helvetica')
         .fontSize(7)
-        .text('TradeVault · Confidential Audit Extract', startX, doc.page.height - 22, { width: pageWidth / 2, align: 'left' });
+        .text('TradeDesk · Confidential Audit Extract', startX, doc.page.height - 22, { width: pageWidth / 2, align: 'left' });
     }
 
     doc.end();

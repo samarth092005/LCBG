@@ -323,7 +323,7 @@ export const SettingsPage: React.FC<{
               </div>
             )}
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--m-muted)' }}>
-              <Locked size={14} /> Strictly read-only (HTTP GET only). TradeVault never writes to SAP S21 or sends bank messages.
+              <Locked size={14} /> Strictly read-only (HTTP GET only). TradeDesk never writes to SAP S21 or sends bank messages.
             </div>
           </div>
 

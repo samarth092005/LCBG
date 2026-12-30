@@ -152,7 +152,7 @@ export default function App() {
         <div className="sidebar-brand" onClick={() => navigate('/')}>
           <span className="auth-brand-dot">TV</span>
           <div>
-            <div style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>TradeVault</div>
+            <div style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>TradeDesk</div>
             <div className="mono" style={{ fontSize: 10, color: 'var(--m-subtle)' }}>SAP TRM · CO {user.companyCode || '1000'}</div>
           </div>
         </div>

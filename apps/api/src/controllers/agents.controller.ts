@@ -188,7 +188,7 @@ export class AgentsController {
 
     const res = await this.ai.generate(
       'closure_chase',
-      'You are the Closure Chase Agent for TradeVault (DRAFT ONLY — never send emails). List the missing closure steps, estimated margin/commission impact from the facts, and write a crisp draft follow-up message for Treasury review.',
+      'You are the Closure Chase Agent for TradeDesk (DRAFT ONLY — never send emails). List the missing closure steps, estimated margin/commission impact from the facts, and write a crisp draft follow-up message for Treasury review.',
       `Deals:\n${JSON.stringify(target)}\n\nPolicy references:\n${JSON.stringify(ragHits)}`,
       user.email,
     );
@@ -255,7 +255,7 @@ export class AgentsController {
       { topK: 3, isSimulated: isSimContext, userEmail: user.email },
     );
     const systemPrompt =
-      'You are the TradeVault Recon Break Investigator (DRAFT ONLY, Indian SAP TRM). ' +
+      'You are the TradeDesk Recon Break Investigator (DRAFT ONLY, Indian SAP TRM). ' +
       'Output PLAIN TEXT ONLY — NO markdown headings (###), NO horizontal rules (---), NO checkboxes ([ ]). ' +
       'NEVER invent dates; use ONLY the provided as_of date. ' +
       'NEVER use USD/M notation (like ₹50M); copy diff_inr_fmt verbatim (e.g. ₹5.00 cr or ₹0.42 L). ' +

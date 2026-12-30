@@ -1,4 +1,4 @@
-# TradeVault Architecture (Single Source of Truth — DOC-1)
+# TradeDesk Architecture (Single Source of Truth — DOC-1)
 
 > This document supersedes conflicting legacy descriptions in `README.md`.
 

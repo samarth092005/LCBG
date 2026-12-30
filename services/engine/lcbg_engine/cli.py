@@ -129,6 +129,71 @@ def cmd_s21_fields(args: argparse.Namespace) -> None:
     print(json.dumps({"file": str(csv_path), "rows": len(rows), "fields": rep}, indent=2))
 
 
+def cmd_sap_check(args: argparse.Namespace) -> None:
+    """Check status of the selected SAP adapter (onprem_s21 | public_cloud | excel_fallback)."""
+    from lcbg_engine.connectors.adapter import get_sap_adapter
+
+    adapter = get_sap_adapter(args.edition, config_path=args.config, inbox_dir=args.inbox)
+    print(json.dumps(adapter.status(), indent=2, default=str))
+
+
+def cmd_sap_pull(args: argparse.Namespace) -> None:
+    """Pull read-only data using the selected SAP adapter."""
+    from lcbg_engine.connectors.adapter import get_sap_adapter
+
+    adapter = get_sap_adapter(args.edition, config_path=args.config, inbox_dir=args.out)
+    only = [x.strip() for x in args.only.split(",")] if args.only else None
+    result = adapter.pull(
+        args.out,
+        since=args.since,
+        only=only,
+        max_rows=args.max_rows,
+        dry_run=args.dry_run,
+        as_of=getattr(args, "as_of", None),
+    )
+    print(json.dumps(result, indent=2, default=str))
+
+
+def cmd_email_intake(args: argparse.Namespace) -> None:
+    """Scan watched folder / email intake and stage valid files for human review."""
+    from lcbg_engine.intake import load_intake_settings, run_email_intake
+
+    settings = load_intake_settings(
+        inbox_dir=args.inbox,
+        queue_dir=args.queue,
+        provider=args.provider,
+    )
+    result = run_email_intake(settings, dry_run=args.dry_run)
+    print(json.dumps(result, indent=2, default=str))
+
+
+def cmd_dlq_list(args: argparse.Namespace) -> None:
+    """List failed background jobs in the dead-letter queue."""
+    from lcbg_engine.ops import list_dlq
+
+    entries = list_dlq(status=args.status, dlq_path=args.path)
+    print(json.dumps({"count": len(entries), "entries": entries}, indent=2, default=str))
+
+
+def cmd_dlq_retry(args: argparse.Namespace) -> None:
+    """Reset a DLQ job back to RETRYING status."""
+    from lcbg_engine.ops import retry_dlq_job
+
+    entry = retry_dlq_job(args.id, dlq_path=args.path)
+    if entry is None:
+        print(json.dumps({"error": f"DLQ job not found: {args.id}"}, indent=2))
+        return
+    print(json.dumps(entry, indent=2, default=str))
+
+
+def cmd_retention_check(args: argparse.Namespace) -> None:
+    """Run dry-run data retention check (never deletes audit data)."""
+    from lcbg_engine.ops import check_retention
+
+    result = check_retention(queue_dir=args.queue, yaml_path=args.config)
+    print(json.dumps(result, indent=2, default=str))
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(prog="lcbg", description="LC & BG Reconciliation Control Tower Engine")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -176,6 +241,44 @@ def main() -> None:
     p_flds = sub.add_parser("s21-fields", help="Print PRESENT/PARTIAL/MISSING field report for an S21 CSV export")
     p_flds.add_argument("--csv", required=True, help="Path to local S21 CSV file")
     p_flds.set_defaults(func=cmd_s21_fields)
+
+    p_sap_chk = sub.add_parser("sap-check", help="Check status of dual-mode SAP adapter (onprem_s21 | public_cloud | excel_fallback)")
+    p_sap_chk.add_argument("--edition", default=None, help="Override SAP_EDITION env var")
+    p_sap_chk.add_argument("--config", default=None, help="Optional YAML config path")
+    p_sap_chk.add_argument("--inbox", default="./data/inbox/sap", help="Inbox dir for excel_fallback")
+    p_sap_chk.set_defaults(func=cmd_sap_check)
+
+    p_sap_pull = sub.add_parser("sap-pull", help="Pull read-only data via dual-mode SAP adapter")
+    p_sap_pull.add_argument("--edition", default=None, help="Override SAP_EDITION env var")
+    p_sap_pull.add_argument("--config", default=None)
+    p_sap_pull.add_argument("--out", default="./data/inbox/sap")
+    p_sap_pull.add_argument("--since", default=None)
+    p_sap_pull.add_argument("--only", default=None)
+    p_sap_pull.add_argument("--max-rows", type=int, default=None)
+    p_sap_pull.add_argument("--dry-run", action="store_true")
+    p_sap_pull.set_defaults(func=cmd_sap_pull)
+
+    p_em = sub.add_parser("email-intake", help="Stage bank advice / LC / BG files for human review (never auto-commits)")
+    p_em.add_argument("--provider", default=None, help="folder | imap | graph")
+    p_em.add_argument("--inbox", default=None, help="Watched drop folder (default: ./data/inbox/email)")
+    p_em.add_argument("--queue", default=None, help="Queue dir (default: ./data/intake_queue)")
+    p_em.add_argument("--dry-run", action="store_true")
+    p_em.set_defaults(func=cmd_email_intake)
+
+    p_dlq_l = sub.add_parser("dlq-list", help="List dead-letter queue job entries")
+    p_dlq_l.add_argument("--status", default=None, help="RETRYING | DEAD_LETTER | RESOLVED")
+    p_dlq_l.add_argument("--path", default="./data/intake_queue/dlq.json")
+    p_dlq_l.set_defaults(func=cmd_dlq_list)
+
+    p_dlq_r = sub.add_parser("dlq-retry", help="Mark a DLQ job for retry")
+    p_dlq_r.add_argument("--id", required=True, help="DLQ job_id")
+    p_dlq_r.add_argument("--path", default="./data/intake_queue/dlq.json")
+    p_dlq_r.set_defaults(func=cmd_dlq_retry)
+
+    p_ret = sub.add_parser("retention-check", help="Dry-run data retention policy check (zero deletions)")
+    p_ret.add_argument("--queue", default="./data/intake_queue")
+    p_ret.add_argument("--config", default=None)
+    p_ret.set_defaults(func=cmd_retention_check)
 
 
     p_rec = sub.add_parser("reconcile", help="Re-run reconciliation and alerts against existing DB data")

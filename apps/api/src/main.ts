@@ -32,7 +32,7 @@ async function bootstrap() {
   // SEC-09: Expose Swagger docs outside production only
   if (process.env.NODE_ENV !== 'production') {
     const config = new DocumentBuilder()
-      .setTitle('TradeVault API')
+      .setTitle('TradeDesk API')
       .setDescription('Read-only SAP TRM add-on portal API for LC & BG reconciliation. Zero write-back to SAP.')
       .setVersion('1.0.0')
       .addBearerAuth()
@@ -43,7 +43,7 @@ async function bootstrap() {
 
   const port = Number(process.env.API_PORT || 3000);
   await app.listen(port);
-  console.log(`TradeVault API listening on http://localhost:${port}/api/v1`);
+  console.log(`TradeDesk API listening on http://localhost:${port}/api/v1`);
 }
 
 bootstrap();

@@ -118,6 +118,28 @@ export class DashboardController {
             valueInr: payDue.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0),
           },
         },
+        roiSummary: (() => {
+          // Strictly exclude IN_CLAIM_PERIOD BGs — only overdue/dead-past-claim BGs qualify for estimate
+          const eligible = overdue.filter((i: any) => String(i.status || '').toUpperCase() === 'OVERDUE_FOR_CLOSURE' && (i.kind === 'ISSUED_BG' || i.kind === 'SBLC'));
+          const releasableLimitInr = eligible.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0);
+          const releasableMarginFdInr = eligible.reduce((a: number, b: any) => a + Number(b.required_margin_inr || 0), 0);
+          const commissionWastedInr = eligible.reduce((a: number, b: any) => a + Number(b.commission_wasted_to_date || 0), 0);
+          const annualisedSavingsEstimateInr = eligible.reduce((a: number, b: any) => {
+            const amt = Number(b.amount_inr || 0);
+            const ratePct = Number(b.commission_rate_pct || 0.75);
+            return a + amt * (ratePct / 100);
+          }, 0);
+          const monthlyCommissionBleedInr = Math.round(annualisedSavingsEstimateInr / 12);
+          return {
+            deadBgCount: eligible.length,
+            releasableLimitInr: Math.round(releasableLimitInr),
+            releasableMarginFdInr: Math.round(releasableMarginFdInr),
+            commissionWastedInr: Math.round(commissionWastedInr),
+            monthlyCommissionBleedInr,
+            annualisedSavingsEstimateInr: Math.round(annualisedSavingsEstimateInr),
+            disclaimer: 'Estimate subject to bank confirmation & closure evidence (R11). Excludes BGs still in claim period.',
+          };
+        })(),
         exposureByBank: (snap.banks || []).map((b: any) => {
           const lc = limits.find((l) => l.bank_id === b.id && l.limit_type === 'LC');
           const bg = limits.find((l) => l.bank_id === b.id && l.limit_type === 'BG');
@@ -230,6 +252,27 @@ export class DashboardController {
           valueInr: payDue.reduce((a, b) => a + Number(b.amount_inr || 0), 0),
         },
       },
+      roiSummary: (() => {
+        const eligible = overdue.filter((i: any) => String(i.status || '').toUpperCase() === 'OVERDUE_FOR_CLOSURE' && (i.kind === 'ISSUED_BG' || i.kind === 'SBLC'));
+        const releasableLimitInr = eligible.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0);
+        const releasableMarginFdInr = eligible.reduce((a: number, b: any) => a + Number(b.required_margin_inr || 0), 0);
+        const commissionWastedInr = eligible.reduce((a: number, b: any) => a + Number(b.commission_wasted_to_date || 0), 0);
+        const annualisedSavingsEstimateInr = eligible.reduce((a: number, b: any) => {
+          const amt = Number(b.amount_inr || 0);
+          const ratePct = Number(b.commission_rate_pct || 0.75);
+          return a + amt * (ratePct / 100);
+        }, 0);
+        const monthlyCommissionBleedInr = Math.round(annualisedSavingsEstimateInr / 12);
+        return {
+          deadBgCount: eligible.length,
+          releasableLimitInr: Math.round(releasableLimitInr),
+          releasableMarginFdInr: Math.round(releasableMarginFdInr),
+          commissionWastedInr: Math.round(commissionWastedInr),
+          monthlyCommissionBleedInr,
+          annualisedSavingsEstimateInr: Math.round(annualisedSavingsEstimateInr),
+          disclaimer: 'Estimate subject to bank confirmation & closure evidence (R11). Excludes BGs still in claim period.',
+        };
+      })(),
       exposureByBank: banks.map((b) => {
         const lc = limits.find((l) => l.bankId === b.id && l.limitType === 'LC');
         const bg = limits.find((l) => l.bankId === b.id && l.limitType === 'BG');

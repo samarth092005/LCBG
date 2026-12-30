@@ -49,3 +49,44 @@ def export_finetune_jsonl(reviewed_docs: Iterable[Dict[str, Any]], out_path: str
         for rec in records:
             fh.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return {"exported": len(records), "path": str(path)}
+
+
+def compute_extraction_accuracy(reviewed_docs: Iterable[Dict[str, Any]], *, lora_target: int = 1000) -> Dict[str, Any]:
+    """Compare raw extracted fields against human-verified ``corrected_fields``."""
+    per_field: Dict[str, Dict[str, int]] = {}
+    verified_count = 0
+    exact_docs = 0
+
+    for doc in reviewed_docs:
+        if str(doc.get("review_status") or "").upper() != "VERIFIED" or not doc.get("verified_by"):
+            continue
+        raw_fields = doc.get("extracted_fields") or doc.get("fields") or {}
+        gold_fields = doc.get("corrected_fields") or {}
+        if not isinstance(gold_fields, dict) or not gold_fields:
+            continue
+        verified_count += 1
+        doc_exact = True
+        for key, gold_val in gold_fields.items():
+            stats = per_field.setdefault(str(key), {"matched": 0, "total": 0})
+            stats["total"] += 1
+            raw_val = raw_fields.get(key)
+            is_match = str(raw_val or "").strip().lower() == str(gold_val or "").strip().lower()
+            if is_match:
+                stats["matched"] += 1
+            else:
+                doc_exact = False
+        if doc_exact:
+            exact_docs += 1
+
+    field_accuracy_pct = {
+        k: round((v["matched"] / v["total"]) * 100.0, 2) if v["total"] > 0 else 0.0
+        for k, v in sorted(per_field.items())
+    }
+    return {
+        "verified_docs": verified_count,
+        "exact_match_docs": exact_docs,
+        "straight_through_pct": round((exact_docs / verified_count) * 100.0, 2) if verified_count > 0 else 0.0,
+        "field_accuracy_pct": field_accuracy_pct,
+        "lora_target_docs": lora_target,
+        "lora_readiness_pct": round(min(100.0, (verified_count / lora_target) * 100.0), 2) if lora_target > 0 else 0.0,
+    }

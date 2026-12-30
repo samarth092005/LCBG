@@ -137,6 +137,64 @@ export const OverviewPage: React.FC<{
         </div>
       </div>
 
+      {/* UC1 Dead BG Savings & ROI Opportunity */}
+      {data.roiSummary && (
+        <div
+          className="card"
+          style={{
+            marginBottom: '1.25rem',
+            display: 'flex',
+            flexWrap: 'wrap',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '1rem',
+            borderLeft: '3px solid var(--m-bg)',
+          }}
+        >
+          <div>
+            <div className="card-title" style={{ marginBottom: 4 }}>
+              UC1 Savings Opportunity ({data.roiSummary.deadBgCount} dead/overdue BGs)
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.5rem', marginTop: 6 }}>
+              <div>
+                <div className="card-sub">Releasable bank limit</div>
+                <div className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
+                  {formatInrShort(data.roiSummary.releasableLimitInr)}
+                </div>
+              </div>
+              <div>
+                <div className="card-sub">Stuck margin FD</div>
+                <div className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
+                  {formatInrShort(data.roiSummary.releasableMarginFdInr)}
+                </div>
+              </div>
+              <div>
+                <div className="card-sub">Monthly commission bleed</div>
+                <div className="mono" style={{ fontSize: 15, fontWeight: 600, color: 'var(--m-rose)' }}>
+                  {formatInrShort(data.roiSummary.monthlyCommissionBleedInr)}/mo
+                </div>
+              </div>
+              <div>
+                <div className="card-sub">Est. annual commission saved</div>
+                <div className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
+                  {formatInrShort(data.roiSummary.annualisedSavingsEstimateInr)}/yr
+                </div>
+              </div>
+            </div>
+            <div className="card-sub" style={{ marginTop: 6, fontSize: 11.5 }}>
+              {data.roiSummary.disclaimer}
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn-ghost"
+            onClick={() => onNavigate('/register?tab=bgs_issued&status=OVERDUE_FOR_CLOSURE')}
+          >
+            Review dead BGs →
+          </button>
+        </div>
+      )}
+
       {/* 2 Side-by-Side Charts */}
       <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
         <div className="card">

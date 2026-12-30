@@ -17,7 +17,7 @@ def render_digest_email(
     alerts: List[Dict[str, Any]],
     *,
     as_of: date,
-    brand: str = "TradeVault",
+    brand: str = "TradeDesk",
 ) -> Tuple[str, str, str]:
     """Return (subject, plain_text_body, html_body) for the internal daily alert digest."""
     crit = sum(1 for a in alerts if a.get("severity") == "CRITICAL")
@@ -74,9 +74,9 @@ def send_teams_webhook(
     payload = {
         "@type": "MessageCard",
         "@context": "http://schema.org/extensions",
-        "summary": f"TradeVault Alerts — {as_of.isoformat()}",
+        "summary": f"TradeDesk Alerts — {as_of.isoformat()}",
         "themeColor": "DC2626" if any(a.get("severity") == "CRITICAL" for a in alerts) else "2563EB",
-        "title": f"TradeVault: {len(alerts)} open alert(s) as of {as_of.isoformat()}",
+        "title": f"TradeDesk: {len(alerts)} open alert(s) as of {as_of.isoformat()}",
         "text": "\n".join(f"- **[{a.get('severity')}] {a.get('rule_id')}** — {a.get('title')}" for a in alerts[:15]),
     }
     if dry_run or not url:

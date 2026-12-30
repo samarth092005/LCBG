@@ -2,6 +2,17 @@
 lc_presentation_days_default: 21
 insurance_min_pct: 110
 agent_min_confidence: 0.90
+ocr_confidence:
+  high_min: 0.92
+  medium_min: 0.75
+  auto_pass_enabled: false
+  critical_fields:
+    - bank_ref_no
+    - beneficiary_name
+    - amount
+    - currency
+    - expiry_date
+    - claim_expiry_date
 bank_exam_normal_days: 5
 bg_verify_sla_working_days: 5
 limit_warning_pct: 90

@@ -1,0 +1,61 @@
+# SAP S/4HANA Cloud Public Edition — read-only adapter configuration (template)
+# IMPORTANT: Exact released OData API service names, communication scenario IDs,
+# and field mappings MUST be confirmed in the client's Public Cloud tenant and
+# SAP Business Accelerator Hub during Week-1 discovery before enabling.
+#
+# Safety: This adapter is strictly GET-only and stays OFF unless both
+# SAP_PUBLIC_CLOUD_ENABLED=true and SAP_PUBLIC_CLOUD_READ_ONLY_ACK=true in .env.
+
+system:
+  edition: public_cloud
+  reference_app: FTRTLC00   # Process Trade Finance Transactions - Collective Processing
+  scope_items:
+    - "49D"                 # Letter of Credit Management (confirm activated in tenant)
+    - "2NZ"                 # Bank Guarantee Management (confirm activated in tenant)
+  odata_version: v4
+  company_codes:
+    - "1000"
+  page_size: 1000
+  timeout_seconds: 60
+  max_retries: 2
+
+# Placeholder dataset definitions — replace service/entity_set with verified
+# released APIs from the client's SAP Business Accelerator Hub & Communication Arrangement.
+datasets:
+  deals:
+    service: CONFIRM_WITH_CLIENT_TRADE_FINANCE_API
+    entity_set: CONFIRM_WITH_CLIENT_DEAL_ENTITY
+    output_prefix: deals_public_cloud
+    delta_field: LastChangeDateTime
+    company_code_field: CompanyCode
+    product_type_field: FinancialInstrProductCategory
+    optional: false
+    fields:
+      CompanyCode: company_code
+      FinancialTransaction: transaction_no
+      FinancialInstrProductCategory: product_type
+      ExternalReference: external_ref
+      Counterparty: counterparty
+      NominalAmount: amount
+      Currency: currency
+      StartDate: start_date
+      EndDate: end_date
+      ClaimExpiryDate: claim_expiry_date
+      ActivityStatus: activity_status
+      LastChangeDateTime: changed_on
+
+  flows:
+    service: CONFIRM_WITH_CLIENT_TRADE_FINANCE_API
+    entity_set: CONFIRM_WITH_CLIENT_FLOW_ENTITY
+    output_prefix: flows_public_cloud
+    delta_field: LastChangeDateTime
+    company_code_field: CompanyCode
+    optional: true
+    fields:
+      FinancialTransaction: transaction_no
+      FlowSequence: flow_seq
+      FlowType: flow_type
+      Amount: amount
+      Currency: currency
+      DueDate: due_date
+      Posted: posted

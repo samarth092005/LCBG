@@ -1,4 +1,4 @@
-# TradeVault — AI Architecture (Hybrid Cloud + Hugging Face Ready)
+# TradeDesk — AI Architecture (Hybrid Cloud + Hugging Face Ready)
 
 ## Design Principle
 **Rules decide, AI explains & drafts, Humans approve.**

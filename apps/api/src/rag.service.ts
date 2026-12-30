@@ -166,7 +166,7 @@ export class RagService {
       {
         source: 'policy/closure_checklist_c1_c5',
         docType: 'POLICY',
-        text: 'TradeVault Closure Checklist (C1–C5): Unknown facts are treated as NOT done. Closing an issued BG requires bank cancellation advice or beneficiary release letter, original BG return where applicable, margin FD release confirmation, and FI GL tie-out.',
+        text: 'TradeDesk Closure Checklist (C1–C5): Unknown facts are treated as NOT done. Closing an issued BG requires bank cancellation advice or beneficiary release letter, original BG return where applicable, margin FD release confirmation, and FI GL tie-out.',
       },
     ];
     for (const r of refNotes) {

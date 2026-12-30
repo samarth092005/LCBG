@@ -1,4 +1,4 @@
-# TradeVault — SAP BTP ↔ S21 Deployment & Connectivity Guide
+# TradeDesk — SAP BTP ↔ S21 Deployment & Connectivity Guide
 
 > **Safety Rule:** Always connect BTP to SAP S21 using a dedicated **display-only** technical user (`LCBG_READ`, `ACTVT=03`, `S_SERVICE` only). **Never** store `int_samarth` (`SAP_ALL`) credentials in BTP Destinations or Git.
 
@@ -11,7 +11,7 @@ User Browser (HTTPS)
    │
    ▼
 SAP BTP App Router (approuter/xs-app.json + XSUAA JWT)
-   ├── /            → TradeVault React Web UI (HTML5 Repo)
+   ├── /            → TradeDesk React Web UI (HTML5 Repo)
    └── /api/v1/*    → tradevault-api (NestJS) → PostgreSQL DB
                                  │
                                  ▼
@@ -83,9 +83,9 @@ Click **Check Connection** → must return `200 OK` / reachable.
 ## 4. XSUAA Role Collections (SoD-Compliant)
 
 After deploying `mta.yaml` with `xs-security.json`, assign users in **BTP Cockpit → Security → Role Collections:**
-- **TradeVault Viewer** → Auditors / read-only stakeholders
-- **TradeVault Maker** → Treasury ops / contract owners
-- **TradeVault Approver (CFO)** → CFO / authorized approvers *(do **not** assign Maker + Approver to the same user)*
+- **TradeDesk Viewer** → Auditors / read-only stakeholders
+- **TradeDesk Maker** → Treasury ops / contract owners
+- **TradeDesk Approver (CFO)** → CFO / authorized approvers *(do **not** assign Maker + Approver to the same user)*
 
 ---
 

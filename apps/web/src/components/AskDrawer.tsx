@@ -474,7 +474,7 @@ export const AskDrawer: React.FC<{
       className="backdrop"
       role="dialog"
       aria-modal="true"
-      aria-label="Ask TradeVault assistant"
+      aria-label="Ask TradeDesk assistant"
       onClick={onClose}
       style={{ position: 'fixed', inset: 0, zIndex: 90 }}
     >
@@ -486,7 +486,7 @@ export const AskDrawer: React.FC<{
         {/* Header */}
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', borderBottom: '1px solid var(--m-border)' }}>
           <div>
-            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>Ask TradeVault</h3>
+            <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>Ask TradeDesk</h3>
             <div style={{ fontSize: 11, color: 'var(--m-subtle)', marginTop: 2 }}>
               {activeRef ? 'Case assistant · Read-only' : 'Read-only assistant'}
             </div>
