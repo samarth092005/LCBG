@@ -81,4 +81,86 @@ export class EngineClientService {
     ].join('\n');
     return runPythonJson<T>(script, { deals, as_of: asOf }, 10000);
   }
+
+  /** AR-2 / AR-3: Single rule runner over HTTP (zero duplicated TS rule logic). */
+  async evaluateRules<T = { kind: string; results: Array<Record<string, unknown>> }>(
+    kind: string,
+    inputs: Record<string, unknown>,
+  ): Promise<T> {
+    if (this.baseUrl) {
+      const resp = await fetch(`${this.baseUrl}/rules/evaluate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind, inputs }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!resp.ok) {
+        throw new Error(`Engine HTTP /rules/evaluate failed: ${resp.status}`);
+      }
+      return (await resp.json()) as T;
+    }
+
+    const script = [
+      'import json, sys',
+      'from lcbg_engine.config_engine import evaluate_config_rules',
+      'p = json.load(sys.stdin)',
+      'res = evaluate_config_rules(str(p.get("kind") or ""), p.get("inputs") or {})',
+      'print(json.dumps({"kind": p.get("kind"), "results": [{"rule_id": r.rule_id, "status": r.status, "severity": r.severity, "message": r.message, "fix": r.fix} for r in res]}))',
+    ].join('\n');
+    return runPythonJson<T>(script, { kind, inputs }, 10000);
+  }
+
+  /** AR-2 / AR-3: Derive blockers from the canonical Python engine. */
+  async deriveBlockers<T = { deal_no?: string; blockers: Array<Record<string, unknown>> }>(
+    state: Record<string, unknown>,
+  ): Promise<T> {
+    if (this.baseUrl) {
+      const resp = await fetch(`${this.baseUrl}/blockers`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!resp.ok) {
+        throw new Error(`Engine HTTP /blockers failed: ${resp.status}`);
+      }
+      return (await resp.json()) as T;
+    }
+
+    const script = [
+      'import json, sys',
+      'from lcbg_engine.blockers import derive_blockers',
+      's = json.load(sys.stdin)',
+      'bs = derive_blockers(s)',
+      'print(json.dumps({"deal_no": s.get("deal_no"), "blockers": [{"id": b.id, "deal_no": b.deal_no, "step": b.step, "rule_id": b.rule_id, "why": b.why, "whose_move": b.whose_move, "reason_code": b.reason_code, "days_waiting": b.days_waiting, "normal_days": b.normal_days, "severity": b.severity, "fix_types": b.fix_types, "status": "CLEARED" if b.cleared else "OPEN"} for b in bs]}))',
+    ].join('\n');
+    return runPythonJson<T>(script, state, 10000);
+  }
+
+  /** N-09 / AR-3: Portal-vs-SAP closure reconciliation check. */
+  async reconcilePortalVsSap<T = { breaks: Array<Record<string, unknown>> }>(
+    instruments: Array<Record<string, unknown>>,
+  ): Promise<T> {
+    if (this.baseUrl) {
+      const resp = await fetch(`${this.baseUrl}/recon/portal-vs-sap`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ instruments }),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!resp.ok) {
+        throw new Error(`Engine HTTP /recon/portal-vs-sap failed: ${resp.status}`);
+      }
+      return (await resp.json()) as T;
+    }
+
+    const script = [
+      'import json, sys',
+      'from lcbg_engine.reconcile.engine import reconcile_portal_vs_sap',
+      'p = json.load(sys.stdin)',
+      'bs = reconcile_portal_vs_sap(p.get("instruments") or [])',
+      'print(json.dumps({"breaks": [{"check_id": b.check_id, "break_type": b.break_type, "instrument_id": b.instrument_id, "bank_id": b.bank_id, "field": b.field, "sap_value": b.sap_value, "bank_value": b.bank_value, "diff_inr": str(b.diff_inr)} for b in bs]}))',
+    ].join('\n');
+    return runPythonJson<T>(script, { instruments }, 10000);
+  }
 }

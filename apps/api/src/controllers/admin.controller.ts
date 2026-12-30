@@ -36,6 +36,8 @@ import {
 import { getRepoRoot, runPythonJson } from '../common/python-runner';
 import { assertFileValid, getDataDir, sha256Buffer } from '../common/upload.util';
 import { DataService, serializeJson } from '../data.service';
+import { PortalVsSapReconDto, RulesEvaluateDto, UpdateSettingDto } from '../dto/write-endpoints.dto';
+import { EngineClientService } from '../engine-client.service';
 import { renderDraftLetter } from '../mail/templates';
 import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from '../reports.service';
 
@@ -49,6 +51,7 @@ export class AdminController {
     private readonly reports: ReportsService,
     private readonly ai: AiService,
     private readonly auth: AuthService,
+    private readonly engine: EngineClientService,
   ) {}
 
   @Get('admin/code-map')
@@ -103,7 +106,7 @@ export class AdminController {
   ]);
 
   @Put('admin/settings/:key')
-  async updateSetting(@Param('key') key: string, @Body() body: { value: any }, @Headers('x-dev-user') email?: string) {
+  async updateSetting(@Param('key') key: string, @Body() body: UpdateSettingDto, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
     this.auth.assertApprover(user.role, 'updating system settings');
     if (!AdminController.ALLOWED_SETTING_KEYS.has(key)) {
@@ -117,6 +120,18 @@ export class AdminController {
     });
     await this.data.logEvent(user, 'SETTING_UPDATED', 'setting', key, prev?.value, body.value);
     return row;
+  }
+
+  /** AR-2 / AR-3: Canonical rule evaluation delegated to Python engine HTTP service. */
+  @Post('admin/rules/evaluate')
+  async evaluateRules(@Body() body: RulesEvaluateDto) {
+    return this.engine.evaluateRules(body.kind, body.inputs);
+  }
+
+  /** N-09 / AR-3: Portal-vs-SAP closure drift check delegated to Python engine HTTP service. */
+  @Post('admin/recon/portal-vs-sap')
+  async checkPortalVsSap(@Body() body: PortalVsSapReconDto) {
+    return this.engine.reconcilePortalVsSap(body.instruments);
   }
 
   @Get('admin/runs')

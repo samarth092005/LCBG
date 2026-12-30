@@ -97,6 +97,12 @@ function daysBetween(fromIso: string | null | undefined, toIso: string): number 
   return Math.max(0, Math.floor((to - from) / 86_400_000));
 }
 
+/**
+ * @deprecated AR-2: Canonical rule & blocker evaluation lives in the Python engine
+ * (`services/engine/lcbg_engine/blockers.py` & `config/rules.yaml`) and is called via
+ * `EngineClientService.evaluateRules()` / `deriveBlockers()`. Keep this helper strictly
+ * as an offline fallback for snapshot-mode tests when `ENGINE_URL` is unset.
+ */
 export function deriveBlockersForInstrument(
   inst: {
     deal_no?: string | null;

@@ -32,17 +32,24 @@ services:
       DATABASE_URL: postgresql://lcbg:lcbg@db:5432/lcbg
       DATA_DIR: /data
       SOURCE_MODE: ${SOURCE_MODE:-dummy}
-      AS_OF_DATE: ${AS_OF_DATE:-2027-03-24}
+      AS_OF_DATE: ${AS_OF_DATE:-}
       SMTP_HOST: mailhog
       SMTP_PORT: 1025
       AGENTS_ENABLED: ${AGENTS_ENABLED:-false}
+    ports:
+      - "8000:8000"
     volumes:
       - ../data:/data
       - ../config:/app/config:ro
     depends_on:
       db:
         condition: service_healthy
-    command: ["sleep", "infinity"]
+    healthcheck:
+      test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=2)\""]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    command: ["python", "-m", "lcbg_engine.http_service", "--host", "0.0.0.0", "--port", "8000"]
 
   api:
     build:
@@ -66,6 +73,8 @@ services:
       - ../data:/data
     depends_on:
       db:
+        condition: service_healthy
+      engine:
         condition: service_healthy
 
   web:
@@ -95,6 +104,8 @@ services:
       - ../config:/app/config:ro
     depends_on:
       db:
+        condition: service_healthy
+      engine:
         condition: service_healthy
     command:
       - sh

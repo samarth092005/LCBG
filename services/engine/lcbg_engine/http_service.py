@@ -17,7 +17,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
 
 from lcbg_engine.agents.guardrails import evaluate_guardrails
+from lcbg_engine.blockers import derive_blockers
+from lcbg_engine.config_engine import evaluate_config_rules
 from lcbg_engine.exceptions import evaluate_daily_exceptions
+from lcbg_engine.reconcile.engine import reconcile_portal_vs_sap
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
 log = logging.getLogger("lcbg.engine.http")
@@ -79,6 +82,64 @@ class EngineHandler(BaseHTTPRequestHandler):
                 as_of_raw = body.get("as_of") if isinstance(body, dict) else None
                 as_of = date.fromisoformat(str(as_of_raw)[:10]) if as_of_raw else date.today()
                 self._send_json(200, {"as_of": as_of.isoformat(), "exceptions": evaluate_daily_exceptions(deals or [], as_of)})
+            elif self.path == "/rules/evaluate":
+                kind = str((body or {}).get("kind") or "")
+                inputs = (body or {}).get("inputs") or {}
+                results = evaluate_config_rules(kind, inputs)
+                self._send_json(200, {
+                    "kind": kind,
+                    "results": [
+                        {
+                            "rule_id": r.rule_id,
+                            "status": r.status,
+                            "severity": r.severity,
+                            "message": r.message,
+                            "fix": r.fix,
+                        }
+                        for r in results
+                    ],
+                })
+            elif self.path == "/blockers":
+                state = _coerce_dates(body if isinstance(body, dict) else {})
+                blockers = derive_blockers(state)
+                self._send_json(200, {
+                    "deal_no": state.get("deal_no"),
+                    "blockers": [
+                        {
+                            "id": b.id,
+                            "deal_no": b.deal_no,
+                            "step": b.step,
+                            "rule_id": b.rule_id,
+                            "why": b.why,
+                            "whose_move": b.whose_move,
+                            "reason_code": b.reason_code,
+                            "days_waiting": b.days_waiting,
+                            "normal_days": b.normal_days,
+                            "severity": b.severity,
+                            "fix_types": b.fix_types,
+                            "status": "CLEARED" if b.cleared else "OPEN",
+                        }
+                        for b in blockers
+                    ],
+                })
+            elif self.path == "/recon/portal-vs-sap":
+                instruments = (body or {}).get("instruments") or []
+                breaks = reconcile_portal_vs_sap(instruments)
+                self._send_json(200, {
+                    "breaks": [
+                        {
+                            "check_id": b.check_id,
+                            "break_type": b.break_type,
+                            "instrument_id": b.instrument_id,
+                            "bank_id": b.bank_id,
+                            "field": b.field,
+                            "sap_value": b.sap_value,
+                            "bank_value": b.bank_value,
+                            "diff_inr": str(b.diff_inr),
+                        }
+                        for b in breaks
+                    ],
+                })
             else:
                 self._send_json(404, {"error": f"Unknown route: {self.path}"})
                 return

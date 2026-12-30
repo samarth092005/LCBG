@@ -16,6 +16,7 @@ import { AgentsController } from './controllers/agents.controller';
 import { InstrumentsController } from './controllers/instruments.controller';
 import { ReconController } from './controllers/recon.controller';
 import { DataService, serializeJson } from './data.service';
+import { EngineClientService } from './engine-client.service';
 import { OidcGuard } from './oidc.guard';
 import { RagService } from './rag.service';
 import { REPORTS_CATALOG, ReportsService, toCsv } from './reports.service';
@@ -491,7 +492,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
       prisma: { setting: { findUnique: jest.fn(), upsert: jest.fn() } },
       logEvent: jest.fn(),
     } as unknown as DataService;
-    const ctrlV = new AdminController(mockViewer, {} as ReportsService, new AiService(), new AuthService());
+    const ctrlV = new AdminController(mockViewer, {} as ReportsService, new AiService(), new AuthService(), new EngineClientService());
     await expect(ctrlV.updateSetting('signoff_max_open_break_inr', { value: 999999 }, 'viewer@demo.local')).rejects.toThrow(ForbiddenException);
 
     const mockApprover = {
@@ -499,7 +500,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
       prisma: { setting: { findUnique: jest.fn(), upsert: jest.fn() } },
       logEvent: jest.fn(),
     } as unknown as DataService;
-    const ctrlA = new AdminController(mockApprover, {} as ReportsService, new AiService(), new AuthService());
+    const ctrlA = new AdminController(mockApprover, {} as ReportsService, new AiService(), new AuthService(), new EngineClientService());
     await expect(ctrlA.updateSetting('arbitrary_evil_key', { value: true }, 'approver@demo.local')).rejects.toThrow();
   });
 
@@ -517,7 +518,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
     const mockData = {
       getUser: jest.fn().mockResolvedValue({ email: 'viewer@demo.local', role: 'VIEWER', profit_centers: [] }),
     } as unknown as DataService;
-    const ctrl = new AdminController(mockData, {} as ReportsService, new AiService(), new AuthService());
+    const ctrl = new AdminController(mockData, {} as ReportsService, new AiService(), new AuthService(), new EngineClientService());
     await expect(ctrl.triggerPipeline({ as_of: '2027-03-24' }, 'viewer@demo.local')).rejects.toThrow(ForbiddenException);
   });
 

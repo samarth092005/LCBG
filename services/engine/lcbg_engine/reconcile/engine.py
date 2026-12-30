@@ -82,6 +82,7 @@ def reconcile_statement(
                 ))
 
     matched_inst_ids = set()
+    matched_stmt_refs = set()
 
     for line in statement_lines:
         l_ref = normalise_ref(line.get("bank_ref_no"))
@@ -90,6 +91,22 @@ def reconcile_statement(
         l_issue: Optional[date] = line.get("issue_date")
         l_party = line.get("counterparty_name") or ""
         l_status = (line.get("status") or "OPEN").upper()
+
+        # C9: Strict 1-to-1 statement matching — flag duplicate statement lines with same bank_ref_no
+        if l_ref and l_ref in matched_stmt_refs:
+            breaks.append(ReconBreakItem(
+                check_id="R1",
+                break_type="DUPLICATE_STMT_LINE",
+                instrument_id=None,
+                bank_id=bank_id,
+                statement_line_id=line.get("id"),
+                field="bank_ref_no",
+                sap_value="Already matched 1-to-1",
+                bank_value=line.get("bank_ref_no"),
+                diff_inr=r2(Decimal(str(line.get("amount_inr") or l_amt))),
+            ))
+            match_results.append({"line_id": line.get("id"), "instrument_id": None, "method": "DUPLICATE_STMT_LINE"})
+            continue
 
         matched: Optional[Dict[str, Any]] = None
         method = "NONE"
@@ -165,6 +182,8 @@ def reconcile_statement(
             continue
 
         matched_inst_ids.add(matched.get("id"))
+        if l_ref:
+            matched_stmt_refs.add(l_ref)
         match_results.append({"line_id": line.get("id"), "instrument_id": matched.get("id"), "method": method})
 
         sap_status = matched.get("status", "")
@@ -335,7 +354,8 @@ def reconcile_flows_and_postings(
 
         cands = [
             p for p in postings
-            if p.get("instrument_id") == inst_id
+            if p.get("id") not in matched_posting_ids
+            and p.get("instrument_id") == inst_id
             and (p.get("flow_id") == fl.get("id") or (
                 p.get("flow_id") is None
                 and abs(Decimal(str(p.get("amount") or 0)) - f_amt) <= Decimal("1")
@@ -449,3 +469,46 @@ def reconcile_outstanding_tieout(
         "status": "MATCH" if expired_open_count == 0 else "BREAK",
     })
     return results
+
+
+def reconcile_portal_vs_sap(
+    instruments: List[Dict[str, Any]],
+) -> List[ReconBreakItem]:
+    """N-09: Detect closure drift between TradeVault portal workflow and SAP S21 TRM.
+
+    - PORTAL_CLOSED_SAP_OPEN: Case was marked CLOSED in the portal, but SAP still reports it open
+      (risk: ongoing commission charges and blocked NFB limit).
+    - SAP_CLOSED_PORTAL_OPEN: SAP reports CLOSED/settled, while portal closure workflow is still open.
+    """
+    breaks: List[ReconBreakItem] = []
+    for inst in instruments:
+        sap_status = str(inst.get("sap_status") or inst.get("status") or "").upper()
+        portal_status = str(inst.get("portal_status") or inst.get("closure_status") or "").upper()
+        portal_closed = bool(inst.get("portal_closed")) or portal_status == "CLOSED"
+        sap_closed = sap_status in ("CLOSED", "SETTLED", "CANCELLED")
+        amt_inr = inst.get("amount_inr")
+        diff = r2(Decimal(str(amt_inr))) if amt_inr is not None else Decimal("0.00")
+
+        if portal_closed and not sap_closed:
+            breaks.append(ReconBreakItem(
+                check_id="R1",
+                break_type="PORTAL_CLOSED_SAP_OPEN",
+                instrument_id=inst.get("id") or inst.get("deal_no"),
+                bank_id=inst.get("bank_id"),
+                field="status",
+                sap_value=sap_status or "ACTIVE",
+                bank_value="PORTAL_CLOSED",
+                diff_inr=diff,
+            ))
+        elif sap_closed and portal_status and portal_status != "CLOSED":
+            breaks.append(ReconBreakItem(
+                check_id="R1",
+                break_type="SAP_CLOSED_PORTAL_OPEN",
+                instrument_id=inst.get("id") or inst.get("deal_no"),
+                bank_id=inst.get("bank_id"),
+                field="status",
+                sap_value=sap_status,
+                bank_value=f"PORTAL_{portal_status}",
+                diff_inr=Decimal("0.00"),
+            ))
+    return breaks

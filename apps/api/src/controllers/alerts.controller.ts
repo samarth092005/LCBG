@@ -36,6 +36,7 @@ import {
 import { getRepoRoot, runPythonJson } from '../common/python-runner';
 import { assertFileValid, getDataDir, sha256Buffer } from '../common/upload.util';
 import { DataService, serializeJson } from '../data.service';
+import { AlertDecisionDto } from '../dto/write-endpoints.dto';
 import { renderDraftLetter } from '../mail/templates';
 import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from '../reports.service';
 
@@ -84,7 +85,7 @@ export class AlertsController {
   }
 
   @Post('alerts/:id/decision')
-  async decideAlert(@Param('id') id: string, @Body() body: { decision: string; note: string }, @Headers('x-dev-user') email?: string) {
+  async decideAlert(@Param('id') id: string, @Body() body: AlertDecisionDto, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
     if (this.data.useSnapshot) {

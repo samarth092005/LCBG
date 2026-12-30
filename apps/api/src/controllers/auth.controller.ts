@@ -37,6 +37,7 @@ import {
 import { getRepoRoot, runPythonJson } from '../common/python-runner';
 import { assertFileValid, getDataDir, sha256Buffer } from '../common/upload.util';
 import { DataService, serializeJson } from '../data.service';
+import { LoginDto } from '../dto/write-endpoints.dto';
 import { EngineClientService } from '../engine-client.service';
 import { renderDraftLetter } from '../mail/templates';
 import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from '../reports.service';
@@ -78,8 +79,8 @@ export class AuthController {
 
   @Public()
   @Post('auth/login')
-  login(@Body() body: { email?: string; password?: string }) {
-    return this.auth.login(body?.email || '', body?.password || '');
+  login(@Body() body: LoginDto) {
+    return this.auth.login(body.email, body.password);
   }
 
   @Post('auth/logout')
