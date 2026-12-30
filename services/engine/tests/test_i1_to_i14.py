@@ -153,7 +153,7 @@ class TestImprovementsI1ToI13(unittest.TestCase):
                 "deal_no": "LC-EDPMS",
                 "kind": "EXPORT_LC",
                 "status": "ACTIVE",
-                "latest_shipment_date": "2026-06-01",
+                "latest_shipment_date": "2025-12-01",
                 "realisation_closed": False,
                 "discrepancy_received_date": "2027-03-18",
                 "amount_inr": 4_000_000,

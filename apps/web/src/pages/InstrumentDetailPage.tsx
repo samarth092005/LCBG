@@ -89,9 +89,15 @@ export const InstrumentDetailPage: React.FC<{
     apiFetch(`/instruments/${id}/deal-state`, user.email)
       .then(setDealState)
       .catch(() => {});
-    apiFetch(`/instruments/${id}/postings`, user.email)
-      .then((d) => { setPostings(d.postings); setPostingsErr(''); })
-      .catch((e) => { setPostings(null); setPostingsErr(e.message); });
+    const canSeePostings = ['APPROVER', 'FINANCE', 'TREASURY_HEAD', 'CFO', 'AUDITOR', 'ADMIN'].includes(String(user.role || '').toUpperCase());
+    if (canSeePostings) {
+      apiFetch(`/instruments/${id}/postings`, user.email)
+        .then((d) => { setPostings(d.postings); setPostingsErr(''); })
+        .catch((e) => { setPostings(null); setPostingsErr(e.message); });
+    } else {
+      setPostings(null);
+      setPostingsErr('');
+    }
   };
 
   useEffect(() => { load(); }, [id, user.email]);

@@ -245,6 +245,7 @@ export class UploadsController {
         'BILL_OF_ENTRY',
         'LC_SCAN',
         'BG_SCAN',
+        'ISSUE_ADVICE',
       ].includes(upperDocType);
       let extraction = needsContentCheck
         ? extractAndVerifyAdvice(file.buffer, file.originalname, upperDocType, snapInst)
@@ -257,7 +258,7 @@ export class UploadsController {
         if (aiGate.allowed) {
           try {
             const ocrRes = await this.ocrExtractDocument(file, snapInst.deal_no || String(snapInst.id), email);
-            if (ocrRes && (ocrRes as any).ok) {
+            if (ocrRes && (ocrRes as any).ok && String((ocrRes as any).provider || '').toLowerCase() !== 'stub') {
               const fields: Record<string, any> = (ocrRes as any).fields || {};
               const issues: string[] = [...((ocrRes as any).warnings || [])];
               const expectedRef = String(snapInst.bank_ref_no || snapInst.deal_no || '').trim().toUpperCase();

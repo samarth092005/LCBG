@@ -311,8 +311,8 @@ def evaluate_guardrails(
             outcomes.append(GuardrailOutcome("R12", "WARN", f"IDPMS overdue: Import LC settled {(as_of - settle_d).days}d ago without BOE"))
     if kind == "EXPORT_LC" and context.get("shipment_date") and not context.get("realisation_closed") and as_of:
         sh_d = _parse_date(context.get("shipment_date"))
-        if sh_d and (as_of - sh_d).days >= 240:
-            sev = "WARN" if (as_of - sh_d).days < 270 else "BLOCK"
+        if sh_d and (as_of - sh_d).days >= 420:
+            sev = "WARN" if (as_of - sh_d).days < 450 else "BLOCK"
             outcomes.append(GuardrailOutcome("R12", sev, f"EDPMS risk: Export LC shipped {(as_of - sh_d).days}d ago without realisation"))
     currency = str(context.get("currency") or "INR").upper()
     if currency != "INR" and context.get("fx_reval_checked") is False:

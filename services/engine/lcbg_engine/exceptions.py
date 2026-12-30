@@ -254,7 +254,7 @@ def evaluate_daily_exceptions(
                         "EX-13",
                         "CRITICAL" if age_days >= 180 else "HIGH",
                         d,
-                        f"IDPMS compliance risk: settled {age_days}d ago with no BOE recorded.",
+                        f"IDPMS follow-up: settled {age_days}d ago with no BOE (FEMA 2026: contract-based term; ≤₹10 L closable via importer declaration).",
                         rule_id="R12",
                         owner="IMPORTS",
                         days_to_deadline=180 - age_days,
@@ -264,15 +264,15 @@ def evaluate_daily_exceptions(
         # EX-14: Export LC EDPMS 9-month (270d) realisation window (warn at 240d)
         if kind == "EXPORT_LC" and shipment_date and not d.get("realisation_closed"):
             age_days = (as_of - shipment_date).days
-            if age_days >= 240:
+            if age_days >= 420:
                 add(
                     "EX-14",
-                    "CRITICAL" if age_days >= 270 else "HIGH",
+                    "CRITICAL" if age_days >= 450 else "HIGH",
                     d,
-                    f"EDPMS risk: export LC shipped {age_days}d ago without bank realisation.",
+                    f"EDPMS risk: export LC shipped {age_days}d ago without realisation (15-month / 450d window).",
                     rule_id="R12",
                     owner="EXPORT_DESK",
-                    days_to_deadline=270 - age_days,
+                    days_to_deadline=450 - age_days,
                     suggested_next_action="Follow up with negotiating bank for realisation advice / EDPMS closure",
                 )
 
@@ -318,14 +318,14 @@ def evaluate_daily_exceptions(
     # EX-12: Bank NFB limit utilisation above threshold (default 90%)
     for lim in (limits or []):
         util_pct = Decimal(str(lim.get("utilisation_pct") or 0))
-        if util_pct >= limit_warn_pct:
+        headroom = Decimal(str(lim.get("sanctioned_inr") or 0)) - Decimal(str(lim.get("used_inr") or 0))
+        if headroom < 0 or util_pct >= limit_warn_pct:
             bank_name = lim.get("bank_short") or lim.get("bank_id") or "UNKNOWN"
             ltype = lim.get("limit_type") or "NFB"
-            headroom = Decimal(str(lim.get("sanctioned_inr") or 0)) - Decimal(str(lim.get("used_inr") or 0))
             out.append({
                 "exception_id": "EX-12",
                 "rule_id": "R01",
-                "severity": "HIGH" if util_pct < Decimal("95") else "CRITICAL",
+                "severity": "CRITICAL" if headroom < 0 or util_pct >= Decimal("95") else "HIGH",
                 "deal_no": None,
                 "bank_ref_no": f"{bank_name}-{ltype}",
                 "bank": bank_name,

@@ -270,6 +270,9 @@ export function syncAutoClosureChecks(
     else if (code === 'BG_3') cc.done = docs.has('CANCELLATION_ADVICE');
     else if (code === 'BG_4') cc.done = claimExpired || status === 'CLOSED';
     else if (code === 'BG_8') cc.done = status === 'CLOSED';
+    else if (code === 'LC_1') cc.done = status === 'PAID' || status === 'CLOSED' || docs.has('PAYMENT_ADVICE');
+    else if (code === 'LC_4') cc.done = docs.has('BILL_OF_ENTRY');
+    else if (code === 'LC_5') cc.done = status === 'CLOSED';
   }
 
   const doneCount = checks.filter((c) => c.done).length;

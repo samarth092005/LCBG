@@ -151,6 +151,8 @@ export class AdminController {
     'signoff_max_open_break_inr',
     'dlp_days',
     'default_bg_margin_pct',
+    'default_lc_margin_pct',
+    'gst_rate',
     'agents_enabled',
     'alert_expiry_days',
     'alert_claim_days',

@@ -609,6 +609,8 @@ export class InstrumentsController {
       bank: string;
       amount_inr: number;
       end_date?: string;
+      latest_shipment_date?: string;
+      presentation_days?: number;
       claim_expiry_date?: string;
       contract_end_date?: string;
       margin_pct?: number;
@@ -632,6 +634,24 @@ export class InstrumentsController {
     if (body?.kind === 'ISSUED_BG' && !body?.claim_expiry_date) issues.push('BG claim expiry date is required (DB-01).');
     if (body?.end_date && body?.claim_expiry_date && body.claim_expiry_date < body.end_date) {
       issues.push('BG claim expiry date must be on or after validity date (DB-01).');
+    }
+    // BG-04: Short claim period (< 1 year) -> legal-review flag (not hard block, Contract Act s.28 / Delhi HC L&T v PNB)
+    if (body?.kind === 'ISSUED_BG' && body?.end_date && body?.claim_expiry_date && body.claim_expiry_date >= body.end_date) {
+      const claimDays = Math.round((new Date(body.claim_expiry_date).getTime() - new Date(body.end_date).getTime()) / 86400000);
+      if (claimDays < 365) {
+        checks.CLAIM_PERIOD_REVIEW = { pass: true, status: 'WARN', detail: `Claim period is ${claimDays}d (< 1 year). Legal review recommended (Contract Act s.28).` };
+      }
+    }
+    // LC-07: UCP 600 art. 14(c) 21-day presentation period pre-check
+    if (body?.kind === 'IMPORT_LC' && body?.end_date && body?.latest_shipment_date) {
+      const pres = Number(body.presentation_days ?? 21);
+      const gapDays = Math.round((new Date(body.end_date).getTime() - new Date(body.latest_shipment_date).getTime()) / 86400000);
+      if (gapDays < pres) {
+        issues.push(`LC expiry must be at least ${pres} calendar days after latest shipment date (UCP 600 art. 14(c)).`);
+        checks.R03 = { pass: false, detail: `Only ${gapDays}d between shipment and expiry (min ${pres}d).` };
+      } else {
+        checks.R03 = { pass: true, detail: `${gapDays}d presentation window (≥ ${pres}d).` };
+      }
     }
 
     // R01: Bank limit headroom check
@@ -858,12 +878,16 @@ export class InstrumentsController {
       throw new ConflictException('Contract Owner confirmation is required before Treasury closure approval.');
     }
     this.auth.assertMakerNotChecker(inst.uc1_workflow.owner_confirmed_by, user.email, 'UC1 closure approval');
-    // C1: Require a second-user-confirmed CANCELLATION bank event (never raw upload alone).
+    // LC-02: Paid LCs close via payment/LC checklist rather than a BG cancellation advice.
+    const isLcKind = String(inst.kind || '').toUpperCase().includes('LC') && String(inst.kind || '').toUpperCase() !== 'SBLC';
+    const hasPaymentEvent = (inst.bank_events || []).some((e: any) => e.event_type === 'PAYMENT');
+    const isPaidLc = isLcKind && (String(inst.status || '').toUpperCase() === 'PAID' || String(inst.status || '').toUpperCase() === 'EXPIRED_UNUTILISED' || hasPaymentEvent);
+    // C1: Require a second-user-confirmed CANCELLATION bank event for BGs (never raw upload alone).
     const confirmedCancelEvent = (inst.bank_events || []).find(
       (e: any) => e.event_type === 'CANCELLATION' && e.confirmation_status === 'CONFIRMED' && e.confirmed_by && e.confirmed_by !== e.recorded_by,
     );
     const hasApprovedIndemnity = Boolean(inst.indemnity_approved);
-    if (!confirmedCancelEvent && !hasApprovedIndemnity) {
+    if (!isPaidLc && !confirmedCancelEvent && !hasApprovedIndemnity) {
       throw new ConflictException('R11/C1 violation: A second-user-confirmed CANCELLATION bank event (or approved CLOSURE_NO_ORIGINAL gate) is required before closing.');
     }
     // C2: Pre-closure checklist items must be complete unless CLOSURE_NO_ORIGINAL is approved.
@@ -883,7 +907,21 @@ export class InstrumentsController {
     inst.uc1_workflow.treasury_approved_by = user.email;
     inst.uc1_workflow.treasury_approved_at = new Date().toISOString();
     inst.uc1_workflow.treasury_note = body.note || 'Approved for closure after bank cancellation verification.';
+    const prevStatus = String(inst.status || '').toUpperCase();
     inst.status = 'CLOSED';
+    if (prevStatus !== 'CLOSED' && prevStatus !== 'PAID' && String(inst.direction || '').toUpperCase() !== 'RECEIVED') {
+      const bShort = String(inst.bank_short || '').toUpperCase();
+      const bkt = String(inst.kind || '').toUpperCase().includes('LC') && String(inst.kind || '').toUpperCase() !== 'SBLC' ? 'LC' : 'BG';
+      const relAmt = Number(inst.amount_inr || inst.amount || 0);
+      for (const lim of ((snap.bank_limits || []) as any[])) {
+        if (String(lim.bank_short || '').toUpperCase() === bShort && (lim.limit_type === bkt || lim.limit_type === 'TOTAL')) {
+          const san = Number(lim.sanctioned_inr || 0);
+          lim.used_inr = Math.max(0, Number(lim.used_inr || 0) - relAmt);
+          lim.headroom_inr = san - lim.used_inr;
+          lim.utilisation_pct = san > 0 ? Math.round((lim.used_inr / san) * 1000) / 10 : 0;
+        }
+      }
+    }
     syncAutoClosureChecks(inst, await this.data.getAsOfDate());
     this.data.persistSnapshot();
     await this.data.logEvent(user, 'UC1_TREASURY_CLOSED', 'instrument', String(inst.id), null, inst.uc1_workflow);
@@ -1044,7 +1082,7 @@ export class InstrumentsController {
     @Param('id') id: string,
     @Body()
     body: {
-      event_type: 'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION';
+      event_type: 'ISSUED' | 'AMENDED' | 'AMENDMENT' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION' | 'ACCEPTANCE' | 'DISCREPANCY';
       doc_ref?: string;
       document_id?: string;
       confirm?: boolean;
@@ -1058,7 +1096,7 @@ export class InstrumentsController {
   ) {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
-    const allowed = new Set(['ISSUED', 'AMENDED', 'CHARGES', 'PAYMENT', 'CANCELLATION']);
+    const allowed = new Set(['ISSUED', 'AMENDED', 'AMENDMENT', 'CHARGES', 'PAYMENT', 'CANCELLATION', 'ACCEPTANCE', 'DISCREPANCY']);
     if (!allowed.has(body?.event_type)) {
       throw new BadRequestException('Invalid event_type. Expected ISSUED|AMENDED|CHARGES|PAYMENT|CANCELLATION.');
     }
@@ -1070,6 +1108,9 @@ export class InstrumentsController {
       ISSUED: 'ISSUE_ADVICE',
       AMENDED: 'AMENDMENT_ADVICE',
       CHARGES: 'CHARGES_ADVICE',
+      AMENDMENT: 'AMENDMENT_ADVICE',
+      ACCEPTANCE: 'ACCEPTANCE_ADVICE',
+      DISCREPANCY: 'DISCREPANCY_NOTICE',
       PAYMENT: 'PAYMENT_ADVICE',
       CANCELLATION: 'CANCELLATION_ADVICE',
     };
@@ -1189,6 +1230,11 @@ export class InstrumentsController {
         return { ok: true, status: inst.status, awaiting_second_user: true, event: payload };
       }
       if (requiredDocType && !inst.docs.includes(requiredDocType)) inst.docs.push(requiredDocType);
+      // LC-03: Prefer explicit event_date or uploaded advice doc_date over global asOfDate
+      const refDoc = uploadedDocs.find((d) => String(d.id) === docRefOrId || String(d.file_name || '') === docRefOrId);
+      if (!body.event_date && refDoc?.doc_date) {
+        payload.event_date = String(refDoc.doc_date).slice(0, 10);
+      }
       if (body.event_type === 'ISSUED' && (inst.status === 'REQUESTED' || inst.status === 'IN_APPROVAL' || inst.status === 'APPROVED_CREATE_IN_SAP')) {
         inst.status = 'ACTIVE';
         // E5: Only set bank_ref_no from explicit bank_ref_no (MT700 field 20 / BG number), never raw file ID/name.
@@ -1196,6 +1242,56 @@ export class InstrumentsController {
         if (explicitRef) {
           inst.bank_ref_no = explicitRef;
         }
+        // LC-15: Move deal amount from headroom into used_inr when ISSUED
+        if (String(inst.direction || '').toUpperCase() !== 'RECEIVED') {
+          const bShort = String(inst.bank_short || '').toUpperCase();
+          const bkt = String(inst.kind || '').toUpperCase().includes('LC') && String(inst.kind || '').toUpperCase() !== 'SBLC' ? 'LC' : 'BG';
+          const useAmt = Number(inst.amount_inr || inst.amount || 0);
+          for (const lim of ((snap.bank_limits || []) as any[])) {
+            if (String(lim.bank_short || '').toUpperCase() === bShort && (lim.limit_type === bkt || lim.limit_type === 'TOTAL')) {
+              const san = Number(lim.sanctioned_inr || 0);
+              lim.used_inr = Number(lim.used_inr || 0) + useAmt;
+              lim.headroom_inr = san - lim.used_inr;
+              lim.utilisation_pct = san > 0 ? Math.round((lim.used_inr / san) * 1000) / 10 : 0;
+            }
+          }
+        }
+      }
+      // LC-01 & LC-06: Track LC PAYMENT drawings & running balance -> PARTIALLY_DRAWN / PAID
+      if (body.event_type === 'PAYMENT') {
+        const payAmt = Number(body.amount_inr ?? inst.amount_inr ?? inst.amount ?? 0);
+        inst.drawings = Array.isArray(inst.drawings) ? inst.drawings : [];
+        inst.drawings.push({
+          doc_ref: docRefOrId,
+          amount_inr: payAmt,
+          value_date: payload.event_date,
+          recorded_by: user.email,
+        });
+        const totalDrawn = inst.drawings.reduce((s: number, dr: any) => s + Number(dr.amount_inr || 0), 0);
+        const face = Number(inst.amount_inr || inst.amount || 0);
+        const tol = Number(inst.tolerance_pct || 0);
+        const maxDraw = face * (1 + tol);
+        inst.total_drawn_inr = totalDrawn;
+        inst.balance_inr = Math.max(0, maxDraw - totalDrawn);
+        if (face > 0 && totalDrawn >= face) {
+          inst.status = 'PAID';
+          // Release limit on full payment
+          const bShort = String(inst.bank_short || '').toUpperCase();
+          const bkt = String(inst.kind || '').toUpperCase().includes('LC') && String(inst.kind || '').toUpperCase() !== 'SBLC' ? 'LC' : 'BG';
+          for (const lim of ((snap.bank_limits || []) as any[])) {
+            if (String(lim.bank_short || '').toUpperCase() === bShort && (lim.limit_type === bkt || lim.limit_type === 'TOTAL')) {
+              const san = Number(lim.sanctioned_inr || 0);
+              lim.used_inr = Math.max(0, Number(lim.used_inr || 0) - face);
+              lim.headroom_inr = san - lim.used_inr;
+              lim.utilisation_pct = san > 0 ? Math.round((lim.used_inr / san) * 1000) / 10 : 0;
+            }
+          }
+        } else if (totalDrawn > 0) {
+          inst.status = 'PARTIALLY_DRAWN';
+        }
+      }
+      if (body.event_type === 'DISCREPANCY') {
+        inst.status = 'DISCREPANCY_PENDING';
       }
       this.data.persistSnapshot();
       await this.data.logEvent(user, `BANK_EVENT_${body.event_type}`, 'instrument', String(inst.id), null, payload);
@@ -1304,6 +1400,30 @@ export class InstrumentsController {
         status: 'REQUESTED',
         docs: [],
         uploaded_documents: [],
+        drawings: [],
+        closure_checks: body.kind === 'IMPORT_LC'
+          ? [
+              { item_code: 'LC_1', item_label: 'LC payment(s) made & settled', done: false, auto: true },
+              { item_code: 'LC_2', item_label: 'Unutilised balance released by bank', done: false, auto: true },
+              { item_code: 'LC_3', item_label: 'Margin FD released', done: false, auto: true },
+              { item_code: 'LC_4', item_label: 'Bill of Entry / IDPMS submitted', done: false, auto: true },
+              { item_code: 'LC_5', item_label: 'Deal settled/expired in TRM', done: false, auto: true },
+              { item_code: 'LC_6', item_label: 'Not on latest bank statement (R1)', done: false, auto: true },
+              { item_code: 'LC_7', item_label: 'No documents pending', done: false, auto: false },
+            ]
+          : [
+              { item_code: 'BG_1', item_label: 'Underlying obligation finished', done: false, auto: false },
+              { item_code: 'BG_2', item_label: 'Original returned or release letter received (B7)', done: false, auto: false },
+              { item_code: 'BG_3', item_label: 'Bank cancellation advice received (B8)', done: false, auto: true },
+              { item_code: 'BG_4', item_label: 'Claim expiry passed or bank cancelled earlier', done: false, auto: true },
+              { item_code: 'BG_5', item_label: 'Margin FD released', done: false, auto: true },
+              { item_code: 'BG_6', item_label: 'Commission stopped after cancellation', done: false, auto: true },
+              { item_code: 'BG_7', item_label: 'Contingent liability removed in FI', done: false, auto: true },
+              { item_code: 'BG_8', item_label: 'Deal settled/expired in TRM', done: false, auto: true },
+              { item_code: 'BG_9', item_label: 'Not on latest bank statement (R1)', done: false, auto: true },
+            ],
+        closure_items_done: 0,
+        closure_items_total: body.kind === 'IMPORT_LC' ? 7 : 9,
         links: body.po_ref ? [body.po_ref] : [],
         created_by: user.email,
         note: body.note || '',

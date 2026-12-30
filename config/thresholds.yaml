@@ -10,3 +10,16 @@ commission_tolerance_min_inr: 100
 margin_tolerance_pct: 0.01
 totals_tolerance_inr: 1000
 gst_rate: 0.18
+gst_effective_from: "2017-07-01"
+idpms_contract_based: true
+idpms_self_declaration_max_inr: 1000000
+edpms_days: 450
+mh_stamp_duty_art34a:
+  effective_from: "2026-07-22"
+  below_5l_pct: 0.001
+  below_5l_min_inr: 500
+  above_5l_pct: 0.003
+  above_5l_cap_inr: 2000000
+  renewal_no_increase_pct: 0.0025
+  renewal_no_increase_cap_inr: 25000
+  govt_psu_flat_inr: 500
