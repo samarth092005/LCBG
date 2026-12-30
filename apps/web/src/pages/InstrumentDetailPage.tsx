@@ -534,10 +534,35 @@ export const InstrumentDetailPage: React.FC<{
                         </button>
                       </div>
                     ) : (
-                      <div style={{ fontSize: 11.5, marginTop: 6, color: 'var(--m-muted)' }}>
-                        {sameCancelRecorder
-                          ? 'You recorded this event — a different APPROVER must confirm or reject it.'
-                          : 'Waiting for an APPROVER to confirm or reject this cancellation advice.'}
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginTop: 6 }}>
+                        <span style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>
+                          {sameCancelRecorder
+                            ? 'You recorded this event — a different APPROVER must confirm or reject it.'
+                            : 'Waiting for an APPROVER to confirm or reject this cancellation advice.'}
+                        </span>
+                        {sameCancelRecorder && (
+                          <button
+                            type="button"
+                            className="m-btn m-btn-soft m-btn-sm"
+                            onClick={() =>
+                              apiFetch(`/instruments/${id}/bank-event`, user.email, {
+                                method: 'POST',
+                                body: JSON.stringify({
+                                  event_type: 'CANCELLATION',
+                                  withdraw: true,
+                                  document_id: String(pendingCancelEvent.document_id || pendingCancelEvent.doc_ref || 'withdraw'),
+                                }),
+                              })
+                                .then(() => {
+                                  onToast('Pending event withdrawn. MAKER can now record it.');
+                                  load();
+                                })
+                                .catch((e) => onToast(e.message))
+                            }
+                          >
+                            Withdraw event
+                          </button>
+                        )}
                       </div>
                     )}
                   </div>
@@ -549,7 +574,7 @@ export const InstrumentDetailPage: React.FC<{
                       Upload Cancellation Advice
                     </button>
                   )}
-                  {!hasCancelAdvice && latestCancelUpload && !pendingCancelEvent && user.role !== 'VIEWER' && (
+                  {!hasCancelAdvice && latestCancelUpload && !pendingCancelEvent && user.role === 'MAKER' && (
                     <button
                       type="button"
                       className="m-btn m-btn-primary m-btn-sm"
@@ -571,6 +596,11 @@ export const InstrumentDetailPage: React.FC<{
                     >
                       Record Cancellation Event
                     </button>
+                  )}
+                  {!hasCancelAdvice && latestCancelUpload && !pendingCancelEvent && isApprover && (
+                    <span style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>
+                      Waiting for MAKER to click &ldquo;Record Cancellation Event&rdquo; (so you can confirm it).
+                    </span>
                   )}
                   {user.role !== 'VIEWER' && !ownerBy && (
                     <button

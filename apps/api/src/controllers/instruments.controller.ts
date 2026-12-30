@@ -1039,6 +1039,7 @@ export class InstrumentsController {
       document_id?: string;
       confirm?: boolean;
       reject?: boolean;
+      withdraw?: boolean;
       event_date?: string;
       amount_inr?: number;
       note?: string;
@@ -1123,6 +1124,23 @@ export class InstrumentsController {
         this.data.persistSnapshot();
         await this.data.logEvent(user, 'BANK_EVENT_CANCELLATION_REJECTED', 'instrument', String(inst.id), null, pending);
         return { ok: true, status: inst.status, event: pending };
+      }
+
+      if (body.event_type === 'CANCELLATION' && body.withdraw) {
+        const pendingIdx = (inst.bank_events || []).findIndex(
+          (e: any) => e.event_type === 'CANCELLATION' && e.confirmation_status === 'PENDING_CONFIRMATION',
+        );
+        if (pendingIdx === -1) {
+          throw new ConflictException('No pending cancellation bank event found to withdraw.');
+        }
+        const pending = inst.bank_events[pendingIdx];
+        if (String(pending.recorded_by || '').toLowerCase() !== user.email.toLowerCase()) {
+          throw new ForbiddenException('Only the user who recorded this pending event can withdraw it.');
+        }
+        inst.bank_events.splice(pendingIdx, 1);
+        this.data.persistSnapshot();
+        await this.data.logEvent(user, 'BANK_EVENT_CANCELLATION_WITHDRAWN', 'instrument', String(inst.id), pending, null);
+        return { ok: true, status: inst.status, withdrawn: true };
       }
 
       if (strictTypes.has(body.event_type)) {
