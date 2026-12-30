@@ -36,6 +36,7 @@ applications:
       - route: tradedesk-api.cfapps.eu10-005.hana.ondemand.com
     env:
       NODE_ENV: production
+      DEMO_AUTO_LOGIN: "true"
       NPM_CONFIG_PRODUCTION: "false"
       FORCE_DEMO_SNAPSHOT: "true"
       SOURCE_MODE: dummy

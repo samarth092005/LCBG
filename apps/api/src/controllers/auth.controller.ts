@@ -83,6 +83,24 @@ export class AuthController {
     return this.auth.login(body.email, body.password);
   }
 
+  @Public()
+  @Post('auth/demo-login')
+  demoLogin(@Body() body: { email?: string }) {
+    if (process.env.DEMO_AUTO_LOGIN !== 'true') {
+      throw new ForbiddenException('Demo auto-login is disabled.');
+    }
+    const allowed = new Set(['maker@demo.local', 'approver@demo.local', 'viewer@demo.local']);
+    const email = String(body?.email || '').trim().toLowerCase();
+    if (!allowed.has(email)) {
+      throw new ForbiddenException('Only demo persona accounts are allowed for auto-login.');
+    }
+    const demoPw = (process.env.DEMO_USER_PASSWORD || '').trim();
+    if (!demoPw) {
+      throw new ForbiddenException('DEMO_USER_PASSWORD is not configured on the server.');
+    }
+    return this.auth.login(email, demoPw);
+  }
+
   @Post('auth/logout')
   logout(@Headers('authorization') authHeader?: string) {
     this.auth.revokeToken(authHeader);

@@ -68,6 +68,33 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
   const quickLogin = (u: SessionUser) => {
     setEmail(u.email);
     setError('');
+    const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1';
+    fetch(`${API_BASE}/auth/demo-login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: u.email }),
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          // If demo auto-login is disabled on the server, keep email filled for manual password entry
+          return;
+        }
+        const data = await res.json();
+        const user: SessionUser = {
+          email: data.user.email,
+          name: data.user.name,
+          role: data.user.role,
+          companyCode: data.user.companyCode || undefined,
+        };
+        try {
+          localStorage.setItem('lcbg_token', data.token);
+          localStorage.setItem('lcbg_session', JSON.stringify(user));
+        } catch {}
+        onAuth(user, false);
+      })
+      .catch(() => {
+        // Fallback silently to manual password input
+      });
   };
 
   return (
