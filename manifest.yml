@@ -1,0 +1,54 @@
+---
+applications:
+  - name: tradedesk-web
+    path: apps/web
+    buildpack: staticfile_buildpack
+    memory: 128M
+    disk_quota: 256M
+    routes:
+      - route: tradedesk-web.cfapps.eu10-005.hana.ondemand.com
+
+  - name: tradedesk-engine
+    path: services/engine
+    buildpack: python_buildpack
+    memory: 512M
+    disk_quota: 1024M
+    command: python -m lcbg_engine.http_service --host 0.0.0.0 --port $PORT
+    health-check-type: http
+    health-check-http-endpoint: /health
+    routes:
+      - route: tradedesk-engine.cfapps.eu10-005.hana.ondemand.com
+    env:
+      SOURCE_MODE: dummy
+      S21_ENABLED: "false"
+      S21_READ_ONLY_ACK: "false"
+      S21_SAP_CLIENT: "200"
+
+  - name: tradedesk-api
+    path: apps/api
+    buildpack: nodejs_buildpack
+    memory: 512M
+    disk_quota: 1024M
+    command: npx prisma generate && node dist/src/main.js
+    health-check-type: http
+    health-check-http-endpoint: /api/v1/health
+    routes:
+      - route: tradedesk-api.cfapps.eu10-005.hana.ondemand.com
+    env:
+      NODE_ENV: production
+      NPM_CONFIG_PRODUCTION: "false"
+      FORCE_DEMO_SNAPSHOT: "true"
+      SOURCE_MODE: dummy
+      S21_ENABLED: "false"
+      S21_READ_ONLY_ACK: "false"
+      S21_DESTINATION: S21_TRADEFIN_READONLY
+      S21_SAP_CLIENT: "200"
+      AI_ALLOW_REAL_DATA: "false"
+      AUTH_MODE: dev
+      ENGINE_URL: https://tradedesk-engine.cfapps.eu10-005.hana.ondemand.com
+      CORS_ORIGIN: https://tradedesk-web.cfapps.eu10-005.hana.ondemand.com
+    services:
+      - tradevault-db
+      - tradevault-xsuaa
+      - tradevault-destination
+      - tradevault-connectivity

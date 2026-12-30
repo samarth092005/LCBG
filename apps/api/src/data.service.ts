@@ -103,6 +103,10 @@ export class DataService {
   }
 
   get useSnapshot(): boolean {
+    if (process.env.FORCE_DEMO_SNAPSHOT === 'true') {
+      const snap = this.getSnapshot();
+      return Object.keys(snap).length > 0;
+    }
     if (this.prisma.isConnected) return false;
     const snap = this.getSnapshot();
     return Object.keys(snap).length > 0;
