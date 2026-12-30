@@ -73,9 +73,12 @@ export class DashboardController {
       const statusCounts: Record<string, number> = {};
       for (const i of insts) statusCounts[i.status] = (statusCounts[i.status] || 0) + 1;
       const latestRun = (snap.pipeline_runs || [])[0];
+      const allInsts = await this.data.getScopedInstruments(user);
+      const businesses = Array.from(new Set(allInsts.map((i: any) => String(i.business || i.business_unit || i.profit_center || '').trim()).filter(Boolean))).sort();
       return {
         asOf,
         lastSyncAt: latestRun?.finished_at || null,
+        businesses,
         tiles: {
           openExposure: {
             lcCount: lcs.length,
@@ -187,9 +190,12 @@ export class DashboardController {
     const statusCounts: Record<string, number> = {};
     for (const i of insts) statusCounts[i.status] = (statusCounts[i.status] || 0) + 1;
 
+    const allDbInsts = (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
+    const businesses = Array.from(new Set(allDbInsts.map((i: any) => String(i.business || i.business_unit || i.profit_center || '').trim()).filter(Boolean))).sort();
     return serializeJson({
       asOf,
       lastSyncAt: latestRun?.finishedAt?.toISOString() || null,
+      businesses,
       tiles: {
         openExposure: {
           lcCount: lcs.length,

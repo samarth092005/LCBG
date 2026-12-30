@@ -103,7 +103,7 @@ export const InstrumentDetailPage: React.FC<{
     if (!inst) return null;
     const isBg = inst.kind === 'ISSUED_BG' || inst.kind === 'RECEIVED_BG' || inst.kind === 'SBLC';
     const isReceivedBg = inst.kind === 'RECEIVED_BG';
-    const asOf = inst.as_of || '2027-03-24';
+    const asOf = inst.as_of || new Date().toISOString().slice(0, 10);
     const bankName = inst.bank_name || inst.bank_short || 'the bank';
     const amtShort = formatInrShort(inst.amount_inr);
     const marginShort = formatInrShort(inst.required_margin_inr);

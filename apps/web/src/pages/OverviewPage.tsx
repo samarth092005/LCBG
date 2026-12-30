@@ -53,13 +53,15 @@ export const OverviewPage: React.FC<{
       <div className="page-head">
         <div>
           <h1 className="page-h1">{greeting}, {user.name.split(' ')[0]}</h1>
-          <p className="page-sub">As of {formatDate(data.asOf)} · Synced {syncLabel} · Company {user.companyCode || '1000'}</p>
+          <p className="page-sub">As of {formatDate(data.asOf)} · Synced {syncLabel}{user.companyCode ? ` · Company ${user.companyCode}` : ''}</p>
         </div>
-        <div className="subtabs" style={{ marginBottom: 0 }}>
-          {['All', 'Pipes', 'Adhesives'].map((b) => (
-            <button key={b} type="button" className={`subtab ${business === b ? 'active' : ''}`} onClick={() => setBusiness(b)}>{b}</button>
-          ))}
-        </div>
+        {(data.businesses || []).length > 0 && (
+          <div className="subtabs" style={{ marginBottom: 0 }}>
+            {['All', ...(data.businesses || [])].map((b: string) => (
+              <button key={b} type="button" className={`subtab ${business === b ? 'active' : ''}`} onClick={() => setBusiness(b)}>{b}</button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Block 1 & 2: Outstanding exposure + Money to free */}

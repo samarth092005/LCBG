@@ -40,7 +40,7 @@ export const CaseActionsPanel: React.FC<{
   // Record Bank Event — defaults to app's as_of date and selects real uploaded document ID
   const [evType, setEvType] = useState<'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION'>(defaultEventType);
   const [evDocId, setEvDocId] = useState('');
-  const [evDate, setEvDate] = useState(asOf || '2027-03-24');
+  const [evDate, setEvDate] = useState(asOf || new Date().toISOString().slice(0, 10));
   const [evNote, setEvNote] = useState('');
 
   // Custody (BG only, default from template)

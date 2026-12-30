@@ -181,11 +181,90 @@ export class LimitsController {
     if (normalizeRole(user.role) !== 'APPROVER') {
       throw new ForbiddenException('Only APPROVER can edit facility limits');
     }
+    const sanctionedInr = Number(body.sanctioned_inr || 0);
+    if (!Number.isFinite(sanctionedInr) || sanctionedInr <= 0) {
+      throw new BadRequestException('sanctioned_inr must be a positive number.');
+    }
+    const limitType = String(body.limit_type || 'TOTAL').toUpperCase();
+    if (!['TOTAL', 'BG', 'LC'].includes(limitType)) {
+      throw new BadRequestException('limit_type must be TOTAL, BG, or LC.');
+    }
+
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const banks: any[] = snap.banks || [];
+      const bankShort = String(body.bank_short || '').toUpperCase();
+      const bankObj =
+        banks.find((b) => body.bank_id !== undefined && Number(b.id) === Number(body.bank_id)) ||
+        banks.find((b) => String(b.short_code || '').toUpperCase() === bankShort);
+      if (!bankObj) {
+        throw new BadRequestException(`Unknown bank (${body.bank_short || body.bank_id || 'missing'}).`);
+      }
+      const limits: any[] = snap.bank_limits || [];
+      let row = limits.find(
+        (l) => Number(l.bank_id) === Number(bankObj.id) && String(l.limit_type || '').toUpperCase() === limitType,
+      );
+      const prev = row
+        ? { sanctioned_inr: row.sanctioned_inr, headroom_inr: row.headroom_inr, utilisation_pct: row.utilisation_pct }
+        : null;
+      if (!row) {
+        row = {
+          bank_id: bankObj.id,
+          bank_short: bankObj.short_code,
+          limit_type: limitType,
+          sanctioned_inr: sanctionedInr,
+          used_inr: 0,
+          headroom_inr: sanctionedInr,
+          utilisation_pct: 0,
+        };
+        limits.push(row);
+        snap.bank_limits = limits;
+      } else {
+        const used = Number(row.used_inr || 0);
+        row.sanctioned_inr = sanctionedInr;
+        row.headroom_inr = sanctionedInr - used;
+        row.utilisation_pct = sanctionedInr > 0 ? Math.round((used / sanctionedInr) * 1000) / 10 : 0;
+      }
+      if (body.margin_pct !== undefined && body.margin_pct !== null && body.margin_pct !== '') {
+        row.margin_pct = Number(body.margin_pct);
+      }
+      if (body.commission_rate !== undefined && body.commission_rate !== null && body.commission_rate !== '') {
+        row.commission_rate = Number(body.commission_rate);
+      }
+      if (body.valid_to) {
+        row.valid_to = String(body.valid_to).slice(0, 10);
+      }
+      if (body.sanction_ref !== undefined && String(body.sanction_ref).trim() !== '') {
+        row.sanction_ref = String(body.sanction_ref).trim();
+      }
+      this.data.persistSnapshot();
+      await this.data.logEvent(user, 'FACILITY_LIMIT_UPDATED', 'facility_limit', `${bankObj.short_code}-${limitType}`, prev, {
+        bank_id: bankObj.id,
+        bank_short: bankObj.short_code,
+        limit_type: limitType,
+        sanctioned_inr: sanctionedInr,
+        headroom_inr: row.headroom_inr,
+        utilisation_pct: row.utilisation_pct,
+      });
+      return { ok: true, persisted: 'snapshot', row };
+    }
+
+    let bankId: bigint;
+    if (body.bank_id !== undefined && body.bank_id !== null && String(body.bank_id).trim() !== '') {
+      bankId = BigInt(body.bank_id);
+    } else if (body.bank_short) {
+      const bank = await this.data.prisma.bank.findFirst({ where: { shortCode: String(body.bank_short).toUpperCase() } });
+      if (!bank) throw new BadRequestException(`Unknown bank: ${body.bank_short}`);
+      bankId = bank.id;
+    } else {
+      throw new BadRequestException('bank_id or bank_short is required.');
+    }
+
     const row = await this.data.prisma.facilityLimit.create({
       data: {
-        bankId: BigInt(body.bank_id),
-        limitType: body.limit_type,
-        sanctionedInr: body.sanctioned_inr,
+        bankId,
+        limitType,
+        sanctionedInr,
         interchangeable: Boolean(body.interchangeable),
         marginPct: body.margin_pct ?? null,
         commissionRate: body.commission_rate ?? null,
@@ -195,6 +274,23 @@ export class LimitsController {
         updatedBy: user.email,
       },
     });
+    const latestSnap = await this.data.prisma.limitSnapshot.findFirst({ orderBy: { asOf: 'desc' } });
+    if (latestSnap) {
+      const existingSnap = await this.data.prisma.limitSnapshot.findFirst({
+        where: { asOf: latestSnap.asOf, bankId, limitType },
+      });
+      if (existingSnap) {
+        const used = Number(existingSnap.usedInr || 0);
+        await this.data.prisma.limitSnapshot.update({
+          where: { id: existingSnap.id },
+          data: {
+            sanctionedInr,
+            headroomInr: sanctionedInr - used,
+            utilisationPct: sanctionedInr > 0 ? Math.round((used / sanctionedInr) * 1000) / 10 : 0,
+          },
+        });
+      }
+    }
     await this.data.logEvent(user, 'FACILITY_LIMIT_CREATED', 'facility_limit', row.id.toString(), null, body);
     return serializeJson(row);
   }

@@ -18,7 +18,7 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
   const [mode, setMode] = useState<'signin' | 'signup'>('signin');
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [companyCode, setCompanyCode] = useState('1000');
+  const [companyCode, setCompanyCode] = useState('');
   const [role, setRole] = useState('MAKER');
   const [password, setPassword] = useState('');
   const [confirmPw, setConfirmPw] = useState('');
@@ -44,7 +44,7 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
         setError('Passwords do not match.');
         return;
       }
-      const user: SessionUser = { email: email.trim(), name: name.trim(), role, companyCode: companyCode.trim() || '1000' };
+      const user: SessionUser = { email: email.trim(), name: name.trim(), role, companyCode: companyCode.trim() || undefined };
       try { localStorage.setItem('lcbg_session', JSON.stringify(user)); } catch {}
       onAuth(user, true);
       return;
@@ -68,7 +68,7 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
             email: data.user.email,
             name: data.user.name,
             role: data.user.role,
-            companyCode: data.user.companyCode || '1000',
+            companyCode: data.user.companyCode || undefined,
           };
           try {
             localStorage.setItem('lcbg_token', data.token);
