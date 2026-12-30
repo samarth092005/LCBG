@@ -235,7 +235,6 @@ export const ReportsSetupPage: React.FC<{
               <div className="grid-3">
                 {items.map((r) => (
                   <div key={r.id} className="card" style={{ padding: '1rem 1.15rem', display: 'flex', flexDirection: 'column', gap: '0.35rem' }}>
-                    <div className="mono" style={{ fontSize: 11, color: 'var(--m-accent)' }}>{r.id}</div>
                     <div style={{ fontSize: 14, fontWeight: 600 }}>{r.name}</div>
                     <div className="card-sub" style={{ marginBottom: '0.5rem' }}>{r.audience}</div>
                     <div style={{ display: 'flex', gap: '0.5rem', marginTop: 'auto' }}>
@@ -265,8 +264,8 @@ export const ReportsSetupPage: React.FC<{
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '0.85rem' }}>
               <div>
                 <h3 style={{ margin: 0, fontSize: 15.5 }}>Download Report</h3>
-                <div className="mono" style={{ fontSize: 11.5, color: 'var(--m-muted)', marginTop: 2 }}>
-                  {downloadTarget.id} · {downloadTarget.name}
+                <div style={{ fontSize: 12, color: 'var(--m-muted)', marginTop: 2 }}>
+                  {downloadTarget.name}
                 </div>
               </div>
               <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => setDownloadTarget(null)}>
@@ -307,7 +306,7 @@ export const ReportsSetupPage: React.FC<{
           <div className="card" style={{ width: 'min(1080px, 95vw)', maxHeight: '85vh', overflowY: 'auto', padding: '1.1rem 1.25rem' }} onClick={(e) => e.stopPropagation()}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
               <div>
-                <h3 style={{ margin: 0, fontSize: 15.5 }}>{preview.id} — {preview.name}</h3>
+                <h3 style={{ margin: 0, fontSize: 15.5 }}>{preview.name}</h3>
                 <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>
                   Showing {preview.rows.length} of {preview.total} rows
                 </div>
