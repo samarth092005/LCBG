@@ -13,14 +13,25 @@ interface CatalogItem {
   essential?: boolean;
 }
 
-const CATEGORY_ORDER: Array<'Core' | 'Risk & Cost' | 'Compliance' | 'Audit'> = [
-  'Core',
-  'Risk & Cost',
-  'Compliance',
-  'Audit',
+const REPORT_GROUPS: Array<{ title: string; subtitle: string; ids: string[] }> = [
+  {
+    title: 'Registers',
+    subtitle: 'Full LC & BG portfolio lists',
+    ids: ['RP-01', 'RP-02', 'RP-03', 'RP-04'],
+  },
+  {
+    title: 'Exposure, Limits & Risk',
+    subtitle: 'Bank limits, liability, cost & expiry view',
+    ids: ['RP-05', 'RP-06', 'RP-07', 'RP-09', 'RP-17'],
+  },
+  {
+    title: 'Closure & Reconciliation',
+    subtitle: 'Overdue releases, money freed & month-end check',
+    ids: ['RP-10', 'RP-11', 'RP-13', 'RP-14'],
+  },
 ];
 
-const REMOVED_REPORT_IDS = new Set(['RP-08', 'RP-12', 'RP-21']);
+const KEPT_REPORT_IDS = new Set(REPORT_GROUPS.flatMap((g) => g.ids));
 
 const HEADER_LABELS: Record<string, string> = {
   deal_no: 'Deal No',
@@ -139,7 +150,7 @@ export const ReportsSetupPage: React.FC<{
     apiFetch('/reports', user.email)
       .then((res) => {
         const items: CatalogItem[] = res.catalog || [];
-        setCatalog(items.filter((r) => !REMOVED_REPORT_IDS.has(r.id) && r.essential !== false));
+        setCatalog(items.filter((r) => KEPT_REPORT_IDS.has(r.id)));
       })
       .catch((e: unknown) => {
         setErr(e instanceof Error ? e.message : 'Failed to load reports.');
@@ -207,14 +218,19 @@ export const ReportsSetupPage: React.FC<{
 
       {err && <div className="m-error" style={{ marginBottom: '0.85rem' }}>{err}</div>}
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
-        {CATEGORY_ORDER.map((cat) => {
-          const items = catalog.filter((r) => (r.category || 'Core') === cat);
+      <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+        {REPORT_GROUPS.map((group) => {
+          const items = group.ids
+            .map((rid) => catalog.find((r) => r.id === rid))
+            .filter((x): x is CatalogItem => Boolean(x));
           if (items.length === 0) return null;
           return (
-            <div key={cat}>
-              <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--m-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '0.6rem' }}>
-                {cat} ({items.length})
+            <div key={group.title}>
+              <div style={{ marginBottom: '0.65rem' }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: 'var(--m-text, #111827)', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
+                  {group.title} ({items.length})
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--m-muted)', marginTop: 2 }}>{group.subtitle}</div>
               </div>
               <div className="grid-3">
                 {items.map((r) => (
