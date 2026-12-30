@@ -30,7 +30,8 @@ def compute_bank_limits(
         sblc_bucket = (fl_map.get("BG") or fl_map.get("LC") or {}).get("sblc_bucket") or default_sblc_bucket
 
         for inst in instruments:
-            if inst.get("status") in ("CLOSED", "DATA_ISSUE"):
+            # C3: Conservatively include DATA_ISSUE deals in used limit until CLOSED.
+            if inst.get("status") == "CLOSED":
                 continue
             if inst.get("direction") != "ISSUED":
                 continue

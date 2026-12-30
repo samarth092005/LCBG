@@ -161,28 +161,33 @@ def build_v2_enrichment(
             i for i in out_instruments
             if i.get("bank_short") == bs and i.get("status") != "CLOSED" and i.get("direction") == "ISSUED"
         ]
-        trm_total = sum(float(i.get("amount_inr") or 0) for i in b_insts)
+        from decimal import Decimal, ROUND_HALF_UP
+        q2 = lambda v: Decimal(str(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        trm_total = sum((Decimal(str(i.get("amount_inr") or 0)) for i in b_insts), Decimal("0"))
         # FI total sums posted flows minus unposted gaps on this bank's instruments
         unposted_sum = sum(
-            float(fl.get("amount") or 0)
-            for i in b_insts
-            for fl in (i.get("flows") or [])
-            if fl.get("category") not in ("NOMINAL", "REMAINING_CREDIT") and not fl.get("posted")
+            (
+                Decimal(str(fl.get("amount") or 0))
+                for i in b_insts
+                for fl in (i.get("flows") or [])
+                if fl.get("category") not in ("NOMINAL", "REMAINING_CREDIT") and not fl.get("posted")
+            ),
+            Decimal("0"),
         )
         fi_total = trm_total - unposted_sum
         st = latest_stmt_by_bank.get(bs)
-        bank_total = float(st.get("limit_used_inr") or 0) if st else 0.0
-        diff = round(trm_total - bank_total, 2) if st else round(trm_total, 2)
-        status = "NO_STATEMENT" if not st else ("RECONCILED" if abs(diff) <= 1.0 and abs(unposted_sum) <= 1.0 else "MISMATCH")
+        bank_total = Decimal(str(st.get("limit_used_inr") or 0)) if st else Decimal("0")
+        diff = q2(trm_total - bank_total) if st else q2(trm_total)
+        status = "NO_STATEMENT" if not st else ("RECONCILED" if abs(diff) <= Decimal("1") and abs(unposted_sum) <= Decimal("1") else "MISMATCH")
         period_tieouts.append({
             "period": period,
             "bank_short": bs,
             "statement_date": st.get("statement_date") if st else None,
             "instrument_count": len(b_insts),
-            "trm_total_inr": round(trm_total, 2),
-            "fi_total_inr": round(fi_total, 2),
-            "bank_total_inr": round(bank_total, 2),
-            "diff_inr": diff,
+            "trm_total_inr": float(q2(trm_total)),
+            "fi_total_inr": float(q2(fi_total)),
+            "bank_total_inr": float(q2(bank_total)),
+            "diff_inr": float(diff),
             "status": status,
         })
 

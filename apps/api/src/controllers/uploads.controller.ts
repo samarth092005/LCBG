@@ -161,6 +161,7 @@ export class UploadsController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
     const { sha256 } = assertFileValid(file, STMT_ALLOWED_EXT);
     const dup = await this.data.prisma.bankStatement.findFirst({ where: { sha256 } });
     if (dup) throw new ConflictException('Duplicate bank statement (identical SHA-256 already uploaded)');
@@ -215,6 +216,7 @@ export class UploadsController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
     const { sha256 } = assertFileValid(file, DOC_ALLOWED_EXT);
     if (!instrumentId) throw new BadRequestException('instrument_id is required');
 

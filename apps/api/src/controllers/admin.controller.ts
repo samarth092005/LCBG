@@ -159,6 +159,7 @@ export class AdminController {
   @Post('simulator/generate')
   async runSimulator(@Body() body: { as_of_day?: number }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
     const day = Number(body?.as_of_day ?? 30);
     const clampedDay = Number.isFinite(day) ? Math.max(0, Math.min(500, Math.floor(day))) : 30;
     try {

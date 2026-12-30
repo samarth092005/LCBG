@@ -45,7 +45,7 @@ def cmd_run_pipeline(args: argparse.Namespace) -> None:
         # Pull from S21 (GET only) into the inbox as CSV, then run the normal file pipeline.
         from lcbg_engine.connectors.s21 import load_settings, pull_all
 
-        summary = pull_all(load_settings(), args.inbox, since=getattr(args, "since", None))
+        summary = pull_all(load_settings(), args.inbox, since=getattr(args, "since", None), as_of=args.as_of)
         print(json.dumps({"s21_pull": summary}, indent=2, default=str))
         source = "excel"
     result = run_pipeline(
@@ -92,7 +92,7 @@ def cmd_s21_pull(args: argparse.Namespace) -> None:
 
     st = load_settings(args.config)
     only = [x.strip() for x in args.only.split(",")] if args.only else None
-    summary = pull_all(st, args.out, since=args.since, only=only, max_rows=args.max_rows, dry_run=args.dry_run)
+    summary = pull_all(st, args.out, since=args.since, only=only, max_rows=args.max_rows, dry_run=args.dry_run, as_of=getattr(args, "as_of", None))
     print(json.dumps(summary, indent=2, default=str))
 
 

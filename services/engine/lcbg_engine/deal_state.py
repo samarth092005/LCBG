@@ -120,7 +120,11 @@ def build_deal_state(
         "gates": {
             "advance_blocked": advance_blocked,
             "closure_allowed": closure_allowed,
-            "extend_or_pay": compute_extend_or_pay(float(inst.get("amount_inr") or 0), float(inst.get("commission_rate_pct") or 1.2))
+            "extend_or_pay": (
+                compute_extend_or_pay(float(inst.get("amount_inr") or 0), float(inst["commission_rate_pct"]))
+                if inst.get("commission_rate_pct") is not None
+                else {"status": "NEEDS_REVIEW", "reason": "Commission rate missing from sanction/SAP data (no 1.2% default assumed)."}
+            )
             if status == "INVOKED"
             else None,
         },

@@ -35,7 +35,7 @@ async function bootstrap() {
       .setTitle('TradeVault API')
       .setDescription('Read-only SAP TRM add-on portal API for LC & BG reconciliation. Zero write-back to SAP.')
       .setVersion('1.0.0')
-      .addApiKey({ type: 'apiKey', name: 'X-Dev-User', in: 'header' }, 'X-Dev-User')
+      .addBearerAuth()
       .build();
     const doc = SwaggerModule.createDocument(app, config);
     SwaggerModule.setup('api/docs', app, doc);

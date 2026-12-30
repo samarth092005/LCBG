@@ -45,11 +45,12 @@ def _banking_days_since(start: Optional[date], as_of: date) -> int:
     return days
 
 
-def build_expected_legs(inst: Dict[str, Any]) -> List[Dict[str, Any]]:
+def build_expected_legs(inst: Dict[str, Any], *, gst_rate: Decimal = Decimal("0.18")) -> List[Dict[str, Any]]:
     """Build expected money legs strictly scoped to the instrument's RulePack."""
     pack = route_rule_pack(inst.get("kind", ""), is_draft=bool(inst.get("is_draft")))
     amt_inr = Decimal(str(inst.get("amount_inr") or 0))
     margin_inr = Decimal(str(inst.get("required_margin_inr") or 0))
+    eff_gst = Decimal(str(inst.get("gst_rate"))) if inst.get("gst_rate") is not None else gst_rate
     ccy = inst.get("currency") or "INR"
     legs: List[Dict[str, Any]] = []
 
@@ -59,7 +60,7 @@ def build_expected_legs(inst: Dict[str, Any]) -> List[Dict[str, Any]]:
         legs.append({"leg_code": "ML-2", "direction": "OUT", "from_party": "US", "to_party": "BANK", "expected_inr": Decimal(str(inst.get("expected_commission_inr") or 0)), "currency": "INR", "sources": ("T", "F", "B")})
     if "ML-3" in pack.money_leg_codes:
         comm = Decimal(str(inst.get("expected_commission_inr") or 0))
-        legs.append({"leg_code": "ML-3", "direction": "OUT", "from_party": "US", "to_party": "BANK", "expected_inr": (comm * Decimal("0.18")).quantize(Decimal("0.01")), "currency": "INR", "sources": ("T", "F", "B")})
+        legs.append({"leg_code": "ML-3", "direction": "OUT", "from_party": "US", "to_party": "BANK", "expected_inr": (comm * eff_gst).quantize(Decimal("0.01")), "currency": "INR", "sources": ("T", "F", "B")})
     if "ML-4" in pack.money_leg_codes:
         legs.append({"leg_code": "ML-4", "direction": "OUT", "from_party": "US", "to_party": "BANK", "expected_inr": amt_inr, "currency": ccy, "sources": ("T", "F", "B")})
     if "ML-5" in pack.money_leg_codes:

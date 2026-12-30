@@ -118,99 +118,126 @@ rules:
     source: UCP 600 art. 14 / ISBP 745
     message: "Beneficiary or applicant legal name does not match SAP master / contract."
 
+  # Brief-aligned Trade Finance Guardrails (R01-R15 canonical numbering)
   - id: R03
-    name: Expiry date strictly after issue date
-    applies_to: [IMPORT_LC, EXPORT_LC, INLAND_LC, ISSUED_BG, RECEIVED_BG, SBLC]
-    step: S2
-    doc: ALL
-    inputs: [end_after_start]
-    check: "end_after_start == True"
-    on_missing_input: NEEDS_REVIEW
-    severity: BLOCKING
-    fix: [DATA_FIX]
-    source: Internal data quality control
-    message: "Validity / expiry date must be later than issue date."
-
-  - id: R04
-    name: Latest shipment date on or before LC expiry
+    name: LC expiry >= latest shipment + presentation period
     applies_to: [IMPORT_LC, EXPORT_LC, INLAND_LC]
     step: S2
     doc: LC_COPY
-    inputs: [shipment_before_or_equal_expiry]
-    check: "shipment_before_or_equal_expiry == True"
+    inputs: [expiry_covers_shipment_and_presentation]
+    check: "expiry_covers_shipment_and_presentation == True"
     on_missing_input: NEEDS_REVIEW
     severity: BLOCKING
     fix: [DATA_FIX, CHASE]
-    source: UCP 600 art. 6(d)
-    message: "Latest shipment date cannot be after LC expiry date."
+    source: UCP 600 art. 6(d) & 14(c)
+    message: "LC expiry date must be on or after latest shipment date plus presentation period."
 
-  - id: R05
-    name: DoA approval recorded before issuance
-    applies_to: [IMPORT_LC, ISSUED_BG, SBLC]
-    step: S1
-    doc: APPROVAL_NOTE
-    inputs: [doa_approved]
-    check: "doa_approved == True"
+  - id: R04
+    name: BG validity >= contract end + DLP (+ claim period)
+    applies_to: [ISSUED_BG, SBLC]
+    step: S2
+    doc: BG_SCAN
+    inputs: [validity_covers_contract_plus_dlp]
+    check: "validity_covers_contract_plus_dlp == True"
     on_missing_input: NEEDS_REVIEW
     severity: BLOCKING
-    fix: [DECIDE, UPLOAD]
-    source: Delegation of Authority policy
-    message: "Required DoA approval is missing for this instrument amount tier."
+    fix: [DATA_FIX, CHASE]
+    source: Brief R04 / Contract policy
+    message: "BG validity must cover underlying contract end date plus defect liability period (DLP)."
 
-  - id: R06
-    name: Underlying PO / contract / tender linked
-    applies_to: [IMPORT_LC, EXPORT_LC, ISSUED_BG, RECEIVED_BG]
-    step: S1
-    doc: CONTRACT
-    inputs: [underlying_linked]
-    check: "underlying_linked == True"
-    on_missing_input: NEEDS_REVIEW
-    severity: HIGH
-    fix: [DATA_FIX, UPLOAD]
-    source: Audit traceability control
-    message: "Instrument is not linked to a PO, sales order, project, or tender."
-
-  - id: R07
-    name: Commission rate matches bank sanction tariff
-    applies_to: [IMPORT_LC, ISSUED_BG, SBLC]
-    step: S2
-    doc: BANK_ADVICE
-    inputs: [commission_rate_within_tariff]
-    check: "commission_rate_within_tariff == True"
-    on_missing_input: NEEDS_REVIEW
-    severity: HIGH
-    fix: [CHASE, DATA_FIX]
-    source: Bank sanction letter
-    message: "Charged commission rate exceeds the sanctioned bank tariff."
-
-  - id: R08
-    name: Margin FD within sanctioned percentage
+  - id: R05
+    name: Margin % and commission within bank sanction tariff
     applies_to: [IMPORT_LC, ISSUED_BG, SBLC]
     step: S2
     doc: MARGIN_FD_ADVICE
-    inputs: [margin_pct_within_sanction]
-    check: "margin_pct_within_sanction == True"
+    inputs: [margin_and_commission_within_sanction]
+    check: "margin_and_commission_within_sanction == True"
     on_missing_input: NEEDS_REVIEW
     severity: HIGH
     fix: [CHASE, DATA_FIX]
-    source: Bank sanction letter
-    message: "Blocked margin percentage exceeds the sanctioned requirement."
+    source: Bank sanction letter (Brief R05)
+    message: "Margin percentage or commission rate deviates from sanctioned bank tariff."
+
+  - id: R06
+    name: Drawdown / claim within available amount plus tolerance
+    applies_to: [IMPORT_LC, INLAND_LC, ISSUED_BG, SBLC]
+    step: S5
+    doc: COMMERCIAL_INVOICE
+    inputs: [drawdown_within_tolerance]
+    check: "drawdown_within_tolerance == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [DECIDE, CHASE]
+    source: UCP 600 art. 30 (Brief R06)
+    message: "Drawdown or claim amount exceeds available balance plus permitted tolerance."
+
+  - id: R07
+    name: Documents compliant (UCP 600 art. 14/16) before payment/waiver
+    applies_to: [IMPORT_LC, EXPORT_LC, INLAND_LC]
+    step: S5
+    doc: ALL
+    inputs: [docs_compliant_ucp]
+    check: "docs_compliant_ucp == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: DISCREPANT
+    fix: [DECIDE, CHASE]
+    source: UCP 600 art. 14 & 16 (Brief R07)
+    message: "Presented documents have discrepancies requiring HITL waiver decision."
+
+  - id: R08
+    name: Amendment effective only on beneficiary acceptance (versioned)
+    applies_to: [IMPORT_LC, EXPORT_LC, ISSUED_BG, RECEIVED_BG, SBLC]
+    step: S3
+    doc: AMENDMENT_ADVICE
+    inputs: [amendment_accepted_by_beneficiary]
+    check: "amendment_accepted_by_beneficiary == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [UPLOAD, CHASE]
+    source: UCP 600 art. 10 / URDG 758 art. 11 (Brief R08)
+    message: "Amendment cannot take effect without beneficiary acceptance; old terms stay active."
 
   - id: R09
-    name: BG auto-renewal notice window monitored
-    applies_to: [ISSUED_BG, SBLC]
+    name: Extension or auto-renewal request escalated before notice window
+    applies_to: [ISSUED_BG, SBLC, IMPORT_LC]
     step: S3
     doc: BG_SCAN
-    inputs: [auto_renewal_reviewed]
-    check: "auto_renewal_reviewed == True"
+    inputs: [extension_reviewed]
+    check: "extension_reviewed == True"
     on_missing_input: NEEDS_REVIEW
     severity: HIGH
     fix: [DECIDE, CHASE]
-    source: Treasury renewal control
-    message: "Auto-renewal BG requires notice-window review before rollover."
+    source: Treasury renewal control (Brief R09)
+    message: "Upcoming expiry or extend-or-pay demand requires formal escalation and decision."
 
   - id: R10
-    name: Bill of Entry submitted to close import LC (IDPMS)
+    name: Received BG verified with issuing bank before PO advance
+    applies_to: [RECEIVED_BG]
+    step: S3
+    doc: BANK_CONFIRMATION
+    inputs: [received_bg_verified]
+    check: "received_bg_verified == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [UPLOAD, CHASE]
+    source: Fraud control UC3 (Brief R10)
+    message: "Received BG must be confirmed with issuing bank before releasing PO advance."
+
+  - id: R11
+    name: BG closed only with bank cancellation advice
+    applies_to: [ISSUED_BG, SBLC]
+    step: S6
+    doc: CANCELLATION_ADVICE
+    inputs: [cancellation_advice_confirmed]
+    check: "cancellation_advice_confirmed == True"
+    on_missing_input: NEEDS_REVIEW
+    severity: BLOCKING
+    fix: [UPLOAD, CHASE]
+    source: Bank closure control (Brief R11)
+    message: "Cannot close BG without confirmed bank cancellation advice (or approved indemnity)."
+
+  - id: R12
+    name: Import LC closure requires Bill of Entry (IDPMS / FEMA)
     applies_to: [IMPORT_LC]
     step: S6
     doc: BILL_OF_ENTRY
@@ -219,31 +246,44 @@ rules:
     on_missing_input: NEEDS_REVIEW
     severity: HIGH
     fix: [UPLOAD, CHASE]
-    source: RBI / FEMA IDPMS guidelines
-    message: "Import LC paid; Bill of Entry submission is pending for IDPMS closure."
+    source: RBI / FEMA IDPMS guidelines (Brief R12)
+    message: "Import LC paid; Bill of Entry submission is required for FEMA/IDPMS closure."
 
-  - id: R11
-    name: Original BG returned or release letter before closure
-    applies_to: [ISSUED_BG, SBLC]
-    step: S6
-    doc: RELEASE_LETTER
-    inputs: [release_evidence_present]
-    check: "release_evidence_present == True"
+  - id: R13
+    name: Delegation of Authority (DoA) tier check on create/amend/close
+    applies_to: [IMPORT_LC, EXPORT_LC, INLAND_LC, ISSUED_BG, RECEIVED_BG, SBLC]
+    step: S1
+    doc: APPROVAL_NOTE
+    inputs: [doa_approved]
+    check: "doa_approved == True"
     on_missing_input: NEEDS_REVIEW
     severity: BLOCKING
-    fix: [UPLOAD, CHASE]
-    source: Bank closure control
-    message: "Cannot close BG without original returned or beneficiary release letter."
+    fix: [DECIDE, UPLOAD]
+    source: Delegation of Authority policy (Brief R13)
+    message: "Required DoA approval is missing for this instrument amount tier."
 
-  - id: R12
-    name: Contingent liability matches FI noted item
-    applies_to: [IMPORT_LC, ISSUED_BG, SBLC]
+  - id: R14
+    name: FX revaluation reporting only (Ind AS 21)
+    applies_to: [IMPORT_LC, EXPORT_LC, ISSUED_BG, SBLC]
     step: S6
-    doc: FI_JOURNAL
-    inputs: [fi_contingent_matches_trm]
-    check: "fi_contingent_matches_trm == True"
+    doc: FX_RATE
+    inputs: [fx_rate_present]
+    check: "fx_rate_present == True"
     on_missing_input: NEEDS_REVIEW
-    severity: BLOCKING
+    severity: HIGH
     fix: [DATA_FIX]
-    source: Ind AS 37 / Audit disclosure control
-    message: "TRM exposure does not match FI contingent liability noted item."
+    source: Ind AS 21 (Brief R14)
+    message: "Foreign-currency deal is missing an FX rate; excluded from INR totals until rate is supplied."
+
+  - id: R15
+    name: Zero unapproved writes / read-only SAP enforcement
+    applies_to: [IMPORT_LC, EXPORT_LC, INLAND_LC, ISSUED_BG, RECEIVED_BG, SBLC]
+    step: S1
+    doc: ALL
+    inputs: [sap_read_only]
+    check: "sap_read_only == True"
+    on_missing_input: PASS
+    severity: BLOCKING
+    fix: [CONFIRM]
+    source: SAP S21 safety guardrail (Brief R15)
+    message: "TradeVault never writes back to SAP S21 without explicit approved offline review."

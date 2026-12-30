@@ -86,6 +86,7 @@ export class AlertsController {
   @Post('alerts/:id/decision')
   async decideAlert(@Param('id') id: string, @Body() body: { decision: string; note: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
     if (this.data.useSnapshot) {
       const alert = (this.data.getSnapshot().alerts || []).find((a: any) => String(a.id) === id);
       if (!alert) throw new NotFoundException('Alert not found');

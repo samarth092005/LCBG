@@ -197,6 +197,7 @@ export class InstrumentsController {
   @Patch('instruments/:id/portal-fields')
   async patchPortalFields(@Param('id') id: string, @Body() body: any, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
     if (this.data.useSnapshot) {
       const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id);
       if (!inst) throw new NotFoundException('Instrument not found');
@@ -351,6 +352,7 @@ export class InstrumentsController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
     const row = await this.data.prisma.custodyLog.create({
       data: {
         instrumentId: BigInt(id),
@@ -534,6 +536,7 @@ export class InstrumentsController {
   @Post('instruments/:id/rederive')
   async rederiveInstrument(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
     const asOf = await this.data.getAsOfDate();
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();

@@ -188,12 +188,17 @@ def run_derive_and_validate(
 
     for inst in instruments:
         curr = (inst.currency or "INR").upper()
-        fx = fx_map.get(curr)
+        fx = Decimal("1") if curr == "INR" else fx_map.get(curr)
         has_fx = fx is not None
-        eff_fx = fx if fx is not None else Decimal("1")
-        inst.amount_inr = inr_value(inst.amount, eff_fx)
-        if inst.margin_pct is not None and inst.direction == "ISSUED":
-            inst.required_margin_inr = required_margin(inst.amount_inr, inst.margin_pct)
+        if has_fx:
+            inst.amount_inr = inr_value(inst.amount, fx)
+            if inst.margin_pct is not None and inst.direction == "ISSUED":
+                inst.required_margin_inr = required_margin(inst.amount_inr, inst.margin_pct)
+        else:
+            # N-01: Never silently treat missing FX rate as 1 (e.g. USD 50,000 -> INR 50,000).
+            inst.amount_inr = None
+            inst.required_margin_inr = None
+            inst.data_issue = True
 
         dset = docs_by_inst.get(inst.id, set())
         ddates = doc_dates_by_inst.get(inst.id, {})
