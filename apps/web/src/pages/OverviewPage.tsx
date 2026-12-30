@@ -5,24 +5,44 @@ import { BankBadge } from '../components/BankBadge';
 import { StatusPill } from '../components/StatusPill';
 import { formatDate, formatInrShort } from '../utils/format';
 
+const BLOCKED_STATUSES = new Set([
+  'OVERDUE_FOR_CLOSURE',
+  'READY_TO_CLOSE',
+  'INVOKED',
+  'EXPIRING_SOON',
+  'IN_CLAIM_PERIOD',
+]);
+
 export const OverviewPage: React.FC<{
   user: SessionUser;
   onNavigate: (path: string) => void;
   onToast?: (msg: string) => void;
 }> = ({ user, onNavigate }) => {
   const [data, setData] = useState<any>(null);
-  const [business, setBusiness] = useState('All');
+  const [topBlocked, setTopBlocked] = useState<any[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     setError(null);
-    const q = business !== 'All' ? `?business=${encodeURIComponent(business)}` : '';
-    apiFetch(`/dashboard/summary${q}`, user.email)
-      .then(setData)
-      .catch((e: unknown) => {
-        setError(e instanceof Error ? e.message : 'Failed to load overview data.');
-      });
-  }, [user.email, business]);
+    Promise.allSettled([
+      apiFetch('/dashboard/summary', user.email),
+      apiFetch('/instruments', user.email),
+    ]).then(([sumRes, instRes]) => {
+      if (sumRes.status === 'fulfilled') {
+        setData(sumRes.value);
+      } else {
+        setError(sumRes.reason?.message || 'Failed to load overview data.');
+      }
+      if (instRes.status === 'fulfilled') {
+        const rows: any[] = instRes.value?.rows || [];
+        const candidates = rows
+          .filter((r) => BLOCKED_STATUSES.has(String(r.status || '').toUpperCase()))
+          .sort((a, b) => Number(b.amount_inr || 0) - Number(a.amount_inr || 0))
+          .slice(0, 5);
+        setTopBlocked(candidates);
+      }
+    });
+  }, [user.email]);
 
   if (error && !data) {
     return (
@@ -48,7 +68,7 @@ export const OverviewPage: React.FC<{
 
   const t = data.tiles;
   const openTotal = t.openExposure.bgValueInr + t.openExposure.lcValueInr;
-  const maxStatus = Math.max(1, ...(data.statusMix || []).map((s: any) => s.count));
+  const maxBlocked = Math.max(1, ...topBlocked.map((d) => Number(d.amount_inr || 0)));
   const weeks: Array<{ w: string; bg: number; lc: number }> = data.expiryLadder || [];
   const maxWeek = Math.max(1, ...weeks.map((wk) => wk.bg + wk.lc));
   const syncLabel = data.lastSyncAt
@@ -68,20 +88,6 @@ export const OverviewPage: React.FC<{
             {user.companyCode ? ` · Company ${user.companyCode}` : ''}
           </p>
         </div>
-        {(data.businesses || []).length > 0 && (
-          <div className="subtabs" style={{ marginBottom: 0 }}>
-            {['All', ...(data.businesses || [])].map((b: string) => (
-              <button
-                key={b}
-                type="button"
-                className={`subtab ${business === b ? 'active' : ''}`}
-                onClick={() => setBusiness(b)}
-              >
-                {b}
-              </button>
-            ))}
-          </div>
-        )}
       </div>
 
       {error && (
@@ -193,40 +199,64 @@ export const OverviewPage: React.FC<{
         </div>
       </div>
 
-      {/* Full-Width Status Mix Chart */}
+      {/* Top 5 Money Blocked Deals */}
       <div className="card">
         <div className="card-head">
-          <h3 className="card-title">Status mix</h3>
-          <span className="card-sub">Click a status to filter the register</span>
+          <h3 className="card-title">Top 5 money blocked deals</h3>
+          <span className="card-sub">Click any deal to open its case</span>
         </div>
-        <div style={{ display: 'grid', gap: '0.15rem' }}>
-          {(data.statusMix || []).map((s: any) => (
-            <div
-              key={s.status}
-              style={{
-                display: 'grid',
-                gridTemplateColumns: '148px 1fr 42px',
-                alignItems: 'center',
-                gap: 12,
-                padding: '0.42rem 0',
-                cursor: 'pointer',
-              }}
-              onClick={() => onNavigate(`/register?status=${s.status}`)}
-            >
-              <StatusPill status={s.status} />
-              <div className="bar-track" style={{ marginTop: 0 }}>
+        {topBlocked.length === 0 ? (
+          <div style={{ fontSize: 13, color: 'var(--m-muted)', padding: '0.5rem 0' }}>
+            No overdue, invoked, or expiring deals right now.
+          </div>
+        ) : (
+          <div style={{ display: 'grid', gap: '0.35rem' }}>
+            {topBlocked.map((d) => {
+              const amt = Number(d.amount_inr || 0);
+              const pct = Math.max(4, (amt / maxBlocked) * 100);
+              const barColor =
+                d.status === 'OVERDUE_FOR_CLOSURE' || d.status === 'INVOKED'
+                  ? 'var(--m-rose)'
+                  : 'var(--m-bg)';
+              return (
                 <div
-                  className="bar-fill"
+                  key={d.id || d.deal_no}
                   style={{
-                    width: `${(s.count / maxStatus) * 100}%`,
-                    background: s.status === 'OVERDUE_FOR_CLOSURE' ? 'var(--m-rose)' : 'var(--m-accent)',
+                    display: 'grid',
+                    gridTemplateColumns: 'minmax(180px, 1.3fr) 128px 1fr 96px',
+                    alignItems: 'center',
+                    gap: 12,
+                    padding: '0.55rem 0',
+                    borderBottom: '1px solid var(--m-border)',
+                    cursor: 'pointer',
                   }}
-                />
-              </div>
-              <span className="mono num" style={{ fontSize: 12, textAlign: 'right' }}>{s.count}</span>
-            </div>
-          ))}
-        </div>
+                  onClick={() => onNavigate(`/cases/${d.id}`)}
+                >
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                    <BankBadge code={d.bank_short || '—'} />
+                    <div style={{ minWidth: 0 }}>
+                      <div className="mono" style={{ fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {d.bank_ref_no || d.deal_no}
+                      </div>
+                      <div style={{ fontSize: 11.5, color: 'var(--m-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                        {d.counterparty_name || '—'}
+                      </div>
+                    </div>
+                  </div>
+                  <div>
+                    <StatusPill status={d.status} />
+                  </div>
+                  <div className="bar-track" style={{ marginTop: 0 }}>
+                    <div className="bar-fill" style={{ width: `${pct}%`, background: barColor }} />
+                  </div>
+                  <div className="mono num" style={{ fontSize: 12.5, fontWeight: 600, textAlign: 'right' }}>
+                    {formatInrShort(amt)}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
     </div>
   );
