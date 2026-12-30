@@ -418,21 +418,158 @@ export const InstrumentDetailPage: React.FC<{
           {tpl.showActionCard && tpl.actionMode === 'UC1_CLOSURE' ? (() => {
             const ownerBy = inst.uc1_workflow?.owner_confirmed_by || '';
             const sameUser = Boolean(ownerBy && ownerBy.toLowerCase() === user.email.toLowerCase());
-            const hasCancelAdvice = (inst.docs || []).includes('CANCELLATION_ADVICE') || Boolean(inst.indemnity_approved);
+            const bankEvents: any[] = Array.isArray(inst.bank_events) ? inst.bank_events : [];
+            const uploadedDocs: any[] = Array.isArray(inst.uploaded_documents) ? inst.uploaded_documents : [];
+            const cancelUploads = uploadedDocs.filter((u) => String(u.doc_type || '').toUpperCase() === 'CANCELLATION_ADVICE');
+            const latestCancelUpload = cancelUploads.length > 0 ? cancelUploads[cancelUploads.length - 1] : null;
+            const pendingCancelEvent = bankEvents.find(
+              (e) => e.event_type === 'CANCELLATION' && e.confirmation_status === 'PENDING_CONFIRMATION',
+            );
+            const confirmedCancelEvent = bankEvents.find(
+              (e) => e.event_type === 'CANCELLATION' && e.confirmation_status === 'CONFIRMED',
+            );
+            const hasCancelAdvice = (inst.docs || []).includes('CANCELLATION_ADVICE') || Boolean(confirmedCancelEvent) || Boolean(inst.indemnity_approved);
+            const isApprover = ['APPROVER', 'TREASURY_HEAD', 'CFO', 'ADMIN'].includes(user.role);
+            const sameCancelRecorder = Boolean(
+              pendingCancelEvent?.recorded_by &&
+              pendingCancelEvent.recorded_by.toLowerCase() === user.email.toLowerCase(),
+            );
+            const matchedUpload = pendingCancelEvent
+              ? uploadedDocs.find(
+                  (u) =>
+                    String(u.id) === String(pendingCancelEvent.document_id || pendingCancelEvent.doc_ref) ||
+                    String(u.file_name || '') === String(pendingCancelEvent.doc_ref || ''),
+                ) || latestCancelUpload
+              : latestCancelUpload;
             return (
               <div className="card">
                 <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>UC1 Closure Sign-Off (Maker ≠ Approver)</h4>
                 <div style={{ fontSize: 12.5, color: 'var(--m-muted)', marginBottom: '0.6rem', lineHeight: 1.55 }}>
-                  1. Proof: {hasCancelAdvice ? 'Cancellation advice on file ✓' : 'Bank cancellation advice missing'}
+                  1. Proof:{' '}
+                  {hasCancelAdvice
+                    ? 'Cancellation advice confirmed on file ✓'
+                    : pendingCancelEvent
+                      ? 'Cancellation advice awaiting confirmation'
+                      : latestCancelUpload
+                        ? 'File uploaded — record cancellation event'
+                        : 'Bank cancellation advice missing'}
                   <br />
                   2. Step 1 (Maker): {ownerBy ? `Confirmed by ${ownerBy} ✓` : 'Pending confirmation'}
                   <br />
                   3. Step 2 (Approver): {inst.uc1_workflow?.treasury_approved_by ? `Closed by ${inst.uc1_workflow.treasury_approved_by} ✓` : 'Pending approval (R11)'}
                 </div>
+
+                {pendingCancelEvent && (
+                  <div
+                    style={{
+                      padding: '0.7rem 0.85rem',
+                      marginBottom: '0.75rem',
+                      borderRadius: 8,
+                      border: '1px solid var(--m-amber, #f59e0b)',
+                      background: 'var(--m-amber-soft, #fffbeb)',
+                      fontSize: 12.5,
+                    }}
+                  >
+                    <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                      Cancellation advice awaiting second-user confirmation
+                    </div>
+                    <div className="mono" style={{ fontSize: 11.5, color: 'var(--m-muted)', wordBreak: 'break-all' }}>
+                      File: {matchedUpload?.file_name || pendingCancelEvent.doc_ref}
+                      {pendingCancelEvent.event_date ? ` · Event date: ${pendingCancelEvent.event_date}` : ''}
+                      {pendingCancelEvent.recorded_by ? ` · Recorded by: ${pendingCancelEvent.recorded_by}` : ''}
+                    </div>
+                    {matchedUpload?.extraction_status && (
+                      <div style={{ fontSize: 11.5, marginTop: 4, color: 'var(--m-muted)' }}>
+                        Check: <strong>{matchedUpload.extraction_status}</strong>
+                        {matchedUpload.extracted_ref ? ` · Ref: ${matchedUpload.extracted_ref}` : ''}
+                        {matchedUpload.doc_date ? ` · Date: ${matchedUpload.doc_date}` : ''}
+                      </div>
+                    )}
+                    {isApprover && !sameCancelRecorder ? (
+                      <div style={{ display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' }}>
+                        <button
+                          type="button"
+                          className="m-btn m-btn-primary m-btn-sm"
+                          onClick={() =>
+                            apiFetch(`/instruments/${id}/bank-event`, user.email, {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                event_type: 'CANCELLATION',
+                                confirm: true,
+                                document_id: String(pendingCancelEvent.document_id || pendingCancelEvent.doc_ref || 'confirm'),
+                              }),
+                            })
+                              .then(() => {
+                                onToast('Cancellation advice confirmed. Case is now Ready to close.');
+                                load();
+                              })
+                              .catch((e) => onToast(e.message))
+                          }
+                        >
+                          Confirm Cancellation Advice
+                        </button>
+                        <button
+                          type="button"
+                          className="m-btn m-btn-soft m-btn-sm"
+                          onClick={() => {
+                            const reason = window.prompt('Reason for rejecting this cancellation advice:');
+                            if (!reason || !reason.trim()) return;
+                            apiFetch(`/instruments/${id}/bank-event`, user.email, {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                event_type: 'CANCELLATION',
+                                reject: true,
+                                document_id: String(pendingCancelEvent.document_id || pendingCancelEvent.doc_ref || 'reject'),
+                                note: reason.trim(),
+                              }),
+                            })
+                              .then(() => {
+                                onToast('Cancellation advice rejected. Maker needs to re-upload.');
+                                load();
+                              })
+                              .catch((e) => onToast(e.message));
+                          }}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    ) : (
+                      <div style={{ fontSize: 11.5, marginTop: 6, color: 'var(--m-muted)' }}>
+                        {sameCancelRecorder
+                          ? 'You recorded this event — a different APPROVER must confirm or reject it.'
+                          : 'Waiting for an APPROVER to confirm or reject this cancellation advice.'}
+                      </div>
+                    )}
+                  </div>
+                )}
+
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  {!hasCancelAdvice && user.role !== 'VIEWER' && (
+                  {!hasCancelAdvice && !latestCancelUpload && user.role !== 'VIEWER' && (
                     <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType('CANCELLATION_ADVICE')}>
                       Upload Cancellation Advice
+                    </button>
+                  )}
+                  {!hasCancelAdvice && latestCancelUpload && !pendingCancelEvent && user.role !== 'VIEWER' && (
+                    <button
+                      type="button"
+                      className="m-btn m-btn-primary m-btn-sm"
+                      onClick={() =>
+                        apiFetch(`/instruments/${id}/bank-event`, user.email, {
+                          method: 'POST',
+                          body: JSON.stringify({
+                            event_type: 'CANCELLATION',
+                            document_id: String(latestCancelUpload.id || latestCancelUpload.file_name),
+                            event_date: view.asOf || undefined,
+                          }),
+                        })
+                          .then(() => {
+                            onToast('Cancellation event recorded. Waiting for a different APPROVER to confirm.');
+                            load();
+                          })
+                          .catch((e) => onToast(e.message))
+                      }
+                    >
+                      Record Cancellation Event
                     </button>
                   )}
                   {user.role !== 'VIEWER' && !ownerBy && (
@@ -444,12 +581,12 @@ export const InstrumentDetailPage: React.FC<{
                       Step 1: Confirm Complete (Maker)
                     </button>
                   )}
-                  {['APPROVER', 'TREASURY_HEAD', 'CFO', 'ADMIN'].includes(user.role) && (
+                  {isApprover && (
                     <button
                       type="button"
                       className="m-btn m-btn-primary m-btn-sm"
                       disabled={!ownerBy || sameUser || !hasCancelAdvice}
-                      title={!ownerBy ? 'Complete Step 1 first' : sameUser ? 'Different APPROVER user required (maker ≠ checker)' : !hasCancelAdvice ? 'Upload Cancellation Advice first (R11)' : undefined}
+                      title={!ownerBy ? 'Complete Step 1 first' : sameUser ? 'Different APPROVER user required (maker ≠ checker)' : !hasCancelAdvice ? 'Confirm Cancellation Advice first (R11)' : undefined}
                       onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'TREASURY_CLOSE' }) }).then(() => { onToast('BG closed with Approver sign-off.'); load(); }).catch((e) => onToast(e.message))}
                     >
                       Step 2: Approve Closure (R11)
@@ -671,21 +808,28 @@ export const InstrumentDetailPage: React.FC<{
                   const latestUpload = matchingUploads.length > 0 ? matchingUploads[matchingUploads.length - 1] : null;
                   const isPresent = docsList.includes(doc.doc_type) || doc.state === 'RECEIVED' || doc.state === 'VERIFIED';
                   const needsReview = !isPresent && latestUpload?.extraction_status === 'NEEDS_REVIEW';
+                  const awaitingConfirm = !isPresent && !needsReview && String(doc.doc_type || '').toUpperCase() === 'CANCELLATION_ADVICE' && Boolean(latestUpload);
                   const displayState = isPresent
                     ? (doc.state === 'VERIFIED' ? 'VERIFIED' : 'RECEIVED')
                     : needsReview
                       ? 'NEEDS REVIEW'
-                      : (doc.state === 'REQUIRED' && !tpl.showClosureDocsAsRequired && isClosureDocType(doc.doc_type) ? 'AT CLOSURE' : doc.state);
+                      : awaitingConfirm
+                        ? 'AWAITING CONFIRMATION'
+                        : (doc.state === 'REQUIRED' && !tpl.showClosureDocsAsRequired && isClosureDocType(doc.doc_type) ? 'AT CLOSURE' : doc.state);
                   const pillBg = displayState === 'VERIFIED' || displayState === 'RECEIVED'
                     ? 'var(--m-emerald-soft)'
                     : displayState === 'NEEDS REVIEW'
                       ? 'var(--m-rose-soft)'
-                      : 'var(--m-surface-muted)';
+                      : displayState === 'AWAITING CONFIRMATION'
+                        ? 'var(--m-amber-soft, #fffbeb)'
+                        : 'var(--m-surface-muted)';
                   const pillColor = displayState === 'VERIFIED' || displayState === 'RECEIVED'
                     ? '#047857'
                     : displayState === 'NEEDS REVIEW'
                       ? 'var(--m-rose)'
-                      : 'var(--m-muted)';
+                      : displayState === 'AWAITING CONFIRMATION'
+                        ? '#b45309'
+                        : 'var(--m-muted)';
                   const issues: string[] = Array.isArray(latestUpload?.extraction_issues) ? latestUpload.extraction_issues : [];
                   return (
                     <div key={doc.doc_type} style={{ padding: '0.7rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>

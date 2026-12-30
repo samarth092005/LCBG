@@ -1038,6 +1038,7 @@ export class InstrumentsController {
       doc_ref?: string;
       document_id?: string;
       confirm?: boolean;
+      reject?: boolean;
       event_date?: string;
       amount_inr?: number;
       note?: string;
@@ -1100,6 +1101,27 @@ export class InstrumentsController {
         inst.status = 'READY_TO_CLOSE';
         this.data.persistSnapshot();
         await this.data.logEvent(user, 'BANK_EVENT_CANCELLATION_CONFIRMED', 'instrument', String(inst.id), null, pending);
+        return { ok: true, status: inst.status, event: pending };
+      }
+
+      if (body.event_type === 'CANCELLATION' && body.reject) {
+        const pending = (inst.bank_events || []).find(
+          (e: any) => e.event_type === 'CANCELLATION' && e.confirmation_status === 'PENDING_CONFIRMATION',
+        );
+        if (!pending) {
+          throw new ConflictException('No pending cancellation bank event found to reject.');
+        }
+        this.auth.assertMakerNotChecker(pending.recorded_by || '', user.email, 'cancellation advice rejection');
+        const reason = (body.note || '').trim();
+        if (!reason) {
+          throw new BadRequestException('A rejection reason is required.');
+        }
+        pending.confirmation_status = 'REJECTED';
+        pending.rejected_by = user.email;
+        pending.rejected_at = new Date().toISOString();
+        pending.rejection_reason = reason;
+        this.data.persistSnapshot();
+        await this.data.logEvent(user, 'BANK_EVENT_CANCELLATION_REJECTED', 'instrument', String(inst.id), null, pending);
         return { ok: true, status: inst.status, event: pending };
       }
 
