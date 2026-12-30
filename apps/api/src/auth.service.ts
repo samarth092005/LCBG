@@ -95,7 +95,6 @@ export class AuthService {
           // Option A: Clean 3-role demo setup (4 unique accounts, zero duplicate aliases)
           makeAccount('maker@demo.local', 'Amit Kulkarni', 'MAKER', 0, seedPw),
           makeAccount('approver@demo.local', 'Priya Nair', 'APPROVER', 500_000_000, seedPw),
-          makeAccount('cfo@demo.local', 'Rajesh Mehta', 'APPROVER', 500_000_000, seedPw),
           makeAccount('viewer@demo.local', 'Kavita Shah', 'VIEWER', 0, seedPw),
         ]
       : [];
