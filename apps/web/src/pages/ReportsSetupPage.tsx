@@ -22,18 +22,6 @@ const CATEGORY_ORDER: Array<'Core' | 'Risk & Cost' | 'Compliance' | 'Audit'> = [
 
 const REMOVED_REPORT_IDS = new Set(['RP-08', 'RP-12', 'RP-21']);
 
-const ALL_STATUSES = [
-  'ACTIVE',
-  'EXPIRING_SOON',
-  'IN_CLAIM_PERIOD',
-  'PAYMENT_DUE',
-  'READY_TO_CLOSE',
-  'OVERDUE_FOR_CLOSURE',
-  'INVOKED',
-  'DATA_ISSUE',
-  'CLOSED',
-];
-
 const HEADER_LABELS: Record<string, string> = {
   deal_no: 'Deal No',
   bank_ref_no: 'Bank Ref No',
@@ -135,9 +123,6 @@ export const ReportsSetupPage: React.FC<{
   onToast: (msg: string) => void;
 }> = ({ user, onToast }) => {
   const [catalog, setCatalog] = useState<CatalogItem[]>([]);
-  const [banks, setBanks] = useState<string[]>([]);
-  const [bankFilter, setBankFilter] = useState('');
-  const [statusFilter, setStatusFilter] = useState('');
   const [preview, setPreview] = useState<{
     id: string;
     name: string;
@@ -151,31 +136,18 @@ export const ReportsSetupPage: React.FC<{
 
   useEffect(() => {
     setErr('');
-    Promise.allSettled([
-      apiFetch('/reports', user.email),
-      apiFetch('/limits', user.email),
-    ]).then(([repRes, limRes]) => {
-      const errs: string[] = [];
-      if (repRes.status === 'fulfilled') {
-        const items: CatalogItem[] = repRes.value.catalog || [];
+    apiFetch('/reports', user.email)
+      .then((res) => {
+        const items: CatalogItem[] = res.catalog || [];
         setCatalog(items.filter((r) => !REMOVED_REPORT_IDS.has(r.id) && r.essential !== false));
-      } else {
-        errs.push(`Reports: ${repRes.reason?.message || 'failed to load'}`);
-      }
-      if (limRes.status === 'fulfilled') {
-        setBanks((limRes.value.banks || []).map((b: any) => String(b.short_code || '').toUpperCase()).filter(Boolean));
-      } else {
-        errs.push(`Banks: ${limRes.reason?.message || 'failed to load'}`);
-      }
-      if (errs.length > 0) setErr(errs.join(' · '));
-    });
+      })
+      .catch((e: unknown) => {
+        setErr(e instanceof Error ? e.message : 'Failed to load reports.');
+      });
   }, [user.email]);
 
   const buildQuery = (fmt: string) => {
-    const params = new URLSearchParams({ format: fmt });
-    if (bankFilter) params.set('bank', bankFilter);
-    if (statusFilter) params.set('status', statusFilter);
-    return params.toString();
+    return new URLSearchParams({ format: fmt }).toString();
   };
 
   const downloadFile = async (urlPath: string, fileName: string) => {
@@ -233,29 +205,6 @@ export const ReportsSetupPage: React.FC<{
         </div>
       </div>
 
-      {/* Filters before export */}
-      <div className="card" style={{ marginBottom: '1rem', padding: '0.7rem 0.9rem', display: 'flex', gap: '0.75rem', alignItems: 'flex-end', flexWrap: 'wrap' }}>
-        <div>
-          <label className="m-label">Bank Filter</label>
-          <select className="m-select" style={{ width: 130 }} value={bankFilter} onChange={(e) => setBankFilter(e.target.value)}>
-            <option value="">All banks</option>
-            {banks.map((b) => <option key={b} value={b}>{b}</option>)}
-          </select>
-        </div>
-        <div>
-          <label className="m-label">Status Filter</label>
-          <select className="m-select" style={{ width: 195 }} value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
-            <option value="">All statuses</option>
-            {ALL_STATUSES.map((s) => <option key={s} value={s}>{s.replace(/_/g, ' ')}</option>)}
-          </select>
-        </div>
-        {(bankFilter || statusFilter) && (
-          <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => { setBankFilter(''); setStatusFilter(''); }}>
-            Clear filters
-          </button>
-        )}
-      </div>
-
       {err && <div className="m-error" style={{ marginBottom: '0.85rem' }}>{err}</div>}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
@@ -308,11 +257,6 @@ export const ReportsSetupPage: React.FC<{
                 <Close size={16} />
               </button>
             </div>
-            {(bankFilter || statusFilter) && (
-              <div style={{ fontSize: 12, color: 'var(--m-muted)', background: 'var(--m-surface-muted)', padding: '0.5rem 0.7rem', borderRadius: 8, marginBottom: '0.85rem' }}>
-                Active filters: {bankFilter ? `Bank = ${bankFilter}` : ''}{bankFilter && statusFilter ? ' · ' : ''}{statusFilter ? `Status = ${statusFilter.replace(/_/g, ' ')}` : ''}
-              </div>
-            )}
             <div style={{ display: 'grid', gap: '0.55rem' }}>
               <button
                 type="button"
