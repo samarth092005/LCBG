@@ -207,12 +207,26 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
     wasted: freeDrawerItems.reduce((s, i) => s + Number(i.commission_wasted_to_date || 0), 0),
   }), [freeDrawerItems]);
 
+  const bankCodes = useMemo(() => {
+    const fromApi = banks.map((b) => String(b.short_code || '').toUpperCase()).filter(Boolean);
+    if (fromApi.length > 0) return Array.from(new Set(fromApi));
+    return Array.from(new Set(limits.map((l) => String(l.bank_short || '').toUpperCase()).filter(Boolean)));
+  }, [banks, limits]);
+
   const runCheck = () => {
-    const bankId = banks.find((b) => String(b.short_code || '').toUpperCase() === reqBank)?.id || 3;
+    const bankObj = banks.find((b) => String(b.short_code || '').toUpperCase() === reqBank);
+    if (!bankObj?.id) {
+      setLimMsgErr(true);
+      setLimMsg(`Bank "${reqBank}" not found in loaded bank master.`);
+      return;
+    }
     apiFetch('/limits/what-if', user.email, {
       method: 'POST',
-      body: JSON.stringify({ bankId, type: reqType, amountInr: Math.round(Number(reqAmtCr || 0) * 1e7) }),
-    }).then(setResult);
+      body: JSON.stringify({ bankId: bankObj.id, type: reqType, amountInr: Math.round(Number(reqAmtCr || 0) * 1e7) }),
+    }).then(setResult).catch((e) => {
+      setLimMsgErr(true);
+      setLimMsg(e instanceof Error ? e.message : 'What-If check failed');
+    });
   };
 
   return (
@@ -275,7 +289,7 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
               <strong>{summary.tight.map((t) => `${t.bank_short} ${t.limit_type}`).join(', ')}</strong> {summary.tight.length === 1 ? 'is' : 'are'} above 90% utilisation. Closing overdue BGs frees limit and margin FD.
             </span>
           </div>
-          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => onNavigate('/register?status=OVERDUE_FOR_CLOSURE')}>
+          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => onNavigate('/register?tab=bgs_issued&status=OVERDUE_FOR_CLOSURE')}>
             Review overdue closures <ArrowRight size={14} />
           </button>
         </div>
@@ -319,7 +333,7 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
             <div>
               <label className="m-label">Bank</label>
               <select className="m-select" style={{ width: 110 }} value={limBank} onChange={(e) => setLimBank(e.target.value)}>
-                {['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => <option key={b}>{b}</option>)}
+                {bankCodes.map((b) => <option key={b}>{b}</option>)}
               </select>
             </div>
             <div>
@@ -374,7 +388,7 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
             <div>
               <label className="m-label">Bank</label>
               <select className="m-select" style={{ width: 140 }} value={reqBank} onChange={(e) => setReqBank(e.target.value)}>
-                {['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => <option key={b}>{b}</option>)}
+                {bankCodes.map((b) => <option key={b}>{b}</option>)}
               </select>
             </div>
             <div>
