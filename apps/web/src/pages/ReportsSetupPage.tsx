@@ -203,7 +203,7 @@ export const ReportsSetupPage: React.FC<{
       <div className="page-head">
         <div>
           <h1 className="page-h1">Reports</h1>
-          <p className="page-sub">Preview &amp; export filtered XLSX, PDF &amp; CSV reports and Month-End Audit Pack</p>
+          <p className="page-sub">Preview &amp; export XLSX or PDF reports and Month-End Audit Pack</p>
         </div>
         <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
           <button
@@ -290,15 +290,6 @@ export const ReportsSetupPage: React.FC<{
                 onClick={() => downloadFile(`/reports/${downloadTarget.id}?${buildQuery('pdf')}`, `${downloadTarget.id.toLowerCase()}.pdf`)}
               >
                 <span>Formatted PDF (.pdf)</span>
-                <Download size={14} />
-              </button>
-              <button
-                type="button"
-                className="m-btn m-btn-ghost"
-                style={{ justifyContent: 'space-between', border: '1px solid var(--m-border)' }}
-                onClick={() => downloadFile(`/reports/${downloadTarget.id}?${buildQuery('csv')}`, `${downloadTarget.id.toLowerCase()}.csv`)}
-              >
-                <span>Raw CSV (.csv)</span>
                 <Download size={14} />
               </button>
             </div>
