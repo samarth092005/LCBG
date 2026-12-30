@@ -84,7 +84,13 @@ export class AdminController {
   @Get('admin/users')
   async getUsers() {
     if (this.data.useSnapshot) {
-      return { rows: this.data.getSnapshot().users || [] };
+      return {
+        rows: [
+          { id: 'maker-1', email: 'maker@demo.local', name: 'Amit Kulkarni', role: 'MAKER', is_finance_controller: false, profit_centers: [] },
+          { id: 'approver-1', email: 'approver@demo.local', name: 'Priya Nair', role: 'APPROVER', is_finance_controller: true, profit_centers: [] },
+          { id: 'viewer-1', email: 'viewer@demo.local', name: 'Kavita Shah', role: 'VIEWER', is_finance_controller: false, profit_centers: [] },
+        ],
+      };
     }
     const rows = await this.data.prisma.appUser.findMany({ orderBy: { id: 'asc' } });
     return serializeJson({ rows });
@@ -93,6 +99,52 @@ export class AdminController {
   @Get('admin/settings')
   async getSettings() {
     return this.data.getSettingsMap();
+  }
+
+  @Get('admin/s21-status')
+  async getS21Status() {
+    const asOf = await this.data.getAsOfDate();
+    const s21Enabled = String(process.env.S21_ENABLED || 'false').toLowerCase() === 'true';
+    const readOnlyAck = String(process.env.S21_READ_ONLY_ACK || 'false').toLowerCase() === 'true';
+    let lastSyncAt: string | null = null;
+    if (this.data.useSnapshot) {
+      const rawLast = (this.data.getSnapshot().pipeline_runs || [])[0]?.finished_at; lastSyncAt = rawLast ? String(rawLast) : null;
+    } else {
+      const latest = await this.data.prisma.pipelineRun.findFirst({ where: { status: 'SUCCESS' }, orderBy: { finishedAt: 'desc' } });
+      lastSyncAt = latest?.finishedAt?.toISOString() || null;
+    }
+    return {
+      source_mode: process.env.SOURCE_MODE || 'dummy',
+      s21_enabled: s21Enabled,
+      s21_read_only_ack: readOnlyAck,
+      s21_client: process.env.S21_SAP_CLIENT || '200',
+      read_only_enforced: true,
+      db_connected: !this.data.useSnapshot,
+      as_of: asOf,
+      last_sync_at: lastSyncAt,
+    };
+  }
+
+  @Get('admin/audit-log')
+  async getAuditLog(@Query('limit') limitStr?: string) {
+    const limit = Math.max(1, Math.min(500, Number(limitStr || 100)));
+    if (this.data.useSnapshot) {
+      const rows = (this.data.getSnapshot().event_log || []).slice(0, limit);
+      return { total: rows.length, rows };
+    }
+    const rows = await this.data.prisma.eventLog.findMany({ orderBy: { occurredAt: 'desc' }, take: limit });
+    return serializeJson({
+      total: rows.length,
+      rows: rows.map((e) => ({
+        id: Number(e.id),
+        event_type: e.eventType,
+        entity_type: e.entity,
+        entity_id: e.entityId,
+        actor_id: e.actorId,
+        occurred_at: e.occurredAt.toISOString(),
+        after_data: e.after,
+      })),
+    });
   }
 
   private static readonly ALLOWED_SETTING_KEYS = new Set([
@@ -111,6 +163,15 @@ export class AdminController {
     this.auth.assertApprover(user.role, 'updating system settings');
     if (!AdminController.ALLOWED_SETTING_KEYS.has(key)) {
       throw new BadRequestException(`Setting key '${key}' is not in the allow-list.`);
+    }
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      snap.settings = snap.settings || {};
+      const prev = snap.settings[key];
+      snap.settings[key] = body.value;
+      this.data.persistSnapshot();
+      await this.data.logEvent(user, 'SETTING_UPDATED', 'setting', key, prev, body.value);
+      return { key, value: body.value, updatedBy: user.email, updatedAt: new Date().toISOString() };
     }
     const prev = await this.data.prisma.setting.findUnique({ where: { key } });
     const row = await this.data.prisma.setting.upsert({
