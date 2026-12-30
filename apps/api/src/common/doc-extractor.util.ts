@@ -31,13 +31,23 @@ export function extractAndVerifyAdvice(
       issues: ['Empty file buffer — cannot verify document content.'],
     };
   }
+  // Immediately flag image uploads as unreadable — binary image bytes must never be parsed as text.
+  const imageExts = ['jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'tiff', 'tif', 'heic'];
+  if (imageExts.includes(ext)) {
+    return {
+      status: 'UNREADABLE',
+      extracted: { ref_match: false, has_date: false, has_cancel_wording: false, has_amount_hint: false },
+      issues: ['Image/scan unreadable — needs OCR or manual review before verification.'],
+    };
+  }
+
   const rawText = buffer.toString('latin1').replace(/[^\x20-\x7E\r\n]/g, ' ');
   const isTextLike = ['txt', 'csv', 'json', 'xml', 'eml'].includes(ext);
   if (!isTextLike && rawText.trim().length < 20) {
     return {
       status: 'UNREADABLE',
       extracted: { ref_match: false, has_date: false, has_cancel_wording: false, has_amount_hint: false },
-      issues: ['Binary/scanned document requires manual review or OCR before verification.'],
+      issues: ['Image/scan unreadable — needs OCR or manual review before verification.'],
     };
   }
 

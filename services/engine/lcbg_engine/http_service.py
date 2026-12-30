@@ -17,8 +17,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
 
 from lcbg_engine.agents.guardrails import evaluate_guardrails
+from lcbg_engine.audit_checks import build_audit_pack
 from lcbg_engine.blockers import derive_blockers
 from lcbg_engine.config_engine import evaluate_config_rules
+from lcbg_engine.draft_package import build_draft_package
 from lcbg_engine.exceptions import evaluate_daily_exceptions
 from lcbg_engine.reconcile.engine import reconcile_portal_vs_sap
 
@@ -140,6 +142,15 @@ class EngineHandler(BaseHTTPRequestHandler):
                         for b in breaks
                     ],
                 })
+            elif self.path == "/audit/checks":
+                deals = (body or {}).get("deals") or []
+                events = (body or {}).get("events") or []
+                pe_raw = (body or {}).get("period_end")
+                period_end = date.fromisoformat(str(pe_raw)[:10]) if pe_raw else date.today()
+                window_days = int((body or {}).get("window_days") or 5)
+                self._send_json(200, build_audit_pack(deals, events, period_end, window_days=window_days))
+            elif self.path == "/draft/package":
+                self._send_json(200, build_draft_package(_coerce_dates(body if isinstance(body, dict) else {})))
             else:
                 self._send_json(404, {"error": f"Unknown route: {self.path}"})
                 return

@@ -150,18 +150,19 @@ def derive_blockers(
                 severity="CRITICAL" if inputs.get("usance_days_overdue", 0) > 0 else "HIGH",
                 fix_types=["CONFIRM", "DECIDE"],
             ))
-        if kind == "IMPORT_LC" and inputs.get("boe_pending_days", 0) > 90:
+        if kind == "IMPORT_LC" and inputs.get("boe_pending_days", 0) >= 150:
+            boe_days = int(inputs["boe_pending_days"])
             blockers.append(Blocker(
                 id=f"{deal_no}:LC-BOE",
                 deal_no=deal_no,
                 step="S7",
                 rule_id="LC-05",
-                why=f"Bill of Entry pending for {inputs['boe_pending_days']} days (IDPMS compliance).",
+                why=f"Bill of Entry pending for {boe_days} days (IDPMS 180-day compliance).",
                 whose_move="US",
                 reason_code="BOE_PENDING",
-                days_waiting=int(inputs["boe_pending_days"]),
-                normal_days=90,
-                severity="HIGH",
+                days_waiting=boe_days,
+                normal_days=180,
+                severity="CRITICAL" if boe_days >= 180 else "HIGH",
                 fix_types=["UPLOAD", "CHASE"],
             ))
 

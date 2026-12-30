@@ -308,14 +308,53 @@ export class UploadsController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
     if (body.uploader_email && body.uploader_email.toLowerCase() === user.email.toLowerCase()) {
       throw new ForbiddenException('Maker-checker violation: uploader cannot verify their own document (Spec §5.3).');
     }
+    const nowIso = new Date().toISOString();
     if (this.data.useSnapshot) {
-      throw new ForbiddenException('Writes are disabled in read-only snapshot mode (LG5).');
+      const snap = this.data.getSnapshot();
+      let found: any = null;
+      let parentInst: any = null;
+      for (const inst of snap.instruments || []) {
+        const match = (inst.uploaded_documents || []).find((d: any) => String(d.id) === String(id));
+        if (match) {
+          found = match;
+          parentInst = inst;
+          break;
+        }
+      }
+      if (!found) {
+        throw new NotFoundException(`Document ${id} not found`);
+      }
+      if (found.uploaded_by && String(found.uploaded_by).toLowerCase() === user.email.toLowerCase()) {
+        throw new ForbiddenException('Maker-checker violation: uploader cannot verify their own document (Spec §5.3).');
+      }
+      found.verification_state = 'VERIFIED';
+      found.extraction_status = 'VERIFIED';
+      found.verified_by = user.email;
+      found.verified_at = nowIso;
+      if (body.note) found.note = body.note;
+      if (parentInst && found.doc_type && Array.isArray(parentInst.docs)) {
+        const dtype = String(found.doc_type).toUpperCase();
+        if (!parentInst.docs.includes(dtype)) parentInst.docs.push(dtype);
+      }
+      this.data.persistSnapshot();
+      await this.data.logEvent(user, 'DOCUMENT_VERIFIED', 'document', id, null, { note: body.note || '', state: 'VERIFIED' });
+      return { ok: true, id, state: 'VERIFIED', verified_by: user.email, verified_at: nowIso };
     }
-    await this.data.logEvent(user, 'DOCUMENT_VERIFIED', 'document', id, null, { note: body.note || '' });
-    return { ok: true, id, state: 'VERIFIED', verified_by: user.email };
+    const dbDoc = await this.data.prisma.document.findUnique({ where: { id: BigInt(id) } });
+    if (!dbDoc) throw new NotFoundException(`Document ${id} not found`);
+    const updatedNote = [dbDoc.note, `[VERIFIED by ${user.email} at ${nowIso}${body.note ? `: ${body.note}` : ''}]`]
+      .filter(Boolean)
+      .join(' | ');
+    await this.data.prisma.document.update({
+      where: { id: dbDoc.id },
+      data: { note: updatedNote },
+    });
+    await this.data.logEvent(user, 'DOCUMENT_VERIFIED', 'document', id, null, { note: body.note || '', state: 'VERIFIED' }, dbDoc.instrumentId);
+    return { ok: true, id, state: 'VERIFIED', verified_by: user.email, verified_at: nowIso };
   }
 
   @Post('documents/:id/reject')
@@ -325,14 +364,44 @@ export class UploadsController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
-    if (this.data.useSnapshot) {
-      throw new ForbiddenException('Writes are disabled in read-only snapshot mode (LG5).');
-    }
+    this.auth.assertCanWrite(user.role);
     if (!body.reason || body.reason.trim().length < 5) {
       throw new ConflictException('Rejection reason (>= 5 characters) is required.');
     }
-    await this.data.logEvent(user, 'DOCUMENT_REJECTED', 'document', id, null, { reason: body.reason });
-    return { ok: true, id, state: 'REJECTED', reason: body.reason };
+    const nowIso = new Date().toISOString();
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      let found: any = null;
+      for (const inst of snap.instruments || []) {
+        const match = (inst.uploaded_documents || []).find((d: any) => String(d.id) === String(id));
+        if (match) {
+          found = match;
+          break;
+        }
+      }
+      if (!found) {
+        throw new NotFoundException(`Document ${id} not found`);
+      }
+      found.verification_state = 'REJECTED';
+      found.extraction_status = 'REJECTED';
+      found.rejected_by = user.email;
+      found.rejected_at = nowIso;
+      found.rejection_reason = body.reason;
+      this.data.persistSnapshot();
+      await this.data.logEvent(user, 'DOCUMENT_REJECTED', 'document', id, null, { reason: body.reason, state: 'REJECTED' });
+      return { ok: true, id, state: 'REJECTED', reason: body.reason, rejected_by: user.email };
+    }
+    const dbDoc = await this.data.prisma.document.findUnique({ where: { id: BigInt(id) } });
+    if (!dbDoc) throw new NotFoundException(`Document ${id} not found`);
+    const updatedNote = [dbDoc.note, `[REJECTED by ${user.email} at ${nowIso}: ${body.reason}]`]
+      .filter(Boolean)
+      .join(' | ');
+    await this.data.prisma.document.update({
+      where: { id: dbDoc.id },
+      data: { note: updatedNote },
+    });
+    await this.data.logEvent(user, 'DOCUMENT_REJECTED', 'document', id, null, { reason: body.reason, state: 'REJECTED' }, dbDoc.instrumentId);
+    return { ok: true, id, state: 'REJECTED', reason: body.reason, rejected_by: user.email };
   }
 
   @Post('documents/extract-and-check')

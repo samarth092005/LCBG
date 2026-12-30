@@ -768,6 +768,9 @@ export class InstrumentsController {
   ) {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
+    if (body.step === 'OWNER_CONFIRM' && normalizeRole(user.role) !== 'MAKER') {
+      throw new ForbiddenException('Only MAKER (contract owner) can perform OWNER_CONFIRM.');
+    }
     if (body.step === 'TREASURY_CLOSE' && normalizeRole(user.role) !== 'APPROVER') {
       throw new ForbiddenException('Only APPROVER can perform TREASURY_CLOSE.');
     }

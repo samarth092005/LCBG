@@ -37,6 +37,7 @@ import { getRepoRoot, runPythonJson } from '../common/python-runner';
 import { assertFileValid, getDataDir, sha256Buffer } from '../common/upload.util';
 import { DataService, serializeJson } from '../data.service';
 import { AlertDecisionDto } from '../dto/write-endpoints.dto';
+import { EngineClientService } from '../engine-client.service';
 import { renderDraftLetter } from '../mail/templates';
 import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from '../reports.service';
 
@@ -50,7 +51,61 @@ export class AlertsController {
     private readonly reports: ReportsService,
     private readonly ai: AiService,
     private readonly auth: AuthService,
+    private readonly engine: EngineClientService,
   ) {}
+
+  @Get('exceptions')
+  async getDailyExceptions() {
+    const asOf = await this.data.getAsOfDate();
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const deals = (snap.instruments || []).map((inst: any) => ({
+        deal_no: inst.deal_no,
+        bank_ref_no: inst.bank_ref_no,
+        bank: inst.bank_short || inst.bank_id,
+        counterparty: inst.counterparty || inst.beneficiary || inst.applicant,
+        kind: inst.kind,
+        status: inst.status,
+        end_date: inst.end_date,
+        claim_expiry_date: inst.claim_expiry_date,
+        latest_shipment_date: inst.latest_shipment_date,
+        settlement_date: inst.settlement_date,
+        amount_inr: inst.amount_inr ?? inst.amount ?? 0,
+        docs: inst.docs || [],
+        bank_verified: Boolean(inst.bank_verified),
+        advance_released: Boolean(inst.advance_released),
+        settled: Boolean(inst.settled),
+        source_missing: Boolean(inst.source_missing),
+      }));
+      const res = await this.engine.evaluateDailyExceptions<{ as_of: string; exceptions: Array<Record<string, unknown>> }>(
+        deals,
+        asOf,
+      );
+      return { asOf: res.as_of || asOf, count: (res.exceptions || []).length, exceptions: res.exceptions || [] };
+    }
+    const dbRows = await this.data.prisma.instrument.findMany({
+      include: { counterparty: true, documents: true, bank: true },
+    });
+    const deals = dbRows.map((i: any) => ({
+      deal_no: i.dealNo,
+      bank_ref_no: i.bankRefNo,
+      bank: i.bank?.shortName || i.bank?.name || null,
+      counterparty: i.counterparty?.legalName || null,
+      kind: i.kind,
+      status: i.status,
+      end_date: i.endDate ? i.endDate.toISOString().slice(0, 10) : null,
+      claim_expiry_date: i.claimExpiryDate ? i.claimExpiryDate.toISOString().slice(0, 10) : null,
+      latest_shipment_date: i.latestShipmentDate ? i.latestShipmentDate.toISOString().slice(0, 10) : null,
+      amount_inr: i.amountInr ? Number(i.amountInr) : 0,
+      docs: (i.documents || []).map((d: any) => d.docType),
+      source_missing: i.status === 'MISSING_IN_SAP',
+    }));
+    const res = await this.engine.evaluateDailyExceptions<{ as_of: string; exceptions: Array<Record<string, unknown>> }>(
+      deals,
+      asOf,
+    );
+    return { asOf: res.as_of || asOf, count: (res.exceptions || []).length, exceptions: res.exceptions || [] };
+  }
 
   @Get('alerts')
   async getAlerts() {
