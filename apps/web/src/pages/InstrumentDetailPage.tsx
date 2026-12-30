@@ -39,7 +39,9 @@ function daysBetween(fromIso?: string | null, toIso?: string | null): number {
 export const InstrumentDetailPage: React.FC<{
   user: SessionUser;
   onToast: (msg: string) => void;
-}> = ({ user, onToast }) => {
+  onCaseLoaded?: (inst: any | null) => void;
+  onAskAi?: (inst: any) => void;
+}> = ({ user, onToast, onCaseLoaded, onAskAi }) => {
   const { id } = useParams();
   const navigate = useNavigate();
   const [inst, setInst] = useState<any>(null);
@@ -75,6 +77,7 @@ export const InstrumentDetailPage: React.FC<{
     apiFetch(`/instruments/${id}`, user.email)
       .then((d) => {
         setInst(d);
+        if (onCaseLoaded) onCaseLoaded(d);
         setClaimEdit(d.claim_expiry_date || '');
         setBankRefEdit(d.bank_ref_no || '');
         setFdEdit(d.margin_fd_no || '');
@@ -282,7 +285,7 @@ export const InstrumentDetailPage: React.FC<{
   if (!inst || !view) return <div className="skel" style={{ height: 260 }} />;
   const tpl = getCaseTemplate(inst);
 
-  const closureChecks: Array<{ item_code: string; item_label: string; done: boolean; auto: boolean }> = inst.closure_checks || [];
+  const closureChecks: Array<{ item_code: string; item_label: string; done: boolean; auto: boolean; done_by?: string | null; done_at?: string | null; note?: string | null }> = inst.closure_checks || [];
   const autoChecks = closureChecks.filter((c) => c.auto);
   const manualChecks = closureChecks.filter((c) => !c.auto);
   const subtitle = [
@@ -336,6 +339,10 @@ export const InstrumentDetailPage: React.FC<{
                   style={{ justifyContent: 'flex-start' }}
                   onClick={() => {
                     setMoreOpen(false);
+                    if (onAskAi && inst) {
+                      onAskAi(inst);
+                      return;
+                    }
                     void apiFetch('/agents/explain', user.email, {
                       method: 'POST',
                       body: JSON.stringify({ instrumentId: String(inst.id), deal_no: inst.deal_no, blocker: inst.status }),
@@ -344,7 +351,7 @@ export const InstrumentDetailPage: React.FC<{
                       .catch((e: any) => onToast(e?.message || 'AI explain failed'));
                   }}
                 >
-                  AI Explain
+                  Ask AI about this case
                 </button>
                 <button
                   type="button"
@@ -896,76 +903,132 @@ export const InstrumentDetailPage: React.FC<{
             </div>
           )}
 
-          {tab === 'checks' && (
-            <div style={{ display: 'grid', gap: '0.9rem' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                {['ACTIVE', 'EXPIRING_SOON', 'REQUESTED', 'IN_APPROVAL'].includes(String(inst.status || '').toUpperCase()) ? (
-                  <div className="card" style={{ flex: 1, padding: '0.65rem 0.9rem', fontSize: 12.5, color: 'var(--m-muted)', background: 'var(--m-surface-muted)' }}>
-                    Closure checks unlock once you decide to release or close this {view.isBg ? 'BG' : 'LC'}.
-                  </div>
-                ) : (
-                  <span style={{ fontSize: 12, color: 'var(--m-subtle)' }}>
-                    {lastSyncedAt ? `Last synced: ${lastSyncedAt}` : 'Click Sync checks to refresh status from SAP / Bank data.'}
-                  </span>
-                )}
-                {isOperator && (
-                  <button
-                    type="button"
-                    className="m-btn m-btn-soft m-btn-sm"
-                    disabled={syncBusy}
-                    onClick={async () => {
-                      setSyncBusy(true);
-                      try {
-                        await apiFetch(`/instruments/${id}/rederive`, user.email, { method: 'POST', body: JSON.stringify({}) });
-                        setLastSyncedAt(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
-                        onToast('Checks synced & status updated.');
-                        load();
-                      } catch (e: unknown) {
-                        onToast(e instanceof Error ? e.message : 'Sync failed');
-                      } finally {
-                        setSyncBusy(false);
-                      }
-                    }}
-                  >
-                    {syncBusy ? 'Syncing…' : '↻ Sync checks'}
-                  </button>
-                )}
-              </div>
-              <div className="grid-2">
-                <div className="card">
-                  <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>Auto checks (SAP / Bank)</h4>
-                  {autoChecks.map((c) => (
-                    <div key={c.item_code} style={{ display: 'flex', justifyContent: 'space-between', padding: '0.5rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
-                      <span>{c.item_label}</span>
-                      <span className="pill" style={{ background: c.done ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: c.done ? '#047857' : 'var(--m-muted)', fontSize: 10.5 }}>{c.done ? 'VERIFIED' : 'PENDING'}</span>
+          {tab === 'checks' && (() => {
+            const isLocked = ['ACTIVE', 'EXPIRING_SOON', 'REQUESTED', 'IN_APPROVAL'].includes(String(inst.status || '').toUpperCase());
+            const postCodes = new Set(['BG_5', 'BG_6', 'BG_7', 'BG_8', 'BG_9']);
+            const allChecks = [...autoChecks, ...manualChecks];
+            const preChecks = allChecks.filter((c) => !postCodes.has(String(c.item_code || '').toUpperCase()));
+            const postChecks = allChecks.filter((c) => postCodes.has(String(c.item_code || '').toUpperCase()));
+            const preDone = preChecks.filter((c) => c.done).length;
+            return (
+              <div style={{ display: 'grid', gap: '0.9rem' }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  {isLocked ? (
+                    <div className="card" style={{ flex: 1, padding: '0.65rem 0.9rem', fontSize: 12.5, color: 'var(--m-muted)', background: 'var(--m-surface-muted)' }}>
+                      {view.isBg ? 'BG' : 'LC'} is still live ({formatDate(inst.end_date)}). Manual closure actions unlock once you click <strong>Release / Close</strong>.
                     </div>
-                  ))}
+                  ) : (
+                    <span style={{ fontSize: 12, color: 'var(--m-subtle)' }}>
+                      Pre-closure ready: <strong>{preDone}/{preChecks.length}</strong> · {lastSyncedAt ? `Last synced: ${lastSyncedAt}` : 'Click Sync checks to refresh.'}
+                    </span>
+                  )}
+                  {isOperator && (
+                    <button
+                      type="button"
+                      className="m-btn m-btn-soft m-btn-sm"
+                      disabled={syncBusy}
+                      onClick={async () => {
+                        setSyncBusy(true);
+                        try {
+                          await apiFetch(`/instruments/${id}/rederive`, user.email, { method: 'POST', body: JSON.stringify({}) });
+                          setLastSyncedAt(new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+                          onToast('Checks synced & status updated.');
+                          load();
+                        } catch (e: unknown) {
+                          onToast(e instanceof Error ? e.message : 'Sync failed');
+                        } finally {
+                          setSyncBusy(false);
+                        }
+                      }}
+                    >
+                      {syncBusy ? 'Syncing…' : '↻ Sync checks'}
+                    </button>
+                  )}
                 </div>
-                <div className="card">
-                  <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>Manual checks</h4>
-                  {manualChecks.map((c) => (
-                    <div key={c.item_code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.55rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13, gap: 8 }}>
-                      <span>{c.item_label}</span>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                        <span className="pill" style={{ background: c.done ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: c.done ? '#047857' : 'var(--m-muted)', fontSize: 10 }}>
-                          {c.done ? 'CLEARED' : 'PENDING'}
-                        </span>
-                        <button
-                          type="button"
-                          className={`m-btn m-btn-sm ${c.done ? 'm-btn-ghost' : 'm-btn-soft'}`}
-                          style={{ whiteSpace: 'nowrap' }}
-                          onClick={() => apiFetch(`/instruments/${id}/closure-checks/${c.item_code}`, user.email, { method: 'POST', body: JSON.stringify({ done: !c.done }) }).then(() => { onToast(`${c.item_code} updated.`); load(); })}
-                        >
-                          {c.done ? 'Re-open' : 'Clear Check'}
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
 
+                <div className="grid-2">
+                  {/* Pre-Closure Required Checks */}
+                  <div className="card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem' }}>
+                      <h4 className="card-title" style={{ margin: 0 }}>Pre-Closure Checks ({preDone}/{preChecks.length})</h4>
+                      <span style={{ fontSize: 11, color: 'var(--m-muted)' }}>Required before closing</span>
+                    </div>
+                    {preChecks.map((c) => {
+                      const code = String(c.item_code || '').toUpperCase();
+                      const claimHint = code === 'BG_4' && !c.done && inst.claim_expiry_date
+                        ? `Claim live until ${formatDate(inst.claim_expiry_date)}${view.dClaim !== null ? ` (${view.dClaim}d left)` : ''}`
+                        : null;
+                      return (
+                        <div key={c.item_code} style={{ padding: '0.55rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                            <span>{c.item_label}</span>
+                            <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                              <span className="pill" style={{ background: c.done ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: c.done ? '#047857' : 'var(--m-muted)', fontSize: 10 }}>
+                                {c.done ? (c.auto ? 'VERIFIED' : 'CLEARED') : 'PENDING'}
+                              </span>
+                              {!c.auto && isOperator && (
+                                <button
+                                  type="button"
+                                  className={`m-btn m-btn-sm ${c.done ? 'm-btn-ghost' : 'm-btn-soft'}`}
+                                  style={{ whiteSpace: 'nowrap' }}
+                                  disabled={isLocked}
+                                  title={isLocked ? 'Unlock by clicking Release / Close first' : undefined}
+                                  onClick={async () => {
+                                    let note = '';
+                                    if (!c.done) {
+                                      const entered = window.prompt(`Evidence / reason note for clearing "${c.item_label}":`, '');
+                                      if (entered === null) return;
+                                      note = entered.trim();
+                                    }
+                                    try {
+                                      await apiFetch(`/instruments/${id}/closure-checks/${c.item_code}`, user.email, {
+                                        method: 'POST',
+                                        body: JSON.stringify({ done: !c.done, note }),
+                                      });
+                                      onToast(`${c.item_code} updated.`);
+                                      load();
+                                    } catch (e: unknown) {
+                                      onToast(e instanceof Error ? e.message : `Failed to update ${c.item_code}`);
+                                    }
+                                  }}
+                                >
+                                  {c.done ? 'Re-open' : 'Clear Check'}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {claimHint && <div style={{ fontSize: 11, color: '#b45309', marginTop: 3 }}>{claimHint}</div>}
+                          {c.done && (c.done_by || c.note) && (
+                            <div style={{ fontSize: 11, color: 'var(--m-muted)', marginTop: 3 }}>
+                              {c.done_by ? `By ${c.done_by}` : ''}{c.done_at ? ` · ${new Date(c.done_at).toLocaleDateString('en-IN')}` : ''}{c.note ? ` · "${c.note}"` : ''}
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {/* Post-Closure SAP / Bank Verification Checks */}
+                  <div className="card">
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem' }}>
+                      <h4 className="card-title" style={{ margin: 0 }}>Post-Closure (SAP / Bank)</h4>
+                      <span style={{ fontSize: 11, color: 'var(--m-muted)' }}>Checked after closure</span>
+                    </div>
+                    {postChecks.length === 0 ? (
+                      <div style={{ fontSize: 12.5, color: 'var(--m-muted)' }}>No post-closure items for this instrument.</div>
+                    ) : postChecks.map((c) => (
+                      <div key={c.item_code} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '0.5rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
+                        <span style={{ color: c.done ? 'inherit' : 'var(--m-muted)' }}>{c.item_label}</span>
+                        <span className="pill" style={{ background: c.done ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)', color: c.done ? '#047857' : 'var(--m-muted)', fontSize: 10 }}>
+                          {c.done ? 'VERIFIED' : 'POST-CLOSE'}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
           {tab === 'history' && (
             <div style={{ display: 'grid', gap: '1rem' }}>
               <div className="card">

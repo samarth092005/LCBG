@@ -169,6 +169,37 @@ export class ReconController {
     });
   }
 
+  @Get('recon/signoff-certificate')
+  async getSignoffCertificate(@Query('period') period: string | undefined, @Res() res: Response) {
+    const asOf = await this.data.getAsOfDate();
+    const p = (period || asOf.slice(0, 7)).trim();
+    const signoffs: any[] = this.data.useSnapshot
+      ? (this.data.getSnapshot().signoffs || [])
+      : await this.data.prisma.periodSignoff.findMany({ orderBy: { signedAt: 'desc' } });
+    const match = signoffs.find((s: any) => String(s.period) === p);
+    const breaks: any[] = this.data.useSnapshot ? (this.data.getSnapshot().recon_breaks || []) : [];
+    const report = {
+      id: `SIGNOFF-${p}`,
+      name: `TRM = FI = Bank Reconciliation Certificate (${p})`,
+      audience: 'Statutory Audit & CFO',
+      asOf,
+      columns: ['Field', 'Value'],
+      rows: [
+        { Field: 'Period', Value: p },
+        { Field: 'Status', Value: match ? 'SIGNED OFF' : 'PENDING SIGN-OFF' },
+        { Field: 'Signed By', Value: match ? String(match.signed_by || match.signedBy || 'APPROVER') : '—' },
+        { Field: 'Signed At', Value: match ? String(match.signed_at || match.signedAt || '—') : '—' },
+        { Field: 'Total Recon Breaks', Value: String(breaks.length) },
+        { Field: 'Open / In-Progress Breaks', Value: String(breaks.filter((b: any) => b.status === 'OPEN' || b.status === 'IN_PROGRESS').length) },
+        { Field: 'Accepted Breaks (with reason)', Value: String(breaks.filter((b: any) => b.status === 'ACCEPTED').length) },
+      ],
+    };
+    const buf = await toPdfBuffer(report as any);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `attachment; filename="signoff-certificate-${p}.pdf"`);
+    res.end(buf);
+  }
+
   @Get('recon/signoffs')
   async getSignoffs() {
     if (this.data.useSnapshot) {
@@ -195,7 +226,7 @@ export class ReconController {
       if (thresholdEdit?.actor_id) {
         this.auth.assertMakerNotChecker(String(thresholdEdit.actor_id), user.email, 'period sign-off after threshold change');
       }
-      const openBreaks = (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN');
+      const openBreaks = (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN' || b.status === 'IN_PROGRESS');
       const highCrit = openBreaks.filter((b: any) => ['HIGH', 'CRITICAL'].includes(String(b.severity || '').toUpperCase()));
       if (highCrit.length > 0) {
         throw new ConflictException(`Cannot sign off ${body.period}: ${highCrit.length} open HIGH/CRITICAL break(s) must be resolved first.`);
@@ -222,7 +253,7 @@ export class ReconController {
     if (lastThresholdEvent?.actorId) {
       this.auth.assertMakerNotChecker(lastThresholdEvent.actorId, user.email, 'period sign-off after threshold change');
     }
-    const openBreaks = await this.data.prisma.reconBreak.findMany({ where: { status: 'OPEN' } });
+    const openBreaks = await this.data.prisma.reconBreak.findMany({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } });
     const highCritDb = openBreaks.filter((b: any) => ['HIGH', 'CRITICAL'].includes(String(b.severity || '').toUpperCase()));
     if (highCritDb.length > 0) {
       throw new ConflictException(`Cannot sign off ${body.period}: ${highCritDb.length} open HIGH/CRITICAL break(s) must be resolved first.`);
@@ -273,8 +304,20 @@ export class ReconController {
   @Post('recon/run')
   async triggerReconcile(@Body() body: { as_of?: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
-    this.auth.assertCanWrite(user.role);
+    this.auth.assertApprover(user.role, 'running reconciliation');
     const asOf = body.as_of || (await this.data.getAsOfDate());
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      const openBreaks = (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN' || b.status === 'IN_PROGRESS').length;
+      await this.data.logEvent(user, 'RECON_TRIGGERED', 'recon', asOf, null, { mode: 'snapshot', open_breaks: openBreaks });
+      return {
+        ok: true,
+        mode: 'snapshot',
+        as_of: asOf,
+        open_breaks: openBreaks,
+        message: 'Snapshot reconciliation refreshed (connect PostgreSQL to run full Python batch engine).',
+      };
+    }
     const enginePath = path.join(getRepoRoot(), 'services', 'engine');
     try {
       const { stdout } = await execFileAsync(

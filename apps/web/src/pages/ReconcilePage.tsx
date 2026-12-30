@@ -37,14 +37,15 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
   const [statements, setStatements] = useState<any[]>([]);
   const [selectedId, setSelectedId] = useState<string | number | null>(null);
   const [note, setNote] = useState('');
-  const [period, setPeriod] = useState('2027-03');
+  const [aiDraft, setAiDraft] = useState<{ breakId: string | number; text: string; sources: string[] } | null>(null);
+  const [period, setPeriod] = useState(() => new Date().toISOString().slice(0, 7));
   const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [bankFilter, setBankFilter] = useState('');
   const [stateFilter, setStateFilter] = useState('');
   const [q, setQ] = useState('');
 
   const load = () => {
-    apiFetch('/recon/breaks', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
+    apiFetch('/recon/breaks', user.email).then((d) => { setRows(d.rows || []); if (d.asOf) setPeriod(String(d.asOf).slice(0, 7)); }).catch(() => {});
     apiFetch('/recon/money-breaks', user.email).then((d) => setMoneyBreaks(d.rows || [])).catch(() => {});
     apiFetch('/recon/tieout', user.email).then((d) => setTieouts(d.rows || [])).catch(() => {});
     apiFetch('/recon/signoffs', user.email).then((d) => setSignoffs(d.rows || [])).catch(() => {});
@@ -75,7 +76,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
     [rows, selectedId],
   );
 
-  const openBreakCount = rows.filter((r) => r.status === 'OPEN').length;
+  const openBreakCount = rows.filter((r) => r.status === 'OPEN' || r.status === 'IN_PROGRESS').length;
 
   return (
     <div>
@@ -94,6 +95,32 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
               .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
           >
             Run reconcile
+          </button>
+          <button
+            type="button"
+            className="m-btn m-btn-ghost"
+            onClick={async () => {
+              try {
+                const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1';
+                const hdrs: Record<string, string> = { 'X-Dev-User': user.email };
+                const tok = localStorage.getItem('lcbg_token');
+                if (tok) hdrs['Authorization'] = `Bearer ${tok}`;
+                const res = await fetch(`${API_BASE}/recon/signoff-certificate?period=${encodeURIComponent(period)}`, { headers: hdrs });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                const blob = await res.blob();
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = `signoff-certificate-${period}.pdf`;
+                a.click();
+                URL.revokeObjectURL(url);
+                onToast(`Certificate downloaded for ${period}.`);
+              } catch (e: any) {
+                setStatusMsg({ kind: 'err', text: e?.message || 'Certificate download failed' });
+              }
+            }}
+          >
+            Certificate (PDF)
           </button>
           <button
             type="button"
@@ -153,7 +180,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                     <td className="mono" style={{ fontSize: 11.5 }}>{mb.deal_no}</td>
                     <td style={{ fontWeight: 500 }}>{mb.title}<div style={{ fontSize: 11, color: 'var(--m-muted)', fontWeight: 400 }}>{mb.detail}</div></td>
                     <td style={{ fontSize: 12 }}>{mb.owner}</td>
-                    <td className="num">{formatInrShort(mb.diff_inr)}</td>
+                    <td className="num">{Math.abs(Number(mb.diff_inr || 0)) === 0 ? "—" : formatInrShort(mb.diff_inr)}</td>
                     <td style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>{mb.suggested_action}</td>
                   </tr>
                 ))}
@@ -223,7 +250,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                         key={r.id}
                         className="clickable"
                         style={selectedId === r.id ? { background: 'var(--m-accent-soft)' } : undefined}
-                        onClick={() => setSelectedId(r.id)}
+                        onClick={() => { setSelectedId(r.id); setAiDraft(null); setNote(''); }}
                       >
                         <td className="mono">{r.check_id}</td>
                         <td style={{ fontWeight: 500 }}>
@@ -231,7 +258,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                           {r.deal_no && <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)', fontWeight: 400 }}>{r.deal_no}</div>}
                         </td>
                         <td>{r.bank}</td>
-                        <td className="num">{formatInrShort(r.diff_inr)}</td>
+                        <td className="num">{Math.abs(Number(r.diff_inr || 0)) === 0 ? "—" : formatInrShort(r.diff_inr)}</td>
                         <td><span className="pill" style={{ background: r.status === 'OPEN' ? 'var(--m-rose-soft)' : 'var(--m-surface-muted)', color: r.status === 'OPEN' ? 'var(--m-rose)' : 'var(--m-muted)' }}>{r.status}</span></td>
                       </tr>
                     ))}
@@ -280,8 +307,48 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                     </div>
                   </div>
                   {selected.note && <div className="card-sub" style={{ marginBottom: '0.5rem' }}><strong>Last note:</strong> {selected.note}</div>}
+                  {aiDraft && aiDraft.breakId === selected.id && (
+                    <div
+                      style={{
+                        marginBottom: '0.85rem',
+                        padding: '0.75rem 0.9rem',
+                        borderRadius: 10,
+                        borderLeft: '3px solid var(--m-accent)',
+                        background: 'var(--m-accent-soft, rgba(37,99,235,0.06))',
+                        fontSize: 12.5,
+                        lineHeight: 1.55,
+                        whiteSpace: 'pre-wrap',
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
+                        <strong style={{ fontSize: 12 }}>AI Investigation (Draft only)</strong>
+                        <div style={{ display: 'flex', gap: 6 }}>
+                          <button
+                            type="button"
+                            className="m-btn m-btn-soft m-btn-sm"
+                            style={{ padding: '2px 8px', fontSize: 11 }}
+                            onClick={() => {
+                              const shortLine = aiDraft.text.split('\n').filter(Boolean).slice(0, 2).join(' ');
+                              setNote(shortLine);
+                            }}
+                          >
+                            Use in note
+                          </button>
+                          <button
+                            type="button"
+                            className="m-btn m-btn-ghost m-btn-sm"
+                            style={{ padding: '2px 6px', fontSize: 11 }}
+                            onClick={() => setAiDraft(null)}
+                          >
+                            Dismiss
+                          </button>
+                        </div>
+                      </div>
+                      <div>{aiDraft.text}</div>
+                    </div>
+                  )}
                   <label className="m-label">Investigation note / acceptance reason</label>
-                  <textarea className="m-textarea" rows={3} value={note} onChange={(e) => setNote(e.target.value)} />
+                  <textarea className="m-textarea" rows={3} placeholder="Short note or acceptance reason…" value={note} onChange={(e) => setNote(e.target.value)} />
                   <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.85rem', flexWrap: 'wrap' }}>
                     <button
                       type="button"
@@ -299,9 +366,14 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                         method: 'POST',
                         body: JSON.stringify({
                           break_id: selected.id,
+                          check_id: selected.check_id,
                           break_type: selected.break_type,
+                          deal_no: selected.deal_no,
                           bank: selected.bank,
+                          sap_value: selected.sap_value,
+                          bank_value: selected.bank_value,
                           diff_inr: selected.diff_inr,
+                          diff_inr_fmt: Math.abs(Number(selected.diff_inr || 0)) === 0 ? '₹0 (terms mismatch)' : formatInrShort(selected.diff_inr),
                         }),
                       })
                         .then((r) => {
@@ -309,8 +381,8 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                             setStatusMsg({ kind: 'err', text: r.note || 'AI request blocked by data guard.' });
                             return;
                           }
-                          setNote(r.note || '');
-                          setStatusMsg({ kind: 'ok', text: 'AI draft note populated for review (draft only — never posted to SAP).' });
+                          setAiDraft({ breakId: selected.id, text: r.note || '', sources: r.sources || [] });
+                          setStatusMsg({ kind: 'ok', text: 'AI investigation ready (draft only — click "Use in note" if needed).' });
                         })
                         .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
                     >

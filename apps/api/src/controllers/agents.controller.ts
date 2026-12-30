@@ -220,27 +220,70 @@ export class AgentsController {
 
   @Post('agents/recon-investigate')
   async draftReconInvestigation(
-    @Body() body: { break_id?: string | number; break_type?: string; bank?: string; diff_inr?: number },
+    @Body() body: {
+      break_id?: string | number;
+      check_id?: string;
+      break_type?: string;
+      deal_no?: string;
+      bank?: string;
+      sap_value?: string | number | null;
+      bank_value?: string | number | null;
+      diff_inr?: number;
+      diff_inr_fmt?: string;
+      as_of?: string;
+    },
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
+    const asOf = body?.as_of || (await this.data.getAsOfDate());
     const scoped = (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
     const isSimContext = scoped.length > 0 && scoped.every((i) => isDealSimulated(i));
     const aiGate = this.ai.assertAiAllowedForDeal(isSimContext, 'recon_investigator', user.email);
     if (!aiGate.allowed) {
       return { status: 'BLOCKED_BY_GUARD', draftOnly: true, blockedByGuard: true, note: aiGate.reason, sources: [] };
     }
-    const ragHits = await this.rag.search(`${body?.break_type || ''} ${body?.bank || ''} commission tariff`, { topK: 3, isSimulated: isSimContext, userEmail: user.email });
-    const res = await this.ai.generate(
-      'recon_investigator',
-      'You are the Recon Break Investigator Agent (DRAFT ONLY). Explain the likely root cause of the SAP vs Bank break using the tariff/policy context, and draft a concise investigation note for Finance review.',
-      `Break:\n${JSON.stringify(body)}\n\nTariff/Policy context:\n${JSON.stringify(ragHits)}`,
-      user.email,
+    const amt = Number(body?.diff_inr || 0);
+    const abs = Math.abs(amt);
+    const sign = amt < 0 ? '-' : '';
+    const diffFmt = body?.diff_inr_fmt || (
+      abs >= 1e7 ? `${sign}₹${(abs / 1e7).toFixed(2)} cr` :
+      abs >= 1e5 ? `${sign}₹${(abs / 1e5).toFixed(2)} L` :
+      abs === 0 ? '₹0 (terms mismatch)' : `${sign}₹${Math.round(abs).toLocaleString('en-IN')}`
     );
+    const ragHits = await this.rag.search(
+      `${body?.break_type || ''} ${body?.sap_value || ''} ${body?.bank_value || ''} ${body?.bank || ''}`,
+      { topK: 3, isSimulated: isSimContext, userEmail: user.email },
+    );
+    const systemPrompt =
+      'You are the TradeVault Recon Break Investigator (DRAFT ONLY, Indian SAP TRM). ' +
+      'Output PLAIN TEXT ONLY — NO markdown headings (###), NO horizontal rules (---), NO checkboxes ([ ]). ' +
+      'NEVER invent dates; use ONLY the provided as_of date. ' +
+      'NEVER use USD/M notation (like ₹50M); copy diff_inr_fmt verbatim (e.g. ₹5.00 cr or ₹0.42 L). ' +
+      'Base your root cause STRICTLY on comparing sap_value vs bank_value: ' +
+      '- If SAP says OPEN/ACTIVE/OVERDUE_FOR_CLOSURE and BANK says CANCELLED -> BG is already cancelled at bank, SAP closure pending (cite R11: attach bank cancellation advice & close to free NFB limit/margin). ' +
+      '- If COMMISSION_OVER/UNDER/CHARGE_AFTER_CANCEL -> cite R05 (sanction tariff check / post-cancel fee claim). ' +
+      '- If TERMS_DIFFER -> cite R02 (exact party/terms match). ' +
+      '- If FLOW_NOT_POSTED -> cite R15/TBB1 (TRM flow pending FI posting). ' +
+      'Format strictly as 4 short lines:\n' +
+      'Summary: ...\nLikely Cause: ...\nRule: ...\nNext Action: ...';
+    const userPrompt =
+      `as_of: ${asOf}\n` +
+      `check_id: ${body?.check_id || 'N/A'}\n` +
+      `break_type: ${body?.break_type || 'N/A'}\n` +
+      `deal_no: ${body?.deal_no || 'N/A'}\n` +
+      `bank: ${body?.bank || 'N/A'}\n` +
+      `sap_value: ${body?.sap_value ?? 'Missing'}\n` +
+      `bank_value: ${body?.bank_value ?? 'Missing'}\n` +
+      `diff_inr_fmt: ${diffFmt}\n\n` +
+      `Policy context:\n${JSON.stringify(ragHits.map((h) => ({ source: h.source, text: String(h.text || '').slice(0, 300) })))}`;
+    const res = await this.ai.generate('recon_investigator', systemPrompt, userPrompt, user.email);
+    const cleaned = String(res.text || '').replace(/^#{1,6}\s*/gm, '').replace(/\*\*/g, '').replace(/^---+$/gm, '').trim();
     return {
       status: 'PENDING_APPROVAL',
       draftOnly: true,
-      note: res.text,
+      as_of: asOf,
+      diff_inr_fmt: diffFmt,
+      note: cleaned,
       sources: ragHits.map((h) => h.source),
     };
   }

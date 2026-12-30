@@ -232,11 +232,70 @@ export class UploadsController {
       }
       const safeName = `${snapInst.deal_no}_${docType}_${path.basename(file.originalname).replace(/[^a-zA-Z0-9._-]/g, '_')}`;
       const docId = `doc-${Date.now()}-${sha256.slice(0, 6)}`;
-      // C4 & D3: Inspect content on advice / verification uploads
-      const needsContentCheck = ['CANCELLATION_ADVICE', 'BANK_CONFIRMATION', 'BANK_VERIFICATION'].includes(String(docType).toUpperCase());
-      const extraction = needsContentCheck
-        ? extractAndVerifyAdvice(file.buffer, file.originalname, docType, snapInst)
+      // C4 & D3: Run deterministic content check first; if UNREADABLE (scan/image/compressed PDF)
+      // automatically fall back to Gemini Vision OCR + deterministic cross-check + RAG auto-index.
+      const upperDocType = String(docType || 'OTHER').toUpperCase();
+      const needsContentCheck = [
+        'CANCELLATION_ADVICE',
+        'BANK_CONFIRMATION',
+        'BANK_VERIFICATION',
+        'RELEASE_LETTER',
+        'INVOICE',
+        'BILL_OF_LADING',
+        'BILL_OF_ENTRY',
+        'LC_SCAN',
+        'BG_SCAN',
+      ].includes(upperDocType);
+      let extraction = needsContentCheck
+        ? extractAndVerifyAdvice(file.buffer, file.originalname, upperDocType, snapInst)
         : null;
+      let ocrMeta: { provider?: string; fields?: Record<string, any>; low_confidence_fields?: string[] } | null = null;
+
+      if (needsContentCheck && extraction?.status === 'UNREADABLE') {
+        const simFlag = isDealSimulated(snapInst);
+        const aiGate = this.ai.assertAiAllowedForDeal(simFlag, 'ocr_extract', user.email);
+        if (aiGate.allowed) {
+          try {
+            const ocrRes = await this.ocrExtractDocument(file, snapInst.deal_no || String(snapInst.id), email);
+            if (ocrRes && (ocrRes as any).ok) {
+              const fields: Record<string, any> = (ocrRes as any).fields || {};
+              const issues: string[] = [...((ocrRes as any).warnings || [])];
+              const expectedRef = String(snapInst.bank_ref_no || snapInst.deal_no || '').trim().toUpperCase();
+              const ocrRef = String(fields.bank_ref_no?.value || '').trim().toUpperCase();
+              if (expectedRef && (!ocrRef || (!ocrRef.includes(expectedRef) && !expectedRef.includes(ocrRef)))) {
+                issues.push(`OCR bank reference mismatch: got "${ocrRef || 'MISSING'}", expected "${expectedRef}".`);
+              }
+              const expectedAmt = Number(snapInst.amount_inr || snapInst.amount || 0);
+              const ocrAmt = Number(fields.amount?.value || 0);
+              if (expectedAmt > 0 && ocrAmt > 0 && Math.abs(ocrAmt - expectedAmt) / expectedAmt > 0.1) {
+                issues.push(`OCR amount differs significantly from instrument (${ocrAmt} vs ${expectedAmt}).`);
+              }
+              const lowConf: string[] = (ocrRes as any).low_confidence_fields || [];
+              if (lowConf.length > 0) {
+                issues.push(`Low-confidence OCR fields need manual review: ${lowConf.join(', ')}.`);
+              }
+              extraction = {
+                status: issues.length === 0 ? 'MATCHED' : 'NEEDS_REVIEW',
+                extracted: {
+                  ref_match: Boolean(ocrRef && expectedRef && (ocrRef.includes(expectedRef) || expectedRef.includes(ocrRef))),
+                  has_date: Boolean(fields.issue_date?.value || fields.expiry_date?.value || fields.boe_date?.value),
+                  has_cancel_wording: upperDocType !== 'CANCELLATION_ADVICE' || String((ocrRes as any).extracted_text_preview || '').toUpperCase().includes('CANCEL'),
+                  has_amount_hint: ocrAmt > 0,
+                },
+                issues,
+              };
+              ocrMeta = {
+                provider: (ocrRes as any).provider,
+                fields,
+                low_confidence_fields: lowConf,
+              };
+            }
+          } catch {
+            // Keep UNREADABLE safely when OCR call fails — never fabricate a match
+          }
+        }
+      }
+
       snapInst.uploaded_documents = Array.isArray(snapInst.uploaded_documents) ? snapInst.uploaded_documents : [];
       snapInst.uploaded_documents.push({
         id: docId,
@@ -249,11 +308,31 @@ export class UploadsController {
         note: note || null,
         extraction_status: extraction?.status || null,
         extraction_issues: extraction?.issues || [],
+        ocr_provider: ocrMeta?.provider || null,
+        ocr_fields: ocrMeta?.fields || null,
       });
       syncAutoClosureChecks(snapInst, await this.data.getAsOfDate());
       this.data.persistSnapshot();
-      await this.data.logEvent(user, 'DOCUMENT_UPLOADED', 'document', docId, null, { instrumentId, docType, fileName: safeName, sha256 });
-      return { ok: true, id: docId, instrumentId, docType, fileName: safeName, sha256, docs: snapInst.docs };
+      await this.data.logEvent(user, 'DOCUMENT_UPLOADED', 'document', docId, null, {
+        instrumentId,
+        docType,
+        fileName: safeName,
+        sha256,
+        extraction_status: extraction?.status || null,
+        ocr_provider: ocrMeta?.provider || null,
+      });
+      return {
+        ok: true,
+        id: docId,
+        instrumentId,
+        docType,
+        fileName: safeName,
+        sha256,
+        docs: snapInst.docs,
+        extraction_status: extraction?.status || null,
+        extraction_issues: extraction?.issues || [],
+        ocr_provider: ocrMeta?.provider || null,
+      };
     }
 
     const inst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(instrumentId) } });

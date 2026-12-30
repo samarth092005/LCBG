@@ -306,7 +306,7 @@ export class InstrumentsController {
   async toggleClosureCheck(
     @Param('id') id: string,
     @Param('code') code: string,
-    @Body() body: { done: boolean },
+    @Body() body: { done: boolean; note?: string },
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
@@ -325,10 +325,17 @@ export class InstrumentsController {
       ) {
         throw new ConflictException('Cannot mark No documents pending done while required LC documents are still missing.');
       }
+      const docsUpper = new Set((inst.docs || []).map((d: any) => String(d).toUpperCase()));
+      if (body.done && code.toUpperCase() === 'BG_2' && !docsUpper.has('RELEASE_LETTER') && (!body.note || body.note.trim().length < 5)) {
+        throw new ConflictException('Upload RELEASE_LETTER or provide a brief evidence note (>= 5 chars) confirming original BG return.');
+      }
       cc.done = Boolean(body.done);
+      cc.done_by = body.done ? user.email : null;
+      cc.done_at = body.done ? new Date().toISOString() : null;
+      cc.note = body.done ? (body.note || '').trim() || null : null;
       inst.closure_items_done = (inst.closure_checks || []).filter((c: any) => c.done).length;
       this.data.persistSnapshot();
-      await this.data.logEvent(user, 'CLOSURE_CHECK_UPDATED', 'closure_check', `${id}:${code}`, null, { done: body.done });
+      await this.data.logEvent(user, 'CLOSURE_CHECK_UPDATED', 'closure_check', `${id}:${code}`, null, { done: body.done, note: cc.note, done_by: cc.done_by });
       return cc;
     }
     const updated = await this.data.prisma.closureCheck.update({

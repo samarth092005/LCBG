@@ -7,12 +7,10 @@ import {
   ListBulleted,
   Logout,
   Meter,
-  Moon,
   Notification,
   Report,
   Search,
   Settings,
-  Sun,
 } from '@carbon/icons-react';
 import { apiFetch } from './api/client';
 import { AskDrawer } from './components/AskDrawer';
@@ -31,7 +29,6 @@ import { SettingsPage } from './pages/SettingsPage';
 export default function App() {
   const navigate = useNavigate();
   const location = useLocation();
-  const [dark, setDark] = useState(false);
   const [user, setUser] = useState<SessionUser | null>(() => {
     try {
       const token = localStorage.getItem('lcbg_token');
@@ -56,11 +53,12 @@ export default function App() {
   const [cmdOpen, setCmdOpen] = useState(false);
   const [askOpen, setAskOpen] = useState(false);
   const [askDeal, setAskDeal] = useState<any | null>(null);
+  const [activeCase, setActiveCase] = useState<any | null>(null);
   const [toast, setToast] = useState('');
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-  }, [dark]);
+    document.documentElement.setAttribute('data-theme', 'light');
+  }, []);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -143,7 +141,6 @@ export default function App() {
       action: () => navigate(`/cases/${i.id}`),
     })),
     { id: 'closure', label: 'Register → Overdue Closure', hint: 'Recover stuck money', group: 'Actions', action: () => navigate('/register?status=OVERDUE_FOR_CLOSURE') },
-    { id: 'theme', label: dark ? 'Switch to Light Mode' : 'Switch to Dark Mode', hint: 'Theme', group: 'Actions', action: () => setDark((d) => !d) },
     { id: 'logout', label: 'Sign out', hint: 'Session', group: 'Actions', action: handleLogout },
   ];
 
@@ -190,14 +187,19 @@ export default function App() {
             <span className="cmd-kbd">Ctrl K</span>
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => { setAskDeal(null); setAskOpen(true); }}>
-              Ask AI
+            <button
+              type="button"
+              className="m-btn m-btn-soft m-btn-sm"
+              onClick={() => {
+                const onCaseRoute = location.pathname.startsWith('/cases/') || location.pathname.startsWith('/instruments/');
+                setAskDeal(onCaseRoute && activeCase ? activeCase : null);
+                setAskOpen(true);
+              }}
+            >
+              Ask AI{activeCase && (location.pathname.startsWith('/cases/') || location.pathname.startsWith('/instruments/')) ? ` · ${activeCase.deal_no || activeCase.bank_ref_no || ''}` : ''}
             </button>
             <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate('/alerts')}>
               <Notification size={15} /> {openAlerts} alerts
-            </button>
-            <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => setDark((d) => !d)} title="Toggle light/dark">
-              {dark ? <Sun size={15} /> : <Moon size={15} />}
             </button>
           </div>
         </header>
@@ -219,8 +221,34 @@ export default function App() {
             <Route path="/deals" element={<Navigate to="/register?tab=deals" replace />} />
             <Route path="/workbench" element={<Navigate to="/alerts" replace />} />
             <Route path="/documents" element={<Navigate to="/register" replace />} />
-            <Route path="/cases/:id" element={<InstrumentDetailPage user={user} onToast={showToast} />} />
-            <Route path="/instruments/:id" element={<InstrumentDetailPage user={user} onToast={showToast} />} />
+            <Route
+              path="/cases/:id"
+              element={
+                <InstrumentDetailPage
+                  user={user}
+                  onToast={showToast}
+                  onCaseLoaded={setActiveCase}
+                  onAskAi={(inst) => {
+                    setAskDeal(inst);
+                    setAskOpen(true);
+                  }}
+                />
+              }
+            />
+            <Route
+              path="/instruments/:id"
+              element={
+                <InstrumentDetailPage
+                  user={user}
+                  onToast={showToast}
+                  onCaseLoaded={setActiveCase}
+                  onAskAi={(inst) => {
+                    setAskDeal(inst);
+                    setAskOpen(true);
+                  }}
+                />
+              }
+            />
             <Route path="/limits" element={<LimitsPage user={user} onNavigate={navigate} />} />
             <Route path="/reconcile" element={<ReconcilePage user={user} onToast={showToast} />} />
             <Route path="/alerts" element={<AlertsPage user={user} onToast={showToast} />} />

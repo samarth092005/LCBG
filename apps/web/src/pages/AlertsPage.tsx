@@ -4,9 +4,9 @@ import { ArrowRight, Checkmark, Copy, Email, Warning } from '@carbon/icons-react
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 
-type QueueTab = 'alerts' | 'blockers' | 'approvals';
+type QueueTab = 'alerts' | 'blockers' | 'approvals' | 'exceptions';
 
-const VALID_TABS: QueueTab[] = ['alerts', 'blockers', 'approvals'];
+const VALID_TABS: QueueTab[] = ['alerts', 'blockers', 'approvals', 'exceptions'];
 
 const DECISION_LABELS: Record<string, string> = {
   RELEASE: 'Release / Cancel',
@@ -58,6 +58,8 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
   const [rows, setRows] = useState<any[]>([]);
   const [blockers, setBlockers] = useState<any[]>([]);
   const [proposals, setProposals] = useState<any[]>([]);
+  const [exceptions, setExceptions] = useState<any[]>([]);
+  const [bankRates, setBankRates] = useState<Record<string, number>>({});
   const [showManualForm, setShowManualForm] = useState(false);
 
   // Alert filters
@@ -94,6 +96,8 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
     apiFetch('/alerts', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
     apiFetch('/blockers', user.email).then((d) => setBlockers(d.rows || [])).catch(() => {});
     apiFetch('/agents/proposals', user.email).then((d) => setProposals(d.rows || [])).catch(() => {});
+    apiFetch('/exceptions', user.email).then((d) => setExceptions(d.exceptions || [])).catch(() => {});
+    apiFetch('/limits', user.email).then((d) => { const m: Record<string, number> = {}; for (const l of d.limits || []) { if (l.commission_rate && l.bank_short) m[String(l.bank_short).toUpperCase()] = Number(l.commission_rate) / 100; } setBankRates(m); }).catch(() => {});
   };
   useEffect(() => { load(); }, [user.email]);
 
@@ -154,7 +158,8 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
       const dealNo = selected.deal_no;
       const amtInr = Number(selected.amount_inr || 0);
       const extMonthsNum = Number(extendMonths || 6);
-      const estExtCost = Math.round(amtInr * 0.015 * (extMonthsNum / 12) * 1.18);
+      const rate = bankRates[String(selected.bank || selected.bank_short || '').toUpperCase()] ?? 0.012;
+      const estExtCost = Math.round(amtInr * rate * (extMonthsNum / 12) * 1.18);
 
       // E2: Auto-create Gate 2-5 approval proposals when triggered from decisions
       if (createGate && dealNo) {
@@ -281,7 +286,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
         <div>
           <h1 className="page-h1">Action Queue</h1>
           <p className="page-sub">
-            {openAlerts.length} open alerts · {openBlockers.length} blockers · {pendingApprovals.length} pending approvals
+            {openAlerts.length} open alerts · {openBlockers.length} blockers · {pendingApprovals.length} pending approvals · {exceptions.length} daily exceptions
           </p>
         </div>
       </div>
@@ -297,7 +302,64 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
         <button type="button" className={`subtab ${tab === 'approvals' ? 'active' : ''}`} onClick={() => setTab('approvals')}>
           Approvals ({pendingApprovals.length})
         </button>
+        <button type="button" className={`subtab ${tab === 'exceptions' ? 'active' : ''}`} onClick={() => setTab('exceptions')}>
+          Exceptions ({exceptions.length})
+        </button>
       </div>
+
+      {tab === 'exceptions' && (
+        <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+          <div className="m-table-wrap">
+            <table className="m-table">
+              <thead>
+                <tr>
+                  <th>ID / Rule</th>
+                  <th>Severity</th>
+                  <th>Deal / Bank</th>
+                  <th>Message</th>
+                  <th>Owner</th>
+                  <th>Next Action</th>
+                </tr>
+              </thead>
+              <tbody>
+                {exceptions.length === 0 ? (
+                  <tr><td colSpan={6} style={{ textAlign: 'center', color: 'var(--m-subtle)', padding: '1.5rem' }}>No daily exceptions triggered.</td></tr>
+                ) : exceptions.map((ex, idx) => (
+                  <tr
+                    key={`${ex.exception_id}-${ex.deal_no || idx}`}
+                    className={ex.deal_no ? 'clickable' : undefined}
+                    onClick={() => ex.deal_no && navigate(`/cases/${ex.deal_no}`)}
+                  >
+                    <td className="mono" style={{ fontSize: 11.5, fontWeight: 600 }}>
+                      {ex.exception_id} · {ex.rule_id}
+                      {ex.lifecycle_bucket ? <div style={{ fontSize: 10.5, color: 'var(--m-muted)', fontWeight: 400 }}>{ex.lifecycle_bucket}</div> : null}
+                    </td>
+                    <td>
+                      <span className="pill" style={{ background: ex.severity === 'CRITICAL' ? 'var(--m-rose-soft)' : ex.severity === 'HIGH' ? 'var(--m-amber-soft, #fef3c7)' : 'var(--m-accent-soft)', color: ex.severity === 'CRITICAL' ? 'var(--m-rose)' : ex.severity === 'HIGH' ? '#b45309' : 'var(--m-accent)' }}>
+                        {ex.severity}
+                      </span>
+                    </td>
+                    <td className="mono" style={{ fontSize: 11.5 }}>
+                      {ex.deal_no || ex.bank_ref_no || '—'}
+                      {ex.bank ? <div style={{ fontSize: 10.5, color: 'var(--m-muted)' }}>{ex.bank}</div> : null}
+                    </td>
+                    <td style={{ fontSize: 12.5 }}>
+                      {ex.message}
+                      {ex.days_to_deadline !== null && ex.days_to_deadline !== undefined ? (
+                        <div className="mono" style={{ fontSize: 10.5, color: ex.days_to_deadline < 0 ? '#dc2626' : 'var(--m-muted)' }}>
+                          {ex.days_to_deadline < 0 ? `${Math.abs(ex.days_to_deadline)}d overdue` : `${ex.days_to_deadline}d to deadline`}
+                        </div>
+                      ) : null}
+                    </td>
+                    <td style={{ fontSize: 12 }}>{ex.owner || '—'}</td>
+                    <td style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>{ex.suggested_next_action || '—'}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
 
       {tab === 'alerts' && (
         <>

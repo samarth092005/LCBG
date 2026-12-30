@@ -96,13 +96,18 @@ export class LimitsController {
   }
 
   @Post('limits/what-if')
-  async whatIf(@Body() body: { bankId: number; type: 'LC' | 'BG'; amountInr: number }) {
+  async whatIf(@Body() body: { bankId?: number; bank_id?: number; type: 'LC' | 'BG'; amountInr?: number; amount_inr?: number }) {
+    const bankIdNum = Number(body.bankId ?? body.bank_id);
+    const reqAmt = Number(body.amountInr ?? body.amount_inr ?? 0);
+    if (!Number.isFinite(bankIdNum) || bankIdNum <= 0) {
+      throw new BadRequestException('Valid bankId (or bank_id) is required.');
+    }
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
       const limits: any[] = snap.bank_limits || [];
-      const sub = limits.find((l) => l.bank_id === Number(body.bankId) && l.limit_type === body.type);
-      const tot = limits.find((l) => l.bank_id === Number(body.bankId) && l.limit_type === 'TOTAL');
-      const req = Number(body.amountInr || 0);
+      const sub = limits.find((l) => Number(l.bank_id) === bankIdNum && l.limit_type === body.type);
+      const tot = limits.find((l) => Number(l.bank_id) === bankIdNum && l.limit_type === 'TOTAL');
+      const req = reqAmt;
       const subHead = Number(sub?.headroom_inr || 0);
       const totHead = Number(tot?.headroom_inr || 0);
       const pass = subHead >= req && totHead >= req;
@@ -171,6 +176,10 @@ export class LimitsController {
 
   @Get('facility-limits')
   async listFacilityLimits() {
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      return { rows: snap.bank_limits || [] };
+    }
     const rows = await this.data.prisma.facilityLimit.findMany({ include: { bank: true }, orderBy: [{ bankId: 'asc' }, { limitType: 'asc' }] });
     return serializeJson({ rows });
   }
@@ -246,7 +255,14 @@ export class LimitsController {
         headroom_inr: row.headroom_inr,
         utilisation_pct: row.utilisation_pct,
       });
-      return { ok: true, persisted: 'snapshot', row };
+      const bankLimits = limits.filter((l) => Number(l.bank_id) === Number(bankObj.id));
+      const bgSan = Number(bankLimits.find((l) => l.limit_type === 'BG')?.sanctioned_inr || 0);
+      const lcSan = Number(bankLimits.find((l) => l.limit_type === 'LC')?.sanctioned_inr || 0);
+      const totSan = Number(bankLimits.find((l) => l.limit_type === 'TOTAL')?.sanctioned_inr || 0);
+      const warnings: string[] = [];
+      if (Number(row.headroom_inr) < 0) warnings.push(`Headroom is negative (${row.headroom_inr} INR).`);
+      if (totSan > 0 && bgSan + lcSan > totSan) warnings.push(`Combined BG + LC (${bgSan + lcSan}) exceeds TOTAL (${totSan}).`);
+      return { ok: true, persisted: 'snapshot', row, warnings };
     }
 
     let bankId: bigint;
