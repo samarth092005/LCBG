@@ -561,7 +561,7 @@ export class ReportsService {
         return this.pack(
           meta,
           ['deal_no', 'kind', 'bank_short', 'counterparty_name', 'amount_inr', 'required_margin_inr', 'status'],
-          allInst.filter((i) => i.direction === 'ISSUED' && i.status !== 'CLOSED' && i.status !== 'DATA_ISSUE'),
+          allInst.filter((i) => i.direction === 'ISSUED' && i.status !== 'CLOSED'),
         );
       case 'RP-06':
         return this.pack(
@@ -630,10 +630,11 @@ export class ReportsService {
           ? allInst.flatMap((i) =>
               (i.flows || [])
                 .filter((f) => f.category === 'COMMISSION' || f.category === 'GST')
-                .map((f) => ({ deal_no: i.deal_no, ...f })),
+                .map((f) => ({ deal_no: i.deal_no, bank_short: i.bank_short, ...f })),
             )
-          : (await this.data.prisma.flow.findMany({ where: { category: { in: ['COMMISSION', 'GST'] } }, include: { instrument: true }, take: 1000 })).map((c) => ({
+          : (await this.data.prisma.flow.findMany({ where: { category: { in: ['COMMISSION', 'GST'] } }, include: { instrument: { include: { bank: true } } }, take: 1000 })).map((c) => ({
               deal_no: c.instrument?.dealNo,
+              bank_short: c.instrument?.bank?.shortCode || '',
               sap_flow_id: c.sapFlowId,
               category: c.category,
               amount: Number(c.amount),
@@ -641,7 +642,7 @@ export class ReportsService {
               due_date: c.dueDate?.toISOString().slice(0, 10),
               posted: c.posted,
             }));
-        return this.pack(meta, ['deal_no', 'sap_flow_id', 'category', 'amount', 'currency', 'due_date', 'posted'], rows);
+        return this.pack(meta, ['deal_no', 'bank_short', 'sap_flow_id', 'category', 'amount', 'currency', 'due_date', 'posted'], rows);
       }
       case 'RP-16':
         return this.pack(
@@ -652,7 +653,7 @@ export class ReportsService {
       case 'RP-17': {
         const agg: Record<string, { counterparty_name: string; count: number; exposure_inr: number }> = {};
         for (const i of allInst) {
-          if (i.status === 'CLOSED' || !String(i.kind || '').includes('BG')) continue;
+          if (i.status === 'CLOSED' || i.direction !== 'ISSUED' || !String(i.kind || '').includes('BG')) continue;
           const k = i.counterparty_name || 'Unknown';
           agg[k] = agg[k] || { counterparty_name: k, count: 0, exposure_inr: 0 };
           agg[k].count += 1;
