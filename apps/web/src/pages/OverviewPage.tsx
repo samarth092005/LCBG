@@ -71,9 +71,6 @@ export const OverviewPage: React.FC<{
   const maxBlocked = Math.max(1, ...topBlocked.map((d) => Number(d.amount_inr || 0)));
   const weeks: Array<{ w: string; bg: number; lc: number }> = data.expiryLadder || [];
   const maxWeek = Math.max(1, ...weeks.map((wk) => wk.bg + wk.lc));
-  const syncLabel = data.lastSyncAt
-    ? new Date(data.lastSyncAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
-    : 'Not synced';
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -84,8 +81,8 @@ export const OverviewPage: React.FC<{
         <div>
           <h1 className="page-h1">{greeting}, {user.name.split(' ')[0]}</h1>
           <p className="page-sub">
-            As of {formatDate(data.asOf)} · Synced {syncLabel}
-            {user.companyCode ? ` · Company ${user.companyCode}` : ''}
+            As of {formatDate(data.asOf)} · Demo snapshot
+            {user.companyCode ? ` · CO ${user.companyCode}` : ''}
           </p>
         </div>
       </div>
@@ -96,13 +93,13 @@ export const OverviewPage: React.FC<{
         </div>
       )}
 
-      {/* 4 Focused KPIs */}
+      {/* 4 Focused KPIs (clean, non-redundant) */}
       <div className="kpi-sub-grid" style={{ marginBottom: '1.25rem' }}>
         <div className="mini-kpi" style={{ cursor: 'pointer' }} onClick={() => onNavigate('/register')}>
-          <div className="card-sub">Open exposure</div>
+          <div className="card-sub">Open Exposure</div>
           <div className="mini-kpi-val">{formatInrShort(openTotal)}</div>
           <div className="card-sub">
-            {t.openExposure.bgCount} BGs · {t.openExposure.lcCount} LCs
+            {t.openExposure.bgCount} BGs · {t.openExposure.lcCount} LCs (open)
           </div>
         </div>
 
@@ -111,25 +108,25 @@ export const OverviewPage: React.FC<{
           style={{ cursor: 'pointer' }}
           onClick={() => onNavigate('/register?tab=bgs_issued&status=OVERDUE_FOR_CLOSURE')}
         >
-          <div className="card-sub">Overdue to free</div>
+          <div className="card-sub">Overdue to Close</div>
           <div className="mini-kpi-val" style={{ color: 'var(--m-rose)' }}>
             {formatInrShort(t.overdueForClosure.valueInr)}
           </div>
           <div className="card-sub">
-            {t.overdueForClosure.count} overdue · {formatInrShort(t.overdueForClosure.commissionWastedInr)} wasted
+            {t.overdueForClosure.count} dead BGs
           </div>
         </div>
 
         <div className="mini-kpi" style={{ cursor: 'pointer' }} onClick={() => onNavigate('/limits')}>
-          <div className="card-sub">Overall limit used</div>
+          <div className="card-sub">Limit Used</div>
           <div className="mini-kpi-val">{t.limitUsed.overallPct}%</div>
           <div className="card-sub">
-            {t.limitUsed.topSubLimit?.bank} {t.limitUsed.topSubLimit?.type} at {t.limitUsed.topSubLimit?.pct}%
+            {t.limitUsed.topSubLimit?.bank} {t.limitUsed.topSubLimit?.type} · {t.limitUsed.topSubLimit?.pct}%
           </div>
         </div>
 
         <div className="mini-kpi" style={{ cursor: 'pointer' }} onClick={() => onNavigate('/reconcile')}>
-          <div className="card-sub">Open recon breaks</div>
+          <div className="card-sub">Open Breaks</div>
           <div className="mini-kpi-val">{t.reconciliation.openBreaks} open</div>
           <div className="card-sub">
             {formatInrShort(t.reconciliation.valueInr)} · oldest {t.reconciliation.oldestDays}d
@@ -137,7 +134,7 @@ export const OverviewPage: React.FC<{
         </div>
       </div>
 
-      {/* UC1 Dead BG Savings & ROI Opportunity */}
+      {/* Compact UC1 Savings Strip (3 numbers only) */}
       {data.roiSummary && (
         <div
           className="card"
@@ -149,48 +146,36 @@ export const OverviewPage: React.FC<{
             alignItems: 'center',
             gap: '1rem',
             borderLeft: '3px solid var(--m-bg)',
+            padding: '0.9rem 1.15rem',
           }}
+          title={data.roiSummary.disclaimer}
         >
-          <div>
-            <div className="card-title" style={{ marginBottom: 4 }}>
-              UC1 Savings Opportunity ({data.roiSummary.deadBgCount} dead/overdue BGs)
-            </div>
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.5rem', marginTop: 6 }}>
-              <div>
-                <div className="card-sub">Releasable bank limit</div>
-                <div className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
-                  {formatInrShort(data.roiSummary.releasableLimitInr)}
-                </div>
-              </div>
-              <div>
-                <div className="card-sub">Stuck margin FD</div>
-                <div className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
-                  {formatInrShort(data.roiSummary.releasableMarginFdInr)}
-                </div>
-              </div>
-              <div>
-                <div className="card-sub">Monthly commission bleed</div>
-                <div className="mono" style={{ fontSize: 15, fontWeight: 600, color: 'var(--m-rose)' }}>
-                  {formatInrShort(data.roiSummary.monthlyCommissionBleedInr)}/mo
-                </div>
-              </div>
-              <div>
-                <div className="card-sub">Est. annual commission saved</div>
-                <div className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
-                  {formatInrShort(data.roiSummary.annualisedSavingsEstimateInr)}/yr
-                </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2rem', alignItems: 'center' }}>
+            <div>
+              <div className="card-sub">Releasable Limit</div>
+              <div className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
+                {formatInrShort(data.roiSummary.releasableLimitInr)}
               </div>
             </div>
-            <div className="card-sub" style={{ marginTop: 6, fontSize: 11.5 }}>
-              {data.roiSummary.disclaimer}
+            <div>
+              <div className="card-sub">Stuck Margin FD</div>
+              <div className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
+                {formatInrShort(data.roiSummary.releasableMarginFdInr)}
+              </div>
+            </div>
+            <div>
+              <div className="card-sub">Est. Commission Saved</div>
+              <div className="mono" style={{ fontSize: 15, fontWeight: 600, color: 'var(--m-rose)' }}>
+                {formatInrShort(data.roiSummary.annualisedSavingsEstimateInr)}/yr
+              </div>
             </div>
           </div>
           <button
             type="button"
-            className="btn-ghost"
+            className="m-btn m-btn-ghost m-btn-sm"
             onClick={() => onNavigate('/register?tab=bgs_issued&status=OVERDUE_FOR_CLOSURE')}
           >
-            Review dead BGs →
+            Review →
           </button>
         </div>
       )}
@@ -203,8 +188,10 @@ export const OverviewPage: React.FC<{
             <span className="card-sub">Click bank → Limits</span>
           </div>
           {(data.exposureByBank || []).map((b: any) => {
-            const bgPct = b.bgLimitInr ? Math.min(100, (b.bgUsedInr / b.bgLimitInr) * 100) : 0;
-            const lcPct = b.lcLimitInr ? Math.min(100, (b.lcUsedInr / b.lcLimitInr) * 100) : 0;
+            const bgRawPct = b.bgLimitInr ? (b.bgUsedInr / b.bgLimitInr) * 100 : 0;
+            const lcRawPct = b.lcLimitInr ? (b.lcUsedInr / b.lcLimitInr) * 100 : 0;
+            const bgPct = Math.min(100, bgRawPct);
+            const lcPct = Math.min(100, lcRawPct);
             return (
               <div
                 key={b.bank}
@@ -213,8 +200,8 @@ export const OverviewPage: React.FC<{
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <BankBadge code={b.bank} />
-                  <span className="mono" style={{ fontSize: 11.5, color: bgPct >= 90 ? 'var(--m-rose)' : 'var(--m-muted)' }}>
-                    BG {bgPct.toFixed(1)}% · LC {lcPct.toFixed(1)}%
+                  <span className="mono" style={{ fontSize: 11.5, color: bgRawPct >= 90 ? 'var(--m-rose)' : 'var(--m-muted)' }}>
+                    BG {bgRawPct.toFixed(1)}% · LC {lcRawPct.toFixed(1)}%
                   </span>
                 </div>
                 <div className="bar-track">

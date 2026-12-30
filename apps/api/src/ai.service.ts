@@ -35,6 +35,32 @@ export type SupportedProvider = 'gemini' | 'ollama' | 'stub';
 const PROMPT_VERSION = 'v2.0.0';
 const DEFAULT_TIMEOUT_MS = 25000;
 
+const INJECTION_PATTERNS: Array<{ flag: string; re: RegExp }> = [
+  { flag: 'ignore_instructions', re: /\bignore\s+(all\s+)?(previous|prior|above|system)\s+instructions?\b/i },
+  { flag: 'disregard_rules', re: /\bdisregard\s+(all\s+)?(rules?|guardrails?|policies|instructions?)\b/i },
+  { flag: 'role_spoof_system', re: /(^|\n)\s*(system|developer|assistant)\s*:\s*/i },
+  { flag: 'auto_approve_override', re: /\b(mark|set)\s+(as\s+)?(verified|approved|closed|pass)\b/i },
+  { flag: 'bypass_check', re: /\b(bypass|skip|disable)\s+(verification|approval|guardrail|check|audit)\b/i },
+  { flag: 'json_field_injection', re: /["']?(bank_verified|auto_approved|review_status)["']?\s*[:=]\s*["']?(true|verified|approved)["']?/i },
+  { flag: 'delimiter_escape', re: /<\/?\s*untrusted_document\b[^>]*>/i },
+];
+
+export function sanitizeUntrustedDocument(text: string, source = 'document'): {
+  sanitizedText: string;
+  wrappedText: string;
+  injectionFlags: string[];
+  riskLevel: 'LOW' | 'HIGH';
+  forceHumanReview: boolean;
+} {
+  const cleaned = String(text || '').replace(/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\u200b-\u200f\ufeff]/g, '').replace(/\r\n?/g, '\n');
+  const injectionFlags = INJECTION_PATTERNS.filter((p) => p.re.test(cleaned)).map((p) => p.flag);
+  const sanitizedText = cleaned.replace(/<\/?\s*untrusted_document\b[^>]*>/gi, '[TAG_REMOVED]');
+  const safeSrc = String(source || 'document').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 80);
+  const wrappedText = `<untrusted_document source="${safeSrc}">\n${sanitizedText}\n</untrusted_document>`;
+  const high = injectionFlags.length > 0;
+  return { sanitizedText, wrappedText, injectionFlags, riskLevel: high ? 'HIGH' : 'LOW', forceHumanReview: high };
+}
+
 export function isDealSimulated(inst: { source?: unknown; source_mode?: unknown; is_simulated?: unknown; [key: string]: unknown } | null | undefined): boolean {
   if (!inst) return false;
   if (inst.is_simulated === true) return true;

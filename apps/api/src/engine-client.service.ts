@@ -12,6 +12,13 @@ export class EngineClientService {
     return (process.env.ENGINE_URL || '').trim().replace(/\/+$/, '');
   }
 
+  private get headers(): Record<string, string> {
+    const h: Record<string, string> = { 'Content-Type': 'application/json' };
+    const token = (process.env.ENGINE_SERVICE_TOKEN || '').trim();
+    if (token) h['X-Engine-Token'] = token;
+    return h;
+  }
+
   async checkHealth(): Promise<{ ok: boolean; mode: 'http' | 'subprocess'; detail?: unknown }> {
     if (!this.baseUrl) {
       return { ok: true, mode: 'subprocess' };
@@ -29,7 +36,7 @@ export class EngineClientService {
     if (this.baseUrl) {
       const resp = await fetch(`${this.baseUrl}/guardrails`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.headers,
         body: JSON.stringify(context),
         signal: AbortSignal.timeout(10000),
       });
@@ -61,7 +68,7 @@ export class EngineClientService {
     if (this.baseUrl) {
       const resp = await fetch(`${this.baseUrl}/exceptions`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.headers,
         body: JSON.stringify({ deals, as_of: asOf }),
         signal: AbortSignal.timeout(10000),
       });
@@ -90,7 +97,7 @@ export class EngineClientService {
     if (this.baseUrl) {
       const resp = await fetch(`${this.baseUrl}/rules/evaluate`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.headers,
         body: JSON.stringify({ kind, inputs }),
         signal: AbortSignal.timeout(10000),
       });
@@ -117,7 +124,7 @@ export class EngineClientService {
     if (this.baseUrl) {
       const resp = await fetch(`${this.baseUrl}/blockers`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.headers,
         body: JSON.stringify(state),
         signal: AbortSignal.timeout(10000),
       });
@@ -144,7 +151,7 @@ export class EngineClientService {
     if (this.baseUrl) {
       const resp = await fetch(`${this.baseUrl}/recon/portal-vs-sap`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: this.headers,
         body: JSON.stringify({ instruments }),
         signal: AbortSignal.timeout(10000),
       });

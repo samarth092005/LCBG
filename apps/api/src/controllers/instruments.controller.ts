@@ -306,16 +306,34 @@ export class InstrumentsController {
   async toggleClosureCheck(
     @Param('id') id: string,
     @Param('code') code: string,
-    @Body() body: { done: boolean; note?: string },
+    @Body() body: { done: boolean; note?: string; document_id?: string },
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
+    const AUTO_CHECK_CODES = new Set(['LC_2', 'LC_3', 'LC_5', 'LC_6']);
     if (this.data.useSnapshot) {
       const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id);
       if (!inst) throw new NotFoundException('Instrument not found');
       const cc = (inst.closure_checks || []).find((c: any) => c.item_code === code);
       if (!cc) throw new NotFoundException(`Closure check ${code} not found`);
+      const isAutoItem = Boolean(cc.auto) || AUTO_CHECK_CODES.has(code.toUpperCase());
+      if (isAutoItem && body.done) {
+        if (normalizeRole(user.role) !== 'APPROVER') {
+          throw new ForbiddenException(`N-04: System/auto check ${code} cannot be ticked by ${user.role}. Only APPROVER may override with proof.`);
+        }
+        const reason = String(body.note || '').trim();
+        if (reason.length < 10) {
+          throw new ConflictException(`N-04: Overriding auto check ${code} requires a reason (>= 10 characters).`);
+        }
+        const docRef = String(body.document_id || '').trim();
+        if (!docRef && (inst.docs || []).length === 0) {
+          throw new ConflictException(`N-04: Overriding auto check ${code} requires an attached supporting document.`);
+        }
+        cc.overridden = true;
+        cc.override_reason = reason;
+        cc.override_doc_ref = docRef || 'attached_case_doc';
+      }
       if (
         body.done &&
         !cc.auto &&
@@ -335,14 +353,38 @@ export class InstrumentsController {
       cc.note = body.done ? (body.note || '').trim() || null : null;
       inst.closure_items_done = (inst.closure_checks || []).filter((c: any) => c.done).length;
       this.data.persistSnapshot();
-      await this.data.logEvent(user, 'CLOSURE_CHECK_UPDATED', 'closure_check', `${id}:${code}`, null, { done: body.done, note: cc.note, done_by: cc.done_by });
+      await this.data.logEvent(
+        user,
+        cc.overridden ? 'CLOSURE_CHECK_OVERRIDDEN' : 'CLOSURE_CHECK_UPDATED',
+        'closure_check',
+        `${id}:${code}`,
+        null,
+        { done: body.done, note: cc.note, done_by: cc.done_by, overridden: Boolean(cc.overridden), override_doc_ref: cc.override_doc_ref || null },
+      );
       return cc;
+    }
+    const isAutoDb = AUTO_CHECK_CODES.has(code.toUpperCase());
+    if (isAutoDb && body.done) {
+      if (normalizeRole(user.role) !== 'APPROVER') {
+        throw new ForbiddenException(`N-04: System/auto check ${code} cannot be ticked by ${user.role}. Only APPROVER may override with proof.`);
+      }
+      if (String(body.note || '').trim().length < 10) {
+        throw new ConflictException(`N-04: Overriding auto check ${code} requires a reason (>= 10 characters).`);
+      }
     }
     const updated = await this.data.prisma.closureCheck.update({
       where: { instrumentId_itemCode: { instrumentId: BigInt(id), itemCode: code } },
       data: { done: Boolean(body.done), doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
     });
-    await this.data.logEvent(user, 'CLOSURE_CHECK_UPDATED', 'closure_check', `${id}:${code}`, null, { done: body.done }, BigInt(id));
+    await this.data.logEvent(
+      user,
+      isAutoDb && body.done ? 'CLOSURE_CHECK_OVERRIDDEN' : 'CLOSURE_CHECK_UPDATED',
+      'closure_check',
+      `${id}:${code}`,
+      null,
+      { done: body.done, note: body.note || null, overridden: isAutoDb && body.done },
+      BigInt(id),
+    );
     return serializeJson(updated);
   }
 
@@ -1082,7 +1124,7 @@ export class InstrumentsController {
     @Param('id') id: string,
     @Body()
     body: {
-      event_type: 'ISSUED' | 'AMENDED' | 'AMENDMENT' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION' | 'ACCEPTANCE' | 'DISCREPANCY';
+      event_type: 'ISSUED' | 'AMENDED' | 'AMENDMENT' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION' | 'ACCEPTANCE' | 'DISCREPANCY' | 'MARGIN_RELEASE';
       doc_ref?: string;
       document_id?: string;
       confirm?: boolean;
@@ -1096,9 +1138,9 @@ export class InstrumentsController {
   ) {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
-    const allowed = new Set(['ISSUED', 'AMENDED', 'AMENDMENT', 'CHARGES', 'PAYMENT', 'CANCELLATION', 'ACCEPTANCE', 'DISCREPANCY']);
+    const allowed = new Set(['ISSUED', 'AMENDED', 'AMENDMENT', 'CHARGES', 'PAYMENT', 'CANCELLATION', 'ACCEPTANCE', 'DISCREPANCY', 'MARGIN_RELEASE']);
     if (!allowed.has(body?.event_type)) {
-      throw new BadRequestException('Invalid event_type. Expected ISSUED|AMENDED|CHARGES|PAYMENT|CANCELLATION.');
+      throw new BadRequestException('Invalid event_type. Expected ISSUED|AMENDED|CHARGES|PAYMENT|CANCELLATION|ACCEPTANCE|DISCREPANCY|MARGIN_RELEASE.');
     }
     const docRefOrId = (body?.document_id || body?.doc_ref || '').trim();
     if (!docRefOrId) {
@@ -1113,6 +1155,7 @@ export class InstrumentsController {
       DISCREPANCY: 'DISCREPANCY_NOTICE',
       PAYMENT: 'PAYMENT_ADVICE',
       CANCELLATION: 'CANCELLATION_ADVICE',
+      MARGIN_RELEASE: 'FD_RELEASE_ADVICE',
     };
     const requiredDocType = docByEvent[body.event_type];
     const strictTypes = new Set(['CANCELLATION', 'ISSUED', 'PAYMENT']);

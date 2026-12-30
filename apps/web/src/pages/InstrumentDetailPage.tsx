@@ -789,9 +789,16 @@ export const InstrumentDetailPage: React.FC<{
                   <td className="mono">{view.amtShort}</td>
                   <td className="mono">{view.amtShort}</td>
                   <td className="mono">
-                    {(inst.breaks || []).some((b: any) => b.break_type === 'TERMS_DIFFER')
-                      ? <span style={{ color: 'var(--m-rose)', fontWeight: 600 }}>Terms differ ✗</span>
-                      : <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>}
+                    {(() => {
+                      const tb = (inst.breaks || []).find((b: any) => b.break_type === 'TERMS_DIFFER');
+                      if (!tb) return <span style={{ color: 'var(--m-subtle)' }}>No bank data</span>;
+                      const detail = tb.diff_inr ? `Δ ${formatInrShort(Number(tb.diff_inr))}` : (tb.explanation || tb.source || 'Mismatch logged');
+                      return (
+                        <span style={{ color: 'var(--m-rose)', fontWeight: 600 }} title={String(tb.explanation || tb.source || '')}>
+                          Terms differ ({detail}) ✗
+                        </span>
+                      );
+                    })()}
                   </td>
                 </tr>
                 <tr>

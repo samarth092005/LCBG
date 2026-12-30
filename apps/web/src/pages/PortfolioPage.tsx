@@ -23,21 +23,19 @@ export const PortfolioPage: React.FC<{
   const [allInsts, setAllInsts] = useState<any[]>([]);
   const [closedRows, setClosedRows] = useState<any[]>([]);
   const [dealRows, setDealRows] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
   const [reloadKey, setReloadKey] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
   const [requestOpen, setRequestOpen] = useState(false);
 
   // Load datasets once (and on reloadKey) for instant tab counts + consistent client filtering
   useEffect(() => {
-    apiFetch('/instruments', user.email)
-      .then((d) => setAllInsts(d.rows || []))
-      .catch(() => {});
-    apiFetch('/closure?view=closed', user.email)
-      .then((d) => setClosedRows(d.rows || []))
-      .catch(() => {});
-    apiFetch('/deals', user.email)
-      .then((d) => setDealRows(d.instruments || []))
-      .catch(() => {});
+    setLoading(true);
+    Promise.allSettled([
+      apiFetch('/instruments', user.email).then((d) => setAllInsts(d.rows || [])),
+      apiFetch('/closure?view=closed', user.email).then((d) => setClosedRows(d.rows || [])),
+      apiFetch('/deals', user.email).then((d) => setDealRows(d.instruments || [])),
+    ]).finally(() => setLoading(false));
   }, [user.email, reloadKey]);
 
   const tabCounts = useMemo(() => ({
@@ -283,7 +281,15 @@ export const PortfolioPage: React.FC<{
               </tr>
             </thead>
             <tbody>
-              {rows.length === 0 ? (
+              {loading ? (
+                Array.from({ length: 6 }, (_, idx) => (
+                  <tr key={`skel-${idx}`}>
+                    <td colSpan={8} style={{ padding: '0.65rem 0.5rem' }}>
+                      <div className="skel" style={{ height: 20, width: '100%' }} />
+                    </td>
+                  </tr>
+                ))
+              ) : rows.length === 0 ? (
                 <tr><td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: 'var(--m-muted)' }}>No deals match the current filter.</td></tr>
               ) : rows.map((r) => (
                 <tr key={r.id} className="clickable" onClick={() => onInspect(r)}>

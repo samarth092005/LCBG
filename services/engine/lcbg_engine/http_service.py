@@ -8,8 +8,10 @@ Exposes deterministic engine operations over HTTP so the NestJS API does not nee
 from __future__ import annotations
 
 import argparse
+import hmac
 import json
 import logging
+import os
 import sys
 import time
 from datetime import date, datetime, timezone
@@ -65,8 +67,23 @@ class EngineHandler(BaseHTTPRequestHandler):
             return
         self._send_json(404, {"error": f"Unknown route: {self.path}"})
 
+    def _is_authorized(self) -> bool:
+        expected = os.environ.get("ENGINE_SERVICE_TOKEN", "").strip()
+        if not expected:
+            return True  # Local dev mode (token optional when unset)
+        provided = (self.headers.get("X-Engine-Token") or "").strip()
+        if not provided:
+            auth = (self.headers.get("Authorization") or "").strip()
+            if auth.lower().startswith("bearer "):
+                provided = auth[7:].strip()
+        return bool(provided) and hmac.compare_digest(provided, expected)
+
     def do_POST(self) -> None:  # noqa: N802
         t0 = time.perf_counter()
+        if not self._is_authorized():
+            self._send_json(401, {"error": "Unauthorized: missing or invalid ENGINE_SERVICE_TOKEN"})
+            _log_json("http_request", method="POST", path=self.path, status=401, ms=round((time.perf_counter() - t0) * 1000, 2))
+            return
         length = int(self.headers.get("Content-Length") or "0")
         raw = self.rfile.read(length) if length > 0 else b"{}"
         try:

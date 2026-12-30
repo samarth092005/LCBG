@@ -44,7 +44,6 @@ applications:
       S21_DESTINATION: S21_TRADEFIN_READONLY
       S21_SAP_CLIENT: "200"
       AI_ALLOW_REAL_DATA: "false"
-      AUTH_MODE: dev
       ENGINE_URL: https://tradedesk-engine.cfapps.eu10-005.hana.ondemand.com
       CORS_ORIGIN: https://tradedesk-web.cfapps.eu10-005.hana.ondemand.com
     services:

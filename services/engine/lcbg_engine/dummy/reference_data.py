@@ -96,7 +96,12 @@ def build_charge_tariffs(banks: List[Dict[str, Any]], as_of: date) -> List[Dict[
 def build_stamp_duty_rules(as_of: date) -> List[Dict[str, Any]]:
     vf = (as_of - timedelta(days=365)).isoformat()
     return [
-        {"state": "MH", "instrument_kind": "ISSUED_BG", "pct": 0.001, "min_inr": 500.0, "max_inr": 25000.0, "valid_from": vf, "note": "Maharashtra Art. 54"},
+        # Maharashtra Stamp (Fourth Amendment) Act 2026 — Article 34A (effective 2026-07-22)
+        {"state": "MH", "instrument_kind": "ISSUED_BG", "pct": 0.001, "min_inr": 500.0, "max_inr": 25000.0, "valid_from": vf, "valid_to": "2026-07-21", "note": "Maharashtra Art. 54 (historical prior to 2026-07-22)"},
+        {"state": "MH", "instrument_kind": "ISSUED_BG", "slab": "UP_TO_5L", "pct": 0.001, "min_inr": 500.0, "max_inr": 500.0, "valid_from": "2026-07-22", "note": "Maharashtra Art. 34A (≤ ₹5 lakh: 0.1%, min ₹500)"},
+        {"state": "MH", "instrument_kind": "ISSUED_BG", "slab": "ABOVE_5L", "pct": 0.003, "min_inr": 500.0, "max_inr": 2000000.0, "valid_from": "2026-07-22", "note": "Maharashtra Art. 34A (> ₹5 lakh: 0.3%, cap ₹20 lakh)"},
+        {"state": "MH", "instrument_kind": "ISSUED_BG_RENEWAL", "pct": 0.0025, "min_inr": 500.0, "max_inr": 25000.0, "valid_from": "2026-07-22", "note": "Maharashtra Art. 34A renewal without increase (0.25%, cap ₹25,000)"},
+        {"state": "MH", "instrument_kind": "ISSUED_BG_GOVT", "pct": None, "flat_inr": 500.0, "valid_from": "2026-07-22", "note": "Maharashtra Art. 34A BG to Government bodies (₹500 flat)"},
         {"state": "GJ", "instrument_kind": "ISSUED_BG", "pct": None, "flat_inr": 300.0, "valid_from": vf, "note": "Gujarat flat e-stamp"},
         {"state": "DL", "instrument_kind": "ISSUED_BG", "pct": 0.001, "min_inr": 100.0, "max_inr": 10000.0, "valid_from": vf, "note": "Delhi e-stamp"},
         {"state": "KA", "instrument_kind": "ISSUED_BG", "pct": 0.001, "min_inr": 200.0, "max_inr": 15000.0, "valid_from": vf, "note": "Karnataka"},

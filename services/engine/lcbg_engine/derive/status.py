@@ -239,7 +239,7 @@ def derive_closure_checklist(inst: Dict[str, Any], docs: Set[str], as_of: date) 
             {"code": "BG_1", "label": "Underlying obligation finished", "done": bool(inst.get("obligation_done") or (inst.get("contract_end_date") and as_of > inst["contract_end_date"])), "auto": False},
             {"code": "BG_2", "label": "Original returned or release letter received (B7)", "done": "ORIGINAL_RETURNED" in docs or "RELEASE_LETTER" in docs, "auto": False},
             {"code": "BG_3", "label": "Bank cancellation advice received (B8)", "done": "CANCELLATION_ADVICE" in docs, "auto": True},
-            {"code": "BG_4", "label": "Claim expiry passed or bank cancelled earlier", "done": bool(cancel_date or (claim_expiry and as_of > claim_expiry)), "auto": True},
+            {"code": "BG_4", "label": "Claim expiry passed or bank cancelled earlier", "done": bool(cancel_date or ("CANCELLATION_ADVICE" in docs) or (claim_expiry and as_of > claim_expiry)), "auto": True},
             {"code": "BG_5", "label": "Margin FD released", "done": bool(inst.get("margin_released")), "auto": True},
             {"code": "BG_6", "label": "Commission stopped after cancellation", "done": bool(cancel_date and inst.get("charge_after_cancel") is False), "auto": True},
             {"code": "BG_7", "label": "Contingent liability removed in FI", "done": bool(inst.get("fi_cl_removed")), "auto": True},  # C1: default False!
@@ -247,10 +247,12 @@ def derive_closure_checklist(inst: Dict[str, Any], docs: Set[str], as_of: date) 
             {"code": "BG_9", "label": "Not on latest bank statement (R1)", "done": not_on_stmt_proven, "auto": True},  # C2: unknown = False!
         ]
     docs_pending = inst.get("docs_pending")  # True | False | None (unknown)
+    remaining_bal = inst.get("remaining_balance_inr")
+    bal_zero = (remaining_bal is not None and Decimal(str(remaining_bal)) <= Decimal("0"))
     return [
         {"code": "LC_1", "label": "No documents pending; expired or fully utilised", "done": (docs_pending is False), "auto": False},  # C3: unknown = False!
-        {"code": "LC_2", "label": "All payments made (usance bills paid)", "done": bool(inst.get("fully_paid")), "auto": True},
-        {"code": "LC_3", "label": "Unused balance released", "done": bool(inst.get("unused_released")), "auto": True},
+        {"code": "LC_2", "label": "All payments made (usance bills paid)", "done": bool(inst.get("fully_paid") or bal_zero), "auto": True},
+        {"code": "LC_3", "label": "Unused balance released", "done": bool(inst.get("unused_released") or bal_zero), "auto": True},
         {"code": "LC_4", "label": "Margin released", "done": bool(inst.get("margin_released")), "auto": True},
         {"code": "LC_5", "label": "Bill of Entry (import) / realisation (export) recorded", "done": bool(inst.get("boe_or_realised")), "auto": True},
         {"code": "LC_6", "label": "Deal settled/expired in TRM", "done": bool(inst.get("sap_settled")), "auto": True},

@@ -90,7 +90,10 @@ def pull_all(
     col_cfg = load_column_config()
     out.mkdir(parents=True, exist_ok=True)
     for n in names:
-        ds = settings.datasets[n]
+        ds = settings.datasets.get(n)
+        if ds is None:
+            summary["datasets"][n] = {"status": "SKIPPED", "reason": "dataset not configured"}
+            continue
         try:
             rows = list(cli.iter_rows(ds, since=since, max_rows=max_rows, as_of=as_of))
         except Exception as e:  # noqa: BLE001 — optional datasets may not exist yet

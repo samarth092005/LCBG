@@ -15,13 +15,8 @@ export const DEMO_USERS: SessionUser[] = [
 ];
 
 export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => void }> = ({ onAuth }) => {
-  const [mode, setMode] = useState<'signin' | 'signup'>('signin');
-  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [companyCode, setCompanyCode] = useState('');
-  const [role, setRole] = useState('MAKER');
   const [password, setPassword] = useState('');
-  const [confirmPw, setConfirmPw] = useState('');
   const [error, setError] = useState('');
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -33,20 +28,6 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
     }
     if (password.length < 6) {
       setError('Password must be at least 6 characters.');
-      return;
-    }
-    if (mode === 'signup') {
-      if (!name.trim()) {
-        setError('Enter your full name.');
-        return;
-      }
-      if (password !== confirmPw) {
-        setError('Passwords do not match.');
-        return;
-      }
-      const user: SessionUser = { email: email.trim(), name: name.trim(), role, companyCode: companyCode.trim() || undefined };
-      try { localStorage.setItem('lcbg_session', JSON.stringify(user)); } catch {}
-      onAuth(user, true);
       return;
     }
 
@@ -85,7 +66,6 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
   };
 
   const quickLogin = (u: SessionUser) => {
-    setMode('signin');
     setEmail(u.email);
     setError('');
   };
@@ -138,64 +118,28 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
 
       <section className="auth-right">
         <div className="auth-card">
-          <div className="seg-toggle">
-            <button type="button" className={`seg-btn ${mode === 'signin' ? 'active' : ''}`} onClick={() => { setMode('signin'); setError(''); }}>Sign In</button>
-            <button type="button" className={`seg-btn ${mode === 'signup' ? 'active' : ''}`} onClick={() => { setMode('signup'); setError(''); }}>Sign Up</button>
-          </div>
-
           <h2 style={{ fontSize: '1.35rem', fontWeight: 500, margin: '0 0 0.25rem 0', letterSpacing: '-0.02em' }}>
-            {mode === 'signin' ? 'Welcome back' : 'Create your workspace account'}
+            Welcome back
           </h2>
           <p style={{ fontSize: 13, color: '#6b7280', margin: '0 0 1.35rem 0' }}>
-            {mode === 'signin' ? 'Sign in to access your role-scoped Control Tower.' : 'Set up your profile with company code and role permissions.'}
+            Sign in with your assigned account to access TradeDesk.
           </p>
 
           {error && <div className="m-error">{error}</div>}
 
           <form onSubmit={handleSubmit}>
-            {mode === 'signup' && (
-              <div className="m-field">
-                <label className="m-label">Full name</label>
-                <input className="m-input auth-input" placeholder="e.g. Ananya Sharma" value={name} onChange={(e) => setName(e.target.value)} />
-              </div>
-            )}
-
             <div className="m-field">
               <label className="m-label">Work email</label>
               <input className="m-input auth-input" type="email" placeholder="name@company.com" value={email} onChange={(e) => setEmail(e.target.value)} />
             </div>
-
-            {mode === 'signup' && (
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1.4fr', gap: '0.75rem' }}>
-                <div className="m-field">
-                  <label className="m-label">Company code</label>
-                  <input className="m-input auth-input mono" value={companyCode} onChange={(e) => setCompanyCode(e.target.value)} />
-                </div>
-                <div className="m-field">
-                  <label className="m-label">Role</label>
-                  <select className="m-select auth-input" value={role} onChange={(e) => setRole(e.target.value)}>
-                    <option value="MAKER">Maker (Operations)</option>
-                    <option value="APPROVER">Approver (Head / CFO)</option>
-                    <option value="VIEWER">Viewer (Read-only)</option>
-                  </select>
-                </div>
-              </div>
-            )}
 
             <div className="m-field">
               <label className="m-label">Password</label>
               <input className="m-input auth-input" type="password" placeholder="••••••••" value={password} onChange={(e) => setPassword(e.target.value)} />
             </div>
 
-            {mode === 'signup' && (
-              <div className="m-field">
-                <label className="m-label">Confirm password</label>
-                <input className="m-input auth-input" type="password" placeholder="••••••••" value={confirmPw} onChange={(e) => setConfirmPw(e.target.value)} />
-              </div>
-            )}
-
             <button type="submit" className="m-btn m-btn-primary m-btn-lg" style={{ marginTop: '0.35rem' }}>
-              {mode === 'signin' ? 'Sign in to TradeDesk' : 'Create account & enter'}
+              Sign in to TradeDesk
               <ArrowRight size={15} />
             </button>
           </form>

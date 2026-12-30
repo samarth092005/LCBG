@@ -246,22 +246,39 @@ def evaluate_daily_exceptions(
                 owner="IMPORTS",
                 suggested_next_action="Upload Bill of Entry and submit to AD bank for IDPMS reconciliation",
             )
-            # EX-13: IDPMS 6-month (180d) risk / warn 30d before (150d)
-            if settlement_date:
+            # EX-13: FEMA 2026 IDPMS — contract payment date based; ≤₹10L eligible for importer declaration closure
+            amt_inr = Decimal(str(d.get("amount_inr") or 0))
+            contract_due = _parse_date(d.get("contract_payment_due_date") or d.get("ad_extended_due_date"))
+            if contract_due:
+                days_left = (contract_due - as_of).days
+                if days_left <= 30:
+                    note = " (≤₹10 L: eligible for importer declaration closure)" if Decimal("0") < amt_inr <= Decimal("1000000") else ""
+                    add(
+                        "EX-13",
+                        "CRITICAL" if days_left < 0 else "HIGH",
+                        d,
+                        f"IDPMS contract payment due {contract_due.isoformat()} ({days_left}d left) with no BOE{note}.",
+                        rule_id="R12",
+                        owner="IMPORTS",
+                        days_to_deadline=days_left,
+                        suggested_next_action="Submit BOE / AD bank extension or importer declaration (≤₹10 L) under FEMA 2026",
+                    )
+            elif settlement_date:
                 age_days = (as_of - settlement_date).days
                 if age_days >= 150:
+                    note = " (≤₹10 L: eligible for importer declaration closure)" if Decimal("0") < amt_inr <= Decimal("1000000") else ""
                     add(
                         "EX-13",
                         "CRITICAL" if age_days >= 180 else "HIGH",
                         d,
-                        f"IDPMS follow-up: settled {age_days}d ago with no BOE (FEMA 2026: contract-based term; ≤₹10 L closable via importer declaration).",
+                        f"IDPMS follow-up: settled {age_days}d ago with no BOE (FEMA 2026: contract-based term{note}).",
                         rule_id="R12",
                         owner="IMPORTS",
                         days_to_deadline=180 - age_days,
-                        suggested_next_action="Prioritise BOE submission with Customs/AD bank before 180d FEMA threshold",
+                        suggested_next_action="Confirm contract payment date; submit BOE or declaration (≤₹10 L) to AD bank",
                     )
 
-        # EX-14: Export LC EDPMS 9-month (270d) realisation window (warn at 240d)
+        # EX-14: Export LC EDPMS 15-month (450d) realisation window (warn at 420d)
         if kind == "EXPORT_LC" and shipment_date and not d.get("realisation_closed"):
             age_days = (as_of - shipment_date).days
             if age_days >= 420:
