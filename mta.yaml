@@ -1,0 +1,120 @@
+_schema-version: "3.3.0"
+ID: tradevault-lcbg
+version: 1.0.0
+description: TradeVault — LC & BG Control Tower for SAP S/4HANA TRM (Read-Only S21 Integration)
+
+parameters:
+  enable-parallel-deployments: true
+
+modules:
+  # 1. NestJS API Backend
+  - name: tradevault-api
+    type: nodejs
+    path: apps/api
+    parameters:
+      memory: 512M
+      disk-quota: 1024M
+      buildpack: nodejs_buildpack
+    build-parameters:
+      builder: npm
+      build-result: dist
+      ignore:
+        - node_modules/
+    properties:
+      NODE_ENV: production
+      PORT: 3000
+      SOURCE_MODE: s21
+      S21_ENABLED: "true"
+      S21_READ_ONLY_ACK: "true"
+      S21_DESTINATION: S21_TRADEFIN_READONLY
+      S21_SAP_CLIENT: "200"
+      # Never put S21 credentials or Gemini keys here — inject via BTP Destination / User-Provided Service
+    requires:
+      - name: tradevault-db
+      - name: tradevault-xsuaa
+      - name: tradevault-destination
+      - name: tradevault-connectivity
+    provides:
+      - name: api-srv
+        properties:
+          srv-url: ${default-url}
+
+  # 2. React / Vite Web UI (served via App Router / HTML5 repo or static build)
+  - name: tradevault-web
+    type: html5
+    path: apps/web
+    build-parameters:
+      builder: custom
+      commands:
+        - npm ci
+        - npm run build
+      supported-platforms: []
+      build-result: dist
+
+  # 3. Managed App Router (Routes UI + /api/v1/* with XSUAA JWT)
+  - name: tradevault-approuter
+    type: approuter.nodejs
+    path: approuter
+    parameters:
+      memory: 256M
+      disk-quota: 512M
+      keep-existing-routes: true
+    requires:
+      - name: tradevault-xsuaa
+      - name: tradevault-destination
+      - name: api-srv
+        group: destinations
+        properties:
+          name: tradevault-api-dest
+          url: ~{srv-url}
+          forwardAuthToken: true
+
+  # 4. Python Engine (Batch / Cron / Rules / Reconciliation Worker)
+  - name: tradevault-engine
+    type: python
+    path: services/engine
+    parameters:
+      memory: 512M
+      disk-quota: 1024M
+      buildpack: python_buildpack
+      no-route: false
+      command: python -m uvicorn lcbg_engine.http_service:app --host 0.0.0.0 --port ${PORT:-8000}
+    properties:
+      SOURCE_MODE: s21
+      S21_ENABLED: "true"
+      S21_READ_ONLY_ACK: "true"
+      S21_SAP_CLIENT: "200"
+    requires:
+      - name: tradevault-db
+      - name: tradevault-destination
+      - name: tradevault-connectivity
+
+resources:
+  # PostgreSQL Hyperscaler Option (switch plan as provisioned in BTP subaccount)
+  - name: tradevault-db
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: postgresql-db
+      service-plan: standard
+
+  # XSUAA Auth & Role Collections (MAKER, APPROVER = CFO, VIEWER)
+  - name: tradevault-xsuaa
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: xsuaa
+      service-plan: application
+      path: ./xs-security.json
+
+  # Destination Service (holds S21_TRADEFIN_READONLY -> dedicated LCBG_READ user)
+  - name: tradevault-destination
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: destination
+      service-plan: lite
+
+  # Cloud Connector Connectivity Service (on-prem tunnel to S21 192.168.1.55:44300)
+  - name: tradevault-connectivity
+    type: org.cloudfoundry.managed-service
+    parameters:
+      service: connectivity
+      service-plan: lite

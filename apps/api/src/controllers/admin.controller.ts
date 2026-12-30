@@ -197,6 +197,54 @@ export class AdminController {
     return this.engine.reconcilePortalVsSap(body.instruments);
   }
 
+  @Get('admin/s21-samples')
+  getS21Samples(@Query('dataset') dataset?: string) {
+    const dir = path.join(getDataDir(), 'inbox', 's21');
+    const datasets: Record<string, { file: string; label: string; cols: string[] }> = {
+      house_banks: { file: 'house_banks.json', label: 'House Banks', cols: ['CompanyCode', 'HouseBank', 'BankName', 'Bank', 'BankCountry', 'CompanyCodeName'] },
+      partners: { file: 'partners_sample.json', label: 'Business Partners', cols: ['BusinessPartner', 'BusinessPartnerFullName', 'BusinessPartnerCategory', 'Customer', 'Supplier'] },
+      po: { file: 'po_sample.json', label: 'Purchase Orders', cols: ['PurchaseOrder', 'CompanyCode', 'PurchaseOrderType', 'Supplier', 'PurchasingProcessingStatus'] },
+      so: { file: 'so_sample.json', label: 'Sales Orders', cols: ['SalesOrder', 'SalesOrderType', 'SalesOrganization', 'SoldToParty'] },
+      sales_contracts: { file: 'sales_contracts.json', label: 'Sales Contracts', cols: ['SalesContract', 'SalesContractType', 'SalesOrganization', 'SoldToParty'] },
+      supplier_invoices: { file: 'supplier_invoices_sample.json', label: 'Supplier Invoices', cols: ['SupplierInvoice', 'FiscalYear', 'CompanyCode', 'InvoicingParty', 'InvoiceGrossAmount', 'DocumentCurrency'] },
+      billing_docs: { file: 'billing_docs_sample.json', label: 'Billing Docs', cols: ['BillingDocument', 'BillingDocumentType', 'SalesOrganization', 'LogicalSystem'] },
+      material_docs: { file: 'material_docs_sample.json', label: 'Material Docs', cols: ['MaterialDocument', 'MaterialDocumentYear', 'InventoryTransactionType', 'ReferenceDocument'] },
+      fx_rates: { file: 'fx_rates_sample.json', label: 'FX Rates', cols: ['ExchangeRateType', 'SourceCurrency', 'TargetCurrency', 'ExchangeRate'] },
+    };
+    const summary = Object.entries(datasets).map(([key, meta]) => {
+      const fp = path.join(dir, meta.file);
+      let count = 0;
+      if (fs.existsSync(fp)) {
+        try {
+          const arr = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+          count = Array.isArray(arr) ? arr.length : 0;
+        } catch {
+          count = 0;
+        }
+      }
+      return { key, label: meta.label, count, cols: meta.cols };
+    });
+    const selected = dataset && datasets[dataset] ? dataset : 'house_banks';
+    const meta = datasets[selected];
+    const fp = path.join(dir, meta.file);
+    let rows: Record<string, unknown>[] = [];
+    if (fs.existsSync(fp)) {
+      try {
+        const arr = JSON.parse(fs.readFileSync(fp, 'utf-8'));
+        if (Array.isArray(arr)) {
+          rows = arr.slice(0, 50).map((r: Record<string, unknown>) => {
+            const out: Record<string, unknown> = {};
+            for (const c of meta.cols) out[c] = r?.[c] ?? '';
+            return out;
+          });
+        }
+      } catch {
+        rows = [];
+      }
+    }
+    return { selected, cols: meta.cols, summary, rows };
+  }
+
   @Get('admin/runs')
   async getRuns() {
     if (this.data.useSnapshot) {

@@ -1,0 +1,72 @@
+{
+  "xsappname": "tradevault-lcbg",
+  "tenant-mode": "dedicated",
+  "description": "TradeVault LC & BG Control Tower — Role Scopes (Maker / Approver [CFO] / Viewer)",
+  "scopes": [
+    {
+      "name": "$XSAPPNAME.Viewer",
+      "description": "Read-only access to LC/BG register, alerts, limits, and standard reports"
+    },
+    {
+      "name": "$XSAPPNAME.Maker",
+      "description": "Create requests, upload documents/statements, record bank events, owner confirmation"
+    },
+    {
+      "name": "$XSAPPNAME.Approver",
+      "description": "CFO / Approver — approve requests, confirm cancellations, verify held docs, close deals, accept recon breaks, sign off month-end, view FI postings (TPM20)"
+    }
+  ],
+  "role-templates": [
+    {
+      "name": "TradeVault_Viewer",
+      "description": "Read-only Viewer",
+      "scope-references": [
+        "$XSAPPNAME.Viewer"
+      ]
+    },
+    {
+      "name": "TradeVault_Maker",
+      "description": "Treasury Maker / Contract Owner",
+      "scope-references": [
+        "$XSAPPNAME.Viewer",
+        "$XSAPPNAME.Maker"
+      ]
+    },
+    {
+      "name": "TradeVault_Approver",
+      "description": "CFO / Treasury Approver (Full DoA up to ₹50 Cr; >₹50 Cr Board Escalation)",
+      "scope-references": [
+        "$XSAPPNAME.Viewer",
+        "$XSAPPNAME.Approver"
+      ]
+    }
+  ],
+  "role-collections": [
+    {
+      "name": "TradeVault Viewer",
+      "description": "Assign to auditors / read-only stakeholders",
+      "role-template-references": [
+        "$XSAPPNAME.TradeVault_Viewer"
+      ]
+    },
+    {
+      "name": "TradeVault Maker",
+      "description": "Assign to treasury ops / contract owners",
+      "role-template-references": [
+        "$XSAPPNAME.TradeVault_Maker"
+      ]
+    },
+    {
+      "name": "TradeVault Approver (CFO)",
+      "description": "Assign to CFO / authorized approvers (never combine with Maker for SoD)",
+      "role-template-references": [
+        "$XSAPPNAME.TradeVault_Approver"
+      ]
+    }
+  ],
+  "oauth2-configuration": {
+    "redirect-uris": [
+      "https://*.hana.ondemand.com/**"
+    ]
+  }
+}

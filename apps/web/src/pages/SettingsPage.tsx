@@ -31,6 +31,8 @@ export const SettingsPage: React.FC<{
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [s21, setS21] = useState<any>(null);
+  const [s21Samples, setS21Samples] = useState<{ selected: string; cols: string[]; summary: Array<{ key: string; label: string; count: number }>; rows: Record<string, any>[] } | null>(null);
+  const [s21Dataset, setS21Dataset] = useState<string>('house_banks');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -41,10 +43,11 @@ export const SettingsPage: React.FC<{
     setError(null);
     const errors: string[] = [];
 
-    const [usersRes, settingsRes, s21Res] = await Promise.allSettled([
+    const [usersRes, settingsRes, s21Res, samplesRes] = await Promise.allSettled([
       apiFetch('/admin/users', user.email),
       apiFetch('/admin/settings', user.email),
       apiFetch('/admin/s21-status', user.email),
+      apiFetch(`/admin/s21-samples?dataset=${encodeURIComponent(s21Dataset)}`, user.email),
     ]);
 
     if (usersRes.status === 'fulfilled') setUsers(usersRes.value.rows || []);
@@ -69,9 +72,11 @@ export const SettingsPage: React.FC<{
       errors.push(`S21 status: ${s21Res.reason?.message || 'failed'}`);
     }
 
+    if (samplesRes.status === 'fulfilled') setS21Samples(samplesRes.value);
+
     if (errors.length > 0) setError(errors.join(' · '));
     setLoading(false);
-  }, [user.email]);
+  }, [user.email, s21Dataset]);
 
   useEffect(() => {
     void loadAll();
@@ -270,54 +275,107 @@ export const SettingsPage: React.FC<{
       )}
 
       {tab === 'sources' && (
-        <div className="card" style={{ maxWidth: 620 }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <h3 className="card-title" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
-              <Security size={16} /> SAP S/4HANA (S21)
-            </h3>
-            <span
-              className="pill"
-              style={{
-                background: s21BadgeBg,
-                color: s21BadgeColor,
-                fontSize: 11.5,
-                padding: '2px 10px',
-                borderRadius: 999,
-              }}
-            >
-              {s21BadgeText}
-            </span>
-          </div>
-          {s21 && !s21._error && (
-            <div style={{ display: 'grid', gap: 6, fontSize: 12.5, marginBottom: 12 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                <span style={{ color: 'var(--m-muted)' }}>Source Mode</span>
-                <strong className="mono">{s21.source_mode}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                <span style={{ color: 'var(--m-muted)' }}>Database</span>
-                <strong className="mono">{s21.db_connected ? 'PostgreSQL (live)' : 'Snapshot mode'}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                <span style={{ color: 'var(--m-muted)' }}>SAP Client</span>
-                <strong className="mono">{s21.s21_client}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                <span style={{ color: 'var(--m-muted)' }}>As-of Date</span>
-                <strong className="mono">{s21.as_of || '—'}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                <span style={{ color: 'var(--m-muted)' }}>Last Successful Sync</span>
-                <strong className="mono">{s21.last_sync_at ? String(s21.last_sync_at).slice(0, 19).replace('T', ' ') : 'Never'}</strong>
-              </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                <span style={{ color: 'var(--m-muted)' }}>Read-only Ack</span>
-                <strong className="mono">{s21.s21_read_only_ack ? 'true' : 'false'}</strong>
-              </div>
+        <div style={{ display: 'grid', gap: '1rem' }}>
+          <div className="card" style={{ maxWidth: 620 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <h3 className="card-title" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+                <Security size={16} /> SAP S/4HANA (S21)
+              </h3>
+              <span
+                className="pill"
+                style={{
+                  background: s21BadgeBg,
+                  color: s21BadgeColor,
+                  fontSize: 11.5,
+                  padding: '2px 10px',
+                  borderRadius: 999,
+                }}
+              >
+                {s21BadgeText}
+              </span>
             </div>
-          )}
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--m-muted)' }}>
-            <Locked size={14} /> Strictly read-only (HTTP GET only). TradeVault never writes to SAP S21 or sends bank messages.
+            {s21 && !s21._error && (
+              <div style={{ display: 'grid', gap: 6, fontSize: 12.5, marginBottom: 12 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
+                  <span style={{ color: 'var(--m-muted)' }}>Source Mode</span>
+                  <strong className="mono">{s21.source_mode}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
+                  <span style={{ color: 'var(--m-muted)' }}>Database</span>
+                  <strong className="mono">{s21.db_connected ? 'PostgreSQL (live)' : 'Snapshot mode'}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
+                  <span style={{ color: 'var(--m-muted)' }}>SAP Client</span>
+                  <strong className="mono">{s21.s21_client}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
+                  <span style={{ color: 'var(--m-muted)' }}>As-of Date</span>
+                  <strong className="mono">{s21.as_of || '—'}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
+                  <span style={{ color: 'var(--m-muted)' }}>Last Successful Sync</span>
+                  <strong className="mono">{s21.last_sync_at ? String(s21.last_sync_at).slice(0, 19).replace('T', ' ') : 'Never'}</strong>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
+                  <span style={{ color: 'var(--m-muted)' }}>Read-only Ack</span>
+                  <strong className="mono">{s21.s21_read_only_ack ? 'true' : 'false'}</strong>
+                </div>
+              </div>
+            )}
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--m-muted)' }}>
+              <Locked size={14} /> Strictly read-only (HTTP GET only). TradeVault never writes to SAP S21 or sends bank messages.
+            </div>
+          </div>
+
+          <div className="card">
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+              <h3 className="card-title" style={{ margin: 0 }}>Real S21 Pulled Data (Local Read-Only Snapshot)</h3>
+              <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>BG/LC mock stays active until TRM deals are settled in S21</span>
+            </div>
+            {s21Samples ? (
+              <>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                  {s21Samples.summary.map((item) => (
+                    <button
+                      key={item.key}
+                      type="button"
+                      className={`m-btn m-btn-sm ${s21Dataset === item.key ? 'm-btn-primary' : 'm-btn-soft'}`}
+                      onClick={() => setS21Dataset(item.key)}
+                    >
+                      {item.label} <span className="mono" style={{ opacity: 0.85 }}>({item.count})</span>
+                    </button>
+                  ))}
+                </div>
+                {s21Samples.rows.length === 0 ? (
+                  <div style={{ fontSize: 12.5, color: 'var(--m-muted)' }}>No local sample rows found for this dataset.</div>
+                ) : (
+                  <div style={{ overflowX: 'auto', maxHeight: 340, overflowY: 'auto' }}>
+                    <table className="m-table">
+                      <thead>
+                        <tr>
+                          {s21Samples.cols.map((c) => (
+                            <th key={c}>{c}</th>
+                          ))}
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {s21Samples.rows.map((r, i) => (
+                          <tr key={i}>
+                            {s21Samples.cols.map((c) => (
+                              <td key={c} className="mono" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                                {r[c] !== null && r[c] !== undefined && String(r[c]) !== '' ? String(r[c]) : '—'}
+                              </td>
+                            ))}
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </>
+            ) : (
+              <div style={{ fontSize: 12.5, color: 'var(--m-muted)' }}>Loading real S21 snapshot…</div>
+            )}
           </div>
         </div>
       )}
