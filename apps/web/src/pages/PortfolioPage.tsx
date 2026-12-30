@@ -1,6 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { Add, Download, Upload } from '@carbon/icons-react';
+import { Add, Close, Download, Search, Upload } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 import { BankBadge } from '../components/BankBadge';
@@ -17,37 +17,81 @@ export const PortfolioPage: React.FC<{
   const [sp, setSp] = useSearchParams();
   const subTab = sp.get('tab') || 'lcs';
   const statusParam = sp.get('status') || '';
-  const closureView = sp.get('view') || 'overdue';
 
   const [q, setQ] = useState('');
   const [bank, setBank] = useState('ALL');
-  const [rows, setRows] = useState<any[]>([]);
+  const [allInsts, setAllInsts] = useState<any[]>([]);
+  const [closedRows, setClosedRows] = useState<any[]>([]);
+  const [dealRows, setDealRows] = useState<any[]>([]);
   const [reloadKey, setReloadKey] = useState(0);
   const [importOpen, setImportOpen] = useState(false);
   const [requestOpen, setRequestOpen] = useState(false);
 
+  // Load datasets once (and on reloadKey) for instant tab counts + consistent client filtering
   useEffect(() => {
-    const p = new URLSearchParams();
-    if (statusParam) p.set('status', statusParam);
-    if (bank !== 'ALL') p.set('bank', bank);
-    if (q) p.set('q', q);
+    apiFetch('/instruments', user.email)
+      .then((d) => setAllInsts(d.rows || []))
+      .catch(() => {});
+    apiFetch('/closure?view=closed', user.email)
+      .then((d) => setClosedRows(d.rows || []))
+      .catch(() => {});
+    apiFetch('/deals', user.email)
+      .then((d) => setDealRows(d.instruments || []))
+      .catch(() => {});
+  }, [user.email, reloadKey]);
 
-    if (subTab === 'deals') {
-      apiFetch('/deals', user.email).then((d) => setRows(d.instruments || [])).catch(() => {});
-    } else if (subTab === 'closed') {
-      apiFetch('/closure?view=closed', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
-    } else {
-      apiFetch(`/instruments?${p.toString()}`, user.email)
-        .then((d) => {
-          const all: any[] = d.rows || [];
-          if (subTab === 'lcs') setRows(all.filter((r) => (r.kind || '').includes('LC') && r.kind !== 'SBLC' && r.status !== 'CLOSED'));
-          else if (subTab === 'bgs_issued') setRows(all.filter((r) => (r.kind === 'ISSUED_BG' || r.kind === 'SBLC') && r.status !== 'CLOSED'));
-          else if (subTab === 'bgs_received') setRows(all.filter((r) => r.kind === 'RECEIVED_BG' && r.status !== 'CLOSED'));
-          else setRows(all);
-        })
-        .catch(() => {});
+  const tabCounts = useMemo(() => ({
+    lcs: allInsts.filter((r) => (r.kind || '').includes('LC') && r.kind !== 'SBLC' && r.status !== 'CLOSED').length,
+    bgs_issued: allInsts.filter((r) => (r.kind === 'ISSUED_BG' || r.kind === 'SBLC') && r.status !== 'CLOSED').length,
+    bgs_received: allInsts.filter((r) => r.kind === 'RECEIVED_BG' && r.status !== 'CLOSED').length,
+    closed: closedRows.length,
+    deals: dealRows.length,
+  }), [allInsts, closedRows, dealRows]);
+
+  const baseRows = useMemo(() => {
+    if (subTab === 'deals') return dealRows;
+    if (subTab === 'closed') return closedRows;
+    if (subTab === 'lcs') return allInsts.filter((r) => (r.kind || '').includes('LC') && r.kind !== 'SBLC' && r.status !== 'CLOSED');
+    if (subTab === 'bgs_issued') return allInsts.filter((r) => (r.kind === 'ISSUED_BG' || r.kind === 'SBLC') && r.status !== 'CLOSED');
+    if (subTab === 'bgs_received') return allInsts.filter((r) => r.kind === 'RECEIVED_BG' && r.status !== 'CLOSED');
+    return allInsts;
+  }, [subTab, allInsts, closedRows, dealRows]);
+
+  const availableBanks = useMemo(() => {
+    const codes = new Set<string>();
+    for (const r of [...allInsts, ...closedRows, ...dealRows]) {
+      const code = String(r.bank_short || '').toUpperCase();
+      if (code) codes.add(code);
     }
-  }, [user.email, subTab, statusParam, closureView, bank, q, reloadKey]);
+    return Array.from(codes).sort();
+  }, [allInsts, closedRows, dealRows]);
+
+  const rows = useMemo(() => {
+    const ql = q.trim().toLowerCase();
+    return baseRows.filter((r) => {
+      if (bank !== 'ALL' && String(r.bank_short || '').toUpperCase() !== bank) return false;
+      if (statusParam && subTab !== 'closed' && String(r.status || '').toUpperCase() !== statusParam.toUpperCase()) return false;
+      if (ql) {
+        const hay = `${r.bank_ref_no || ''} ${r.deal_no || ''} ${r.counterparty_name || ''} ${r.bank_short || ''} ${r.bg_type || ''} ${r.business || ''}`.toLowerCase();
+        if (!hay.includes(ql)) return false;
+      }
+      return true;
+    });
+  }, [baseRows, bank, statusParam, subTab, q]);
+
+  const hasFilters = Boolean(q.trim() || bank !== 'ALL' || (statusParam && subTab !== 'closed'));
+
+  const clearAllFilters = () => {
+    setQ('');
+    setBank('ALL');
+    setSp({ tab: subTab });
+  };
+
+  const switchTab = (next: string) => {
+    setQ('');
+    setBank('ALL');
+    setSp({ tab: next });
+  };
 
   const plainNextStep = (r: any): string => {
     if (r.status === 'CLOSED') return 'Closed';
@@ -110,31 +154,80 @@ export const PortfolioPage: React.FC<{
       <ImportDataModal
         open={importOpen}
         userEmail={user.email}
+        userRole={user.role}
         onClose={() => setImportOpen(false)}
         onImported={() => setReloadKey((k) => k + 1)}
       />
 
+      {/* #4 Sub-tabs with live counts + consistent tab reset */}
       <div className="subtabs">
         {([
-          ['lcs', 'Letters of Credit'],
-          ['bgs_issued', 'BGs Issued'],
-          ['bgs_received', 'BGs Received'],
-          ['closed', 'Closed'],
-          ['deals', 'Linked Deals'],
+          ['lcs', `Letters of Credit (${tabCounts.lcs})`],
+          ['bgs_issued', `BGs Issued (${tabCounts.bgs_issued})`],
+          ['bgs_received', `BGs Received (${tabCounts.bgs_received})`],
+          ['closed', `Closed (${tabCounts.closed})`],
+          ['deals', `Linked Deals (${tabCounts.deals})`],
         ] as const).map(([k, lbl]) => (
-          <button key={k} type="button" className={`subtab ${subTab === k ? 'active' : ''}`} onClick={() => setSp({ tab: k })}>{lbl}</button>
+          <button key={k} type="button" className={`subtab ${subTab === k ? 'active' : ''}`} onClick={() => switchTab(k)}>{lbl}</button>
         ))}
       </div>
 
-      {(subTab === 'lcs' || subTab === 'bgs_issued' || subTab === 'bgs_received') && (
-        <div style={{ display: 'flex', gap: '0.75rem', marginBottom: '0.9rem', flexWrap: 'wrap', alignItems: 'center' }}>
-          <input className="m-input" style={{ maxWidth: 320 }} placeholder="Search bank ref, deal no, counterparty…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <select className="m-select" style={{ width: 150 }} value={bank} onChange={(e) => setBank(e.target.value)}>
-            {['ALL', 'HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => <option key={b} value={b}>{b === 'ALL' ? 'All banks' : b}</option>)}
-          </select>
+      {/* #1 + #2 Unified sleek search & filter toolbar shown on ALL tabs */}
+      <div
+        className="card"
+        style={{
+          padding: '0.6rem 0.8rem',
+          marginBottom: '0.9rem',
+          display: 'flex',
+          gap: '0.65rem',
+          flexWrap: 'wrap',
+          alignItems: 'center',
+        }}
+      >
+        <div style={{ position: 'relative', flex: '1 1 260px', maxWidth: 380 }}>
+          <Search
+            size={15}
+            style={{ position: 'absolute', left: 10, top: '50%', transform: 'translateY(-50%)', color: 'var(--m-subtle)', pointerEvents: 'none' }}
+          />
+          <input
+            className="m-input"
+            style={{ width: '100%', paddingLeft: 32, paddingRight: q ? 30 : 12 }}
+            placeholder="Search bank ref, deal no, counterparty…"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+          />
+          {q && (
+            <button
+              type="button"
+              aria-label="Clear search"
+              onClick={() => setQ('')}
+              style={{
+                position: 'absolute',
+                right: 6,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                border: 'none',
+                background: 'none',
+                cursor: 'pointer',
+                color: 'var(--m-muted)',
+                padding: 2,
+                display: 'flex',
+              }}
+            >
+              <Close size={14} />
+            </button>
+          )}
+        </div>
+
+        <select className="m-select" style={{ width: 140 }} value={bank} onChange={(e) => setBank(e.target.value)} aria-label="Filter by bank">
+          <option value="ALL">All banks</option>
+          {availableBanks.map((b) => <option key={b} value={b}>{b}</option>)}
+        </select>
+
+        {subTab !== 'closed' && (
           <select
             className="m-select"
-            style={{ width: 200 }}
+            style={{ width: 190 }}
             value={statusParam}
             onChange={(e) => setSp(e.target.value ? { tab: subTab, status: e.target.value } : { tab: subTab })}
             aria-label="Filter by status"
@@ -151,8 +244,28 @@ export const PortfolioPage: React.FC<{
             <option value="INVOKED">Invoked</option>
             <option value="DATA_ISSUE">Data issue</option>
           </select>
-        </div>
-      )}
+        )}
+
+        {hasFilters && (
+          <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={clearAllFilters}>
+            <Close size={13} /> Clear
+          </button>
+        )}
+
+        <span
+          className="mono"
+          style={{
+            marginLeft: 'auto',
+            fontSize: 11.5,
+            color: 'var(--m-muted)',
+            background: 'var(--m-surface-muted)',
+            padding: '0.2rem 0.6rem',
+            borderRadius: 999,
+          }}
+        >
+          {rows.length} of {baseRows.length}
+        </span>
+      </div>
 
       <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
         <div className="m-table-wrap">
@@ -162,7 +275,7 @@ export const PortfolioPage: React.FC<{
                 <th>Status</th>
                 <th style={{ whiteSpace: 'nowrap' }}>{subTab === 'lcs' ? 'LC Number' : subTab === 'deals' ? 'Instrument Ref' : 'BG Number'}</th>
                 <th>Bank</th>
-                <th>{subTab === 'lcs' ? 'Supplier / Buyer' : subTab === 'received' ? 'Supplier / Applicant' : 'Beneficiary / Supplier'}</th>
+                <th>{subTab === 'lcs' ? 'Supplier / Buyer' : subTab === 'bgs_received' ? 'Supplier / Applicant' : 'Beneficiary / Supplier'}</th>
                 <th style={{ textAlign: 'right' }}>Amount</th>
                 <th>{subTab === 'lcs' ? 'Expiry / Due' : 'Valid until'}</th>
                 {subTab !== 'lcs' && <th>Claim until</th>}

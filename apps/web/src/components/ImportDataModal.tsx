@@ -97,15 +97,18 @@ function summarizePipelineStats(res: any): string {
 export const ImportDataModal: React.FC<{
   open: boolean;
   userEmail: string;
+  userRole?: string;
   onClose: () => void;
   onImported: () => void;
-}> = ({ open, userEmail, onClose, onImported }) => {
+}> = ({ open, userEmail, userRole, onClose, onImported }) => {
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // SAP S21 sync state
   const [s21Date, setS21Date] = useState(todayIso);
   const [s21Source, setS21Source] = useState<'excel' | 'odata'>('excel');
+  const [s21Enabled, setS21Enabled] = useState<boolean | null>(null);
+  const [banks, setBanks] = useState<string[]>(['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK']);
   const [showPrefixes, setShowPrefixes] = useState(false);
   const [lastRun, setLastRun] = useState<PipelineRunSummary | null>(null);
 
@@ -132,25 +135,53 @@ export const ImportDataModal: React.FC<{
   const [errorMsg, setErrorMsg] = useState('');
 
   const isBusy = busyAction !== null;
+  const canSync = !userRole || userRole === 'APPROVER';
 
-  // Reset alerts & load latest sync run + instrument options when opening
+  // Reset alerts & load latest sync run, S21 status, banks + instrument options when opening
   useEffect(() => {
     if (!open) return;
     setFeedback(null);
     setErrorMsg('');
 
-    apiFetch<{ rows?: PipelineRunSummary[] }>('/admin/runs', userEmail)
-      .then((d) => {
-        const rows = d.rows || [];
+    Promise.allSettled([
+      apiFetch<{ rows?: PipelineRunSummary[] }>('/admin/runs', userEmail),
+      apiFetch<{ rows?: InstrumentOption[] }>('/instruments', userEmail),
+      apiFetch<{ as_of?: string; s21_enabled?: boolean }>('/admin/s21-status', userEmail),
+      apiFetch<{ banks?: Array<{ short_code?: string }> }>('/limits', userEmail),
+    ]).then(([runsRes, instRes, s21Res, limRes]) => {
+      const errs: string[] = [];
+      if (runsRes.status === 'fulfilled') {
+        const rows = runsRes.value.rows || [];
         if (rows.length > 0) setLastRun(rows[0]);
-      })
-      .catch(() => {});
-
-    apiFetch<{ rows?: InstrumentOption[] }>('/instruments', userEmail)
-      .then((d) => {
-        setInstruments(d.rows || []);
-      })
-      .catch(() => {});
+      } else {
+        errs.push(`Sync history: ${runsRes.reason?.message || 'failed'}`);
+      }
+      if (instRes.status === 'fulfilled') {
+        setInstruments(instRes.value.rows || []);
+      } else {
+        errs.push(`Instruments: ${instRes.reason?.message || 'failed'}`);
+      }
+      if (s21Res.status === 'fulfilled') {
+        if (s21Res.value?.as_of) {
+          setS21Date(s21Res.value.as_of);
+          setStmtDate(s21Res.value.as_of);
+        }
+        setS21Enabled(Boolean(s21Res.value?.s21_enabled));
+        if (!s21Res.value?.s21_enabled) {
+          setS21Source('excel');
+        }
+      }
+      if (limRes.status === 'fulfilled') {
+        const codes = (limRes.value.banks || [])
+          .map((b) => String(b.short_code || '').toUpperCase())
+          .filter(Boolean);
+        if (codes.length > 0) {
+          setBanks(codes);
+          if (!codes.includes(stmtBank)) setStmtBank(codes[0]);
+        }
+      }
+      if (errs.length > 0) setErrorMsg(errs.join(' · '));
+    });
   }, [open, userEmail]);
 
   // Escape key closes modal when not busy
@@ -204,6 +235,11 @@ export const ImportDataModal: React.FC<{
       setManualFile(null);
       setErrorMsg(`File is ${formatFileSize(file.size)} — maximum allowed size is 20 MB.`);
       return;
+    }
+    if (uploadKind === 'sap' && !SAP_FILE_PREFIXES.some((p) => lowerName.startsWith(p))) {
+      setErrorMsg(
+        `Filename "${file.name}" does not start with an expected SAP prefix (${SAP_FILE_PREFIXES.join(', ')}). Pipeline sync may ignore it.`,
+      );
     }
     setManualFile(file);
   };
@@ -427,10 +463,11 @@ export const ImportDataModal: React.FC<{
                   type="button"
                   className={`import-mode-card ${s21Source === 'odata' ? 'active' : ''}`}
                   onClick={() => setS21Source('odata')}
-                  disabled={isBusy}
+                  disabled={isBusy || s21Enabled === false}
+                  title={s21Enabled === false ? 'OData Live is disabled in server configuration (S21_ENABLED=false).' : undefined}
                 >
                   <div className="import-mode-title">OData Live</div>
-                  <div className="import-mode-sub">Read-only GET</div>
+                  <div className="import-mode-sub">{s21Enabled === false ? 'Disabled (off)' : 'Read-only GET'}</div>
                 </button>
               </div>
             </div>
@@ -478,11 +515,17 @@ export const ImportDataModal: React.FC<{
               </div>
             )}
 
+            {!canSync && (
+              <div className="import-field-hint" style={{ marginTop: 0, color: 'var(--m-muted)' }}>
+                Only APPROVER can run SAP S21 sync.
+              </div>
+            )}
+
             <button
               type="button"
               className="m-btn m-btn-primary"
               style={{ marginTop: 'auto', width: '100%' }}
-              disabled={isBusy || !s21Date}
+              disabled={isBusy || !s21Date || !canSync}
               onClick={handleS21Sync}
             >
               <Renew size={15} className={busyAction === 'sync' ? 'import-spin' : ''} />
@@ -519,7 +562,7 @@ export const ImportDataModal: React.FC<{
               >
                 <option value="sap">SAP S21 Export (.xlsx / .csv)</option>
                 <option value="statement">Bank Statement (.xlsx / .csv)</option>
-                <option value="document">Evidence Document (.pdf / .png / .xlsx)</option>
+                <option value="document">Evidence Document (.pdf / .png / .jpg / .xlsx / .csv)</option>
               </select>
               <div className="import-field-hint">
                 {uploadKind === 'sap' && 'Saved to the S21 inbox — run Sync after uploading to refresh deals.'}
@@ -541,7 +584,7 @@ export const ImportDataModal: React.FC<{
                     disabled={isBusy}
                     onChange={(e) => setStmtBank(e.target.value)}
                   >
-                    {['HDFC', 'SBI', 'ICICI', 'AXIS', 'KOTAK'].map((b) => (
+                    {banks.map((b) => (
                       <option key={b}>{b}</option>
                     ))}
                   </select>

@@ -221,7 +221,7 @@ export class AdminController {
     this.auth.assertApprover(user.role, 'running the data pipeline');
     const asOf = body.as_of || (await this.data.getAsOfDate());
     const source = body.source === 'odata' ? 'odata' : 'excel';
-    const enginePath = path.resolve(process.cwd(), '../../services/engine');
+    const enginePath = path.join(getRepoRoot(), 'services', 'engine');
     const inboxDir = path.join(getDataDir(), 'inbox', 'sap');
     const { stdout } = await execFileAsync(
       'python',
@@ -229,7 +229,19 @@ export class AdminController {
       { env: { ...process.env, PYTHONPATH: enginePath }, timeout: 120000 },
     );
     await this.data.logEvent(user, 'PIPELINE_TRIGGERED', 'pipeline', asOf, null, { source });
-    return JSON.parse(stdout);
+    const lines = stdout.trim().split(/\r?\n/).filter(Boolean);
+    for (let i = lines.length - 1; i >= 0; i--) {
+      try {
+        return JSON.parse(lines[i]);
+      } catch {
+        // skip non-JSON log lines
+      }
+    }
+    try {
+      return JSON.parse(stdout);
+    } catch {
+      return { ok: true, as_of: asOf, source, raw: stdout.trim().slice(0, 500) };
+    }
   }
 
   @Post('simulator/generate')
