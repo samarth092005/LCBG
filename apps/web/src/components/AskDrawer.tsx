@@ -487,20 +487,8 @@ export const AskDrawer: React.FC<{
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: '0.5rem', borderBottom: '1px solid var(--m-border)' }}>
           <div>
             <h3 style={{ margin: 0, fontSize: 17, fontWeight: 600 }}>Ask TradeVault</h3>
-            <div style={{ display: 'flex', gap: '0.45rem', alignItems: 'center', marginTop: 3 }}>
-              <span
-                className="pill"
-                style={{
-                  background: status?.keyConfigured ? 'var(--m-emerald-soft)' : 'var(--m-surface-muted)',
-                  color: status?.keyConfigured ? '#047857' : 'var(--m-muted)',
-                  fontSize: 10.5,
-                }}
-              >
-                {status?.keyConfigured ? 'Online' : 'Demo mode'}
-              </span>
-              <span style={{ fontSize: 11, color: 'var(--m-subtle)' }}>
-                {activeRef ? 'Focused case assistant' : 'Read-only portfolio assistant'}
-              </span>
+            <div style={{ fontSize: 11, color: 'var(--m-subtle)', marginTop: 2 }}>
+              {activeRef ? 'Case assistant · Read-only' : 'Read-only assistant'}
             </div>
             {activeRef && (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem', marginTop: 6 }}>
@@ -599,35 +587,11 @@ export const AskDrawer: React.FC<{
                       gap: '0.5rem',
                     }}
                   >
-                    {/* Header metadata: routed specialist + citation verification + latency */}
-                    {(m.agent || m.provider || m.citationsVerified) && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
-                        {m.agent && <AgentBadge agent={m.agent} />}
-                        {m.citationsVerified && (m.citationsVerified.cited.length > 0 || m.citationsVerified.unverified.length > 0) && (
-                          <span
-                            className="pill"
-                            style={{
-                              fontSize: 10,
-                              background: m.citationsVerified.unverified.length === 0 ? 'var(--m-emerald-soft)' : 'rgba(245,158,11,0.16)',
-                              color: m.citationsVerified.unverified.length === 0 ? '#047857' : '#b45309',
-                            }}
-                          >
-                            {m.citationsVerified.unverified.length === 0
-                              ? `${m.citationsVerified.cited.length} refs verified`
-                              : `${m.citationsVerified.unverified.length} unverified ref`}
-                          </span>
-                        )}
-                        {m.blockedByGuard && (
-                          <span className="pill" style={{ fontSize: 10, background: 'var(--m-rose-soft)', color: 'var(--m-rose)' }}>
-                            Guard blocked
-                          </span>
-                        )}
-                        {m.provider && (
-                          <span style={{ fontSize: 10, color: 'var(--m-subtle)', marginLeft: 'auto' }}>
-                            {m.provider}
-                            {m.latencyMs != null ? ` · ${m.latencyMs}ms` : ''}
-                          </span>
-                        )}
+                    {m.blockedByGuard && (
+                      <div style={{ display: 'flex', gap: '0.35rem', alignItems: 'center' }}>
+                        <span className="pill" style={{ fontSize: 10, background: 'var(--m-rose-soft)', color: 'var(--m-rose)' }}>
+                          Guard blocked
+                        </span>
                       </div>
                     )}
 
@@ -641,29 +605,6 @@ export const AskDrawer: React.FC<{
                         </div>
                         {m.records.slice(0, 5).map((rec, ri) => (
                           <RecordCard key={`${m.id}-rec-${ri}`} rec={rec} user={user} />
-                        ))}
-                      </div>
-                    )}
-
-                    {/* Policy / RAG Sources (deduplicated) */}
-                    {m.sources && m.sources.length > 0 && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.3rem', alignItems: 'center' }}>
-                        <span style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>Sources:</span>
-                        {Array.from(new Set(m.sources.map((s) => s.source))).map((srcName, si) => (
-                          <span
-                            key={`${m.id}-src-${si}`}
-                            className="mono"
-                            style={{
-                              fontSize: 10,
-                              padding: '1px 6px',
-                              borderRadius: 6,
-                              background: 'var(--m-surface-muted)',
-                              border: '1px solid var(--m-border)',
-                              color: 'var(--m-muted)',
-                            }}
-                          >
-                            {srcName}
-                          </span>
                         ))}
                       </div>
                     )}

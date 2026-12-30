@@ -460,7 +460,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                           <button
                             type="button"
                             onClick={() => navigate(`/cases/${a.deal_no}`)}
-                            style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer', textDecoration: 'underline', textDecorationColor: 'var(--m-border)' }}
+                            style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
                           >
                             {a.title}
                           </button>
@@ -645,7 +645,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                           <button
                             type="button"
                             className="m-btn m-btn-ghost m-btn-sm"
-                            style={{ padding: 0, textAlign: 'left', color: 'var(--m-accent)' }}
+                            style={{ padding: 0, textAlign: 'left', color: 'inherit', fontWeight: 400 }}
                             onClick={() => navigate(`/cases/${p.instrument_id || p.deal_no}`)}
                           >
                             {p.summary}
@@ -656,10 +656,14 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                       <td><span className="pill" style={{ background: 'var(--m-surface-muted)' }}>{p.status}</span></td>
                       <td>
                         {p.status === 'PENDING' ? (
-                          <div style={{ display: 'flex', gap: '0.35rem' }}>
-                            <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={busy} onClick={() => handleApproval(p.id, 'approve')}>Approve</button>
-                            <button type="button" className="m-btn m-btn-ghost m-btn-sm" disabled={busy} onClick={() => handleApproval(p.id, 'reject')}>Return</button>
-                          </div>
+                          user.role === 'APPROVER' ? (
+                            <div style={{ display: 'flex', gap: '0.35rem' }}>
+                              <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={busy} onClick={() => handleApproval(p.id, 'approve')}>Approve</button>
+                              <button type="button" className="m-btn m-btn-ghost m-btn-sm" disabled={busy} onClick={() => handleApproval(p.id, 'reject')}>Return</button>
+                            </div>
+                          ) : (
+                            <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>Awaiting CFO</span>
+                          )
                         ) : (
                           <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>{p.reviewed_by || 'Reviewed'}</span>
                         )}

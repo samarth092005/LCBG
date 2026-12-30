@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowRight } from '@carbon/icons-react';
+import { ArrowRight, Close, Upload } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
+import { ImportDataModal } from '../components/ImportDataModal';
 import { formatDate, formatInrShort } from '../utils/format';
 
 const BREAK_LABELS: Record<string, string> = {
@@ -43,6 +44,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
   const [bankFilter, setBankFilter] = useState('');
   const [stateFilter, setStateFilter] = useState('');
   const [q, setQ] = useState('');
+  const [importOpen, setImportOpen] = useState(false);
 
   const load = () => {
     apiFetch('/recon/breaks', user.email).then((d) => { setRows(d.rows || []); if (d.asOf) setPeriod(String(d.asOf).slice(0, 7)); }).catch(() => {});
@@ -190,29 +192,95 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
         </div>
       )}
 
-      {sub === 'tieout' && (
-        <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
-          <div className="m-table-wrap">
-            <table className="m-table">
-              <thead><tr><th>Period</th><th>Bank</th><th>Instruments</th><th style={{ textAlign: 'right' }}>TRM Total</th><th style={{ textAlign: 'right' }}>FI Total</th><th style={{ textAlign: 'right' }}>Bank Total</th><th style={{ textAlign: 'right' }}>Diff</th><th>Status</th></tr></thead>
-              <tbody>
-                {tieouts.map((t, idx) => (
-                  <tr key={idx}>
-                    <td className="mono">{t.period}</td>
-                    <td style={{ fontWeight: 600 }}>{t.bank_short}</td>
-                    <td className="mono">{t.instrument_count}</td>
-                    <td className="num">{formatInrShort(t.trm_total_inr)}</td>
-                    <td className="num">{formatInrShort(t.fi_total_inr)}</td>
-                    <td className="num">{formatInrShort(t.bank_total_inr)}</td>
-                    <td className="num" style={{ color: Math.abs(t.diff_inr) > 1 ? 'var(--m-rose)' : 'inherit' }}>{formatInrShort(t.diff_inr)}</td>
-                    <td><span className="pill" style={{ background: t.status === 'RECONCILED' ? 'var(--m-emerald-soft)' : 'var(--m-rose-soft)', color: t.status === 'RECONCILED' ? '#047857' : 'var(--m-rose)' }}>{t.status}</span></td>
+      {sub === 'tieout' && (() => {
+        const totInst = tieouts.reduce((s, t) => s + Number(t.instrument_count || 0), 0);
+        const totTrm = tieouts.reduce((s, t) => s + Number(t.trm_total_inr || 0), 0);
+        const totFi = tieouts.reduce((s, t) => s + Number(t.fi_total_inr || 0), 0);
+        const totBank = tieouts.reduce((s, t) => s + Number(t.bank_total_inr || 0), 0);
+        const totTrmFi = totTrm - totFi;
+        const totTrmBank = totTrm - totBank;
+        return (
+          <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
+            <div className="m-table-wrap">
+              <table className="m-table">
+                <thead>
+                  <tr>
+                    <th>Bank</th>
+                    <th>Instruments</th>
+                    <th style={{ textAlign: 'right' }}>TRM Total</th>
+                    <th style={{ textAlign: 'right' }}>FI Total</th>
+                    <th style={{ textAlign: 'right' }}>Bank Total</th>
+                    <th style={{ textAlign: 'right' }}>TRM−FI</th>
+                    <th style={{ textAlign: 'right' }}>TRM−Bank</th>
+                    <th>Status</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {tieouts.map((t, idx) => {
+                    const trmFiDiff = Number(t.trm_total_inr || 0) - Number(t.fi_total_inr || 0);
+                    const trmBankDiff = Number(t.trm_total_inr || 0) - Number(t.bank_total_inr || 0);
+                    return (
+                      <tr
+                        key={idx}
+                        className="clickable"
+                        title={`View ${t.bank_short} differences`}
+                        onClick={() => {
+                          setBankFilter(String(t.bank_short || ''));
+                          setSub('breaks');
+                        }}
+                      >
+                        <td style={{ fontWeight: 600 }}>{t.bank_short}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="m-btn m-btn-ghost m-btn-sm mono"
+                            style={{ padding: '1px 6px', fontSize: 12 }}
+                            title={`Open ${t.bank_short} deals in LC & BG Register`}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              navigate(`/register?bank=${t.bank_short}`);
+                            }}
+                          >
+                            {t.instrument_count}
+                          </button>
+                        </td>
+                        <td className="num">{formatInrShort(t.trm_total_inr)}</td>
+                        <td className="num">{formatInrShort(t.fi_total_inr)}</td>
+                        <td className="num">{formatInrShort(t.bank_total_inr)}</td>
+                        <td className="num" style={{ color: Math.abs(trmFiDiff) > 1 ? '#b45309' : 'var(--m-muted)' }}>
+                          {Math.abs(trmFiDiff) <= 1 ? '—' : formatInrShort(trmFiDiff)}
+                        </td>
+                        <td className="num" style={{ color: Math.abs(trmBankDiff) > 1 ? 'var(--m-rose)' : 'inherit' }}>
+                          {Math.abs(trmBankDiff) <= 1 ? '—' : formatInrShort(trmBankDiff)}
+                        </td>
+                        <td><span className="pill" style={{ background: t.status === 'RECONCILED' ? 'var(--m-emerald-soft)' : 'var(--m-rose-soft)', color: t.status === 'RECONCILED' ? '#047857' : 'var(--m-rose)' }}>{t.status}</span></td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+                {tieouts.length > 0 && (
+                  <tfoot>
+                    <tr style={{ fontWeight: 700, borderTop: '2px solid var(--m-border)', background: 'var(--m-surface-muted)' }}>
+                      <td>Total</td>
+                      <td className="mono">{totInst}</td>
+                      <td className="num">{formatInrShort(totTrm)}</td>
+                      <td className="num">{formatInrShort(totFi)}</td>
+                      <td className="num">{formatInrShort(totBank)}</td>
+                      <td className="num" style={{ color: Math.abs(totTrmFi) > 1 ? '#b45309' : 'inherit' }}>
+                        {Math.abs(totTrmFi) <= 1 ? '—' : formatInrShort(totTrmFi)}
+                      </td>
+                      <td className="num" style={{ color: Math.abs(totTrmBank) > 1 ? 'var(--m-rose)' : 'inherit' }}>
+                        {Math.abs(totTrmBank) <= 1 ? '—' : formatInrShort(totTrmBank)}
+                      </td>
+                      <td />
+                    </tr>
+                  </tfoot>
+                )}
+              </table>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {sub === 'breaks' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
@@ -222,7 +290,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
               placeholder="Search check, deal, bank, or issue…"
               value={q}
               onChange={(e) => setQ(e.target.value)}
-              style={{ flex: 1, minWidth: 180 }}
+              style={{ flex: '1 1 220px', maxWidth: 320 }}
             />
             <select className="m-select" value={bankFilter} onChange={(e) => setBankFilter(e.target.value)} style={{ width: 'auto' }}>
               <option value="">All banks</option>
@@ -241,10 +309,10 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
             <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
               <div className="m-table-wrap">
                 <table className="m-table">
-                  <thead><tr><th>Check</th><th>Issue</th><th>Bank</th><th style={{ textAlign: 'right' }}>Diff</th><th>Status</th></tr></thead>
+                  <thead><tr><th>Issue</th><th>Bank</th><th style={{ textAlign: 'right' }}>Diff</th><th>Status</th></tr></thead>
                   <tbody>
                     {filteredRows.length === 0 ? (
-                      <tr><td colSpan={5} style={{ textAlign: 'center', color: 'var(--m-subtle)', padding: '1.5rem' }}>No differences match your filters.</td></tr>
+                      <tr><td colSpan={4} style={{ textAlign: 'center', color: 'var(--m-subtle)', padding: '1.5rem' }}>No differences match your filters.</td></tr>
                     ) : filteredRows.map((r) => (
                       <tr
                         key={r.id}
@@ -252,7 +320,6 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                         style={selectedId === r.id ? { background: 'var(--m-accent-soft)' } : undefined}
                         onClick={() => { setSelectedId(r.id); setAiDraft(null); setNote(''); }}
                       >
-                        <td className="mono">{r.check_id}</td>
                         <td style={{ fontWeight: 500 }}>
                           {labelBreak(r.break_type)}
                           {r.deal_no && <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)', fontWeight: 400 }}>{r.deal_no}</div>}
@@ -332,15 +399,16 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                               setNote(shortLine);
                             }}
                           >
-                            Use in note
+                            Copy to note
                           </button>
                           <button
                             type="button"
                             className="m-btn m-btn-ghost m-btn-sm"
                             style={{ padding: '2px 6px', fontSize: 11 }}
                             onClick={() => setAiDraft(null)}
+                            aria-label="Dismiss AI investigation"
                           >
-                            Dismiss
+                            <Close size={14} />
                           </button>
                         </div>
                       </div>
@@ -348,7 +416,23 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                     </div>
                   )}
                   <label className="m-label">Investigation note / acceptance reason</label>
-                  <textarea className="m-textarea" rows={3} placeholder="Short note or acceptance reason…" value={note} onChange={(e) => setNote(e.target.value)} />
+                  <textarea
+                    className="m-textarea"
+                    rows={2}
+                    placeholder="Short note or acceptance reason…"
+                    value={note}
+                    style={{ resize: 'none', overflowY: 'auto', minHeight: 56, maxHeight: 260, transition: 'height 0.12s ease' }}
+                    ref={(el) => {
+                      if (!el) return;
+                      el.style.height = 'auto';
+                      el.style.height = `${Math.min(el.scrollHeight, 260)}px`;
+                    }}
+                    onChange={(e) => {
+                      setNote(e.target.value);
+                      e.target.style.height = 'auto';
+                      e.target.style.height = `${Math.min(e.target.scrollHeight, 260)}px`;
+                    }}
+                  />
                   <div style={{ display: 'flex', gap: '0.5rem', marginTop: '0.85rem', flexWrap: 'wrap' }}>
                     <button
                       type="button"
@@ -382,7 +466,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                             return;
                           }
                           setAiDraft({ breakId: selected.id, text: r.note || '', sources: r.sources || [] });
-                          setStatusMsg({ kind: 'ok', text: 'AI investigation ready (draft only — click "Use in note" if needed).' });
+                          setStatusMsg({ kind: 'ok', text: 'AI investigation ready (draft only — click "Copy to note" if needed).' });
                         })
                         .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
                     >
@@ -433,7 +517,14 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
 
       {sub === 'statements' && (
         <div className="card">
-          <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>Uploaded Bank Statements</h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem', gap: 8, flexWrap: 'wrap' }}>
+            <h3 className="card-title" style={{ margin: 0 }}>Uploaded Bank Statements</h3>
+            {user.role !== 'VIEWER' && (
+              <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={() => setImportOpen(true)}>
+                <Upload size={14} /> Upload Statement
+              </button>
+            )}
+          </div>
           {statements.length === 0 ? (
             <p className="card-sub">No bank statements loaded yet.</p>
           ) : (
@@ -454,6 +545,16 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
           )}
         </div>
       )}
+
+      <ImportDataModal
+        open={importOpen}
+        userEmail={user.email}
+        onClose={() => setImportOpen(false)}
+        onImported={() => {
+          onToast('Bank statement uploaded.');
+          load();
+        }}
+      />
     </div>
   );
 };

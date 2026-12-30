@@ -138,7 +138,7 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
     const headroom = totals.reduce((s, l) => s + Number(l.headroom_inr || 0), 0);
     const utilPct = sanctioned > 0 ? Math.round((used / sanctioned) * 1000) / 10 : 0;
 
-    const tight = limits.filter((l) => l.limit_type !== 'TOTAL' && Number(l.utilisation_pct || 0) >= 90);
+    const tight = limits.filter((l) => l.limit_type !== 'TOTAL' && Number(l.sanctioned_inr || 0) > 0 && Number(l.utilisation_pct || 0) >= 90);
 
     const byBank: Record<string, any> = {};
     for (const l of limits) {
@@ -234,66 +234,55 @@ export const LimitsPage: React.FC<{ user: SessionUser; onNavigate: (p: string) =
       <div className="page-head">
         <div>
           <h1 className="page-h1">Bank Limits &amp; Charges</h1>
-          <p className="page-sub">Sanctioned NFB capacity, blocked margin FD, avoidable commission &amp; What-If simulator</p>
+          <p className="page-sub">Sanctioned limits, free headroom &amp; blocked margin FD</p>
         </div>
       </div>
 
-      {/* 1. Top 4 Executive KPI Cards */}
-      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(210px, 1fr))', gap: '0.85rem', marginBottom: '1.1rem' }}>
-        <div className="card">
-          <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Total NFB Sanctioned</div>
+      {/* 1. Top 4 Crisp Interactive KPI Cards */}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.85rem', marginBottom: '1.1rem' }}>
+        <div className="card" style={{ cursor: 'pointer', padding: '0.95rem 1.05rem' }} onClick={() => setSub('util')}>
+          <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Total Sanctioned</div>
           <div className="mono" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{formatInrShort(summary.sanctioned)}</div>
-          <div style={{ fontSize: 11.5, color: 'var(--m-muted)', marginTop: 2 }}>{summary.bankRows.length} banks · BG + LC sub-limits</div>
+          <div style={{ fontSize: 11.5, color: 'var(--m-subtle)', marginTop: 2 }}>{summary.bankRows.length} banks</div>
         </div>
-        <div className="card">
-          <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Used / Free Headroom</div>
-          <div className="mono" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{formatInrShort(summary.headroom)} <span style={{ fontSize: 12, fontWeight: 500, color: 'var(--m-muted)' }}>free</span></div>
-          <div style={{ fontSize: 11.5, color: 'var(--m-muted)', marginTop: 2 }}>{formatInrShort(summary.used)} used ({summary.utilPct}%)</div>
+        <div className="card" style={{ cursor: 'pointer', padding: '0.95rem 1.05rem' }} onClick={() => setSub('whatif')}>
+          <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Free Headroom</div>
+          <div className="mono" style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: summary.headroom <= 0 ? 'var(--m-rose, #dc2626)' : 'inherit' }}>
+            {formatInrShort(summary.headroom)}
+          </div>
+          <div style={{ fontSize: 11.5, color: 'var(--m-subtle)', marginTop: 2 }}>{summary.utilPct}% used</div>
         </div>
-        <div className="card">
+        <div
+          className="card"
+          style={{
+            cursor: summary.tight.length ? 'pointer' : 'default',
+            padding: '0.95rem 1.05rem',
+            borderColor: summary.tight.length ? 'rgba(220,38,38,0.35)' : undefined,
+          }}
+          onClick={() => summary.tight.length && setFreeBank(String(summary.tight[0].bank_short || '').toUpperCase())}
+        >
           <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Tight Buckets (≥90%)</div>
           <div className="mono" style={{ fontSize: 22, fontWeight: 700, marginTop: 4, color: summary.tight.length ? 'var(--m-rose, #dc2626)' : '#059669' }}>
             {summary.tight.length}
           </div>
-          <div style={{ fontSize: 11.5, color: 'var(--m-muted)', marginTop: 2 }}>
-            {summary.tight.length ? summary.tight.map((t) => `${t.bank_short} ${t.limit_type} (${t.utilisation_pct}%)`).join(' · ') : 'All buckets healthy'}
+          <div style={{ fontSize: 11.5, color: 'var(--m-subtle)', marginTop: 2 }}>
+            {summary.tight.length
+              ? Array.from(new Set(summary.tight.map((t) => String(t.bank_short)))).join(' · ')
+              : 'All healthy'}
           </div>
         </div>
-        <div className="card">
+        <div
+          className="card"
+          style={{ cursor: 'pointer', padding: '0.95rem 1.05rem' }}
+          onClick={() => onNavigate(summary.wastedComm > 0 ? '/register?tab=bgs_issued&status=OVERDUE_FOR_CLOSURE' : '/register?tab=bgs_issued')}
+        >
           <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Margin FD Held</div>
           <div className="mono" style={{ fontSize: 22, fontWeight: 700, marginTop: 4 }}>{formatInrShort(summary.marginFd)}</div>
-          <div style={{ fontSize: 11.5, color: summary.wastedComm > 0 ? '#d97706' : 'var(--m-muted)', marginTop: 2 }}>
-            {summary.wastedComm > 0 ? `${formatInrShort(summary.wastedComm)} avoidable comm. on overdue BGs` : `Charges paid: ${formatInrShort(summary.commPaid)}`}
+          <div style={{ fontSize: 11.5, color: summary.wastedComm > 0 ? '#d97706' : 'var(--m-subtle)', marginTop: 2 }}>
+            {summary.wastedComm > 0 ? `${formatInrShort(summary.wastedComm)} avoidable` : 'No avoidable comm.'}
           </div>
         </div>
       </div>
-
-      {/* 2. Action Callout for Tight Buckets */}
-      {summary.tight.length > 0 && (
-        <div
-          className="card"
-          style={{
-            marginBottom: '1rem',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: 12,
-            flexWrap: 'wrap',
-            borderColor: 'var(--m-rose, #dc2626)',
-            background: 'var(--m-rose-soft, rgba(220,38,38,0.06))',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, fontSize: 13 }}>
-            <WarningAlt size={18} color="#dc2626" />
-            <span>
-              <strong>{summary.tight.map((t) => `${t.bank_short} ${t.limit_type}`).join(', ')}</strong> {summary.tight.length === 1 ? 'is' : 'are'} above 90% utilisation. Closing overdue BGs frees limit and margin FD.
-            </span>
-          </div>
-          <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => onNavigate('/register?tab=bgs_issued&status=OVERDUE_FOR_CLOSURE')}>
-            Review overdue closures <ArrowRight size={14} />
-          </button>
-        </div>
-      )}
 
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: '0.75rem' }}>
         <div className="subtabs" style={{ marginBottom: 0 }}>
