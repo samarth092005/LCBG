@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { ArrowRight } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 import { BankBadge } from '../components/BankBadge';
@@ -9,30 +8,39 @@ import { formatDate, formatInrShort } from '../utils/format';
 export const OverviewPage: React.FC<{
   user: SessionUser;
   onNavigate: (path: string) => void;
-  onToast: (msg: string) => void;
-}> = ({ user, onNavigate, onToast }) => {
+  onToast?: (msg: string) => void;
+}> = ({ user, onNavigate }) => {
   const [data, setData] = useState<any>(null);
-  const [cfoFlow, setCfoFlow] = useState<any>(null);
   const [business, setBusiness] = useState('All');
-  const [decide, setDecide] = useState<any>(null);
-  const [decision, setDecision] = useState('RELEASE');
-  const [note, setNote] = useState('');
+  const [error, setError] = useState<string | null>(null);
 
-  const load = () => {
-    const q = business !== 'All' ? `?business=${business}` : '';
-    apiFetch(`/dashboard/summary${q}`, user.email).then(setData).catch(() => {});
-    apiFetch('/cfo/flow-summary', user.email).then(setCfoFlow).catch(() => {});
-  };
+  useEffect(() => {
+    setError(null);
+    const q = business !== 'All' ? `?business=${encodeURIComponent(business)}` : '';
+    apiFetch(`/dashboard/summary${q}`, user.email)
+      .then(setData)
+      .catch((e: unknown) => {
+        setError(e instanceof Error ? e.message : 'Failed to load overview data.');
+      });
+  }, [user.email, business]);
 
-  useEffect(() => { load(); }, [user.email, business]);
+  if (error && !data) {
+    return (
+      <div className="card" style={{ padding: '1.25rem', color: 'var(--m-rose)', background: 'var(--m-rose-soft)' }}>
+        Could not load overview: {error}
+      </div>
+    );
+  }
 
   if (!data) {
     return (
       <div>
         <div className="skel" style={{ height: 36, width: 240, marginBottom: 24 }} />
-        <div className="hero-grid">
-          <div className="skel" style={{ height: 150 }} />
-          <div className="skel" style={{ height: 150 }} />
+        <div className="kpi-sub-grid">
+          <div className="skel" style={{ height: 110 }} />
+          <div className="skel" style={{ height: 110 }} />
+          <div className="skel" style={{ height: 110 }} />
+          <div className="skel" style={{ height: 110 }} />
         </div>
       </div>
     );
@@ -43,7 +51,9 @@ export const OverviewPage: React.FC<{
   const maxStatus = Math.max(1, ...(data.statusMix || []).map((s: any) => s.count));
   const weeks: Array<{ w: string; bg: number; lc: number }> = data.expiryLadder || [];
   const maxWeek = Math.max(1, ...weeks.map((wk) => wk.bg + wk.lc));
-  const syncLabel = data.lastSyncAt ? new Date(data.lastSyncAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' }) : 'Not synced';
+  const syncLabel = data.lastSyncAt
+    ? new Date(data.lastSyncAt).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })
+    : 'Not synced';
 
   const hour = new Date().getHours();
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
@@ -53,81 +63,90 @@ export const OverviewPage: React.FC<{
       <div className="page-head">
         <div>
           <h1 className="page-h1">{greeting}, {user.name.split(' ')[0]}</h1>
-          <p className="page-sub">As of {formatDate(data.asOf)} · Synced {syncLabel}{user.companyCode ? ` · Company ${user.companyCode}` : ''}</p>
+          <p className="page-sub">
+            As of {formatDate(data.asOf)} · Synced {syncLabel}
+            {user.companyCode ? ` · Company ${user.companyCode}` : ''}
+          </p>
         </div>
         {(data.businesses || []).length > 0 && (
           <div className="subtabs" style={{ marginBottom: 0 }}>
             {['All', ...(data.businesses || [])].map((b: string) => (
-              <button key={b} type="button" className={`subtab ${business === b ? 'active' : ''}`} onClick={() => setBusiness(b)}>{b}</button>
+              <button
+                key={b}
+                type="button"
+                className={`subtab ${business === b ? 'active' : ''}`}
+                onClick={() => setBusiness(b)}
+              >
+                {b}
+              </button>
             ))}
           </div>
         )}
       </div>
 
-      {/* Block 1 & 2: Outstanding exposure + Money to free */}
-      <div className="hero-grid">
-        <div className="hero-card" onClick={() => onNavigate('/portfolio')}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="card-sub">Open exposure (SAP TRM)</span>
-            <span className="pill" style={{ background: 'var(--m-accent-soft)', color: 'var(--m-accent)' }}>
-              {t.openExposure.bgCount + t.openExposure.lcCount} live
-            </span>
-          </div>
-          <div className="hero-val">{formatInrShort(openTotal)}</div>
+      {error && (
+        <div className="m-error" style={{ marginBottom: '1rem' }}>
+          {error}
+        </div>
+      )}
+
+      {/* 4 Focused KPIs */}
+      <div className="kpi-sub-grid" style={{ marginBottom: '1.25rem' }}>
+        <div className="mini-kpi" style={{ cursor: 'pointer' }} onClick={() => onNavigate('/register')}>
+          <div className="card-sub">Open exposure</div>
+          <div className="mini-kpi-val">{formatInrShort(openTotal)}</div>
           <div className="card-sub">
-            {t.openExposure.bgCount} BGs ({formatInrShort(t.openExposure.bgValueInr)}) · {t.openExposure.lcCount} LCs ({formatInrShort(t.openExposure.lcValueInr)})
+            {t.openExposure.bgCount} BGs · {t.openExposure.lcCount} LCs
           </div>
         </div>
 
-        <div className="hero-card alert-accent" onClick={() => onNavigate('/portfolio?tab=bgs_issued')}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-            <span className="card-sub">Money to free (overdue)</span>
-            <button type="button" className="m-btn m-btn-danger m-btn-sm" onClick={(e) => { e.stopPropagation(); onNavigate('/alerts?group=overdue'); }}>
-              See overdue <ArrowRight size={13} />
-            </button>
+        <div
+          className="mini-kpi"
+          style={{ cursor: 'pointer' }}
+          onClick={() => onNavigate('/register?tab=bgs_issued&status=OVERDUE_FOR_CLOSURE')}
+        >
+          <div className="card-sub">Overdue to free</div>
+          <div className="mini-kpi-val" style={{ color: 'var(--m-rose)' }}>
+            {formatInrShort(t.overdueForClosure.valueInr)}
           </div>
-          <div className="hero-val" style={{ color: 'var(--m-rose)' }}>{formatInrShort(t.overdueForClosure.valueInr)}</div>
           <div className="card-sub">
-            {t.overdueForClosure.count} overdue deals · {formatInrShort(t.overdueForClosure.commissionWastedInr)} commission wasted
+            {t.overdueForClosure.count} overdue · {formatInrShort(t.overdueForClosure.commissionWastedInr)} wasted
           </div>
         </div>
-      </div>
 
-      {/* 4 compact secondary KPIs */}
-      <div className="kpi-sub-grid">
-        <div className="mini-kpi" onClick={() => onNavigate('/limits')}>
+        <div className="mini-kpi" style={{ cursor: 'pointer' }} onClick={() => onNavigate('/limits')}>
           <div className="card-sub">Overall limit used</div>
           <div className="mini-kpi-val">{t.limitUsed.overallPct}%</div>
-          <div className="card-sub">{t.limitUsed.topSubLimit?.bank} {t.limitUsed.topSubLimit?.type} at {t.limitUsed.topSubLimit?.pct}%</div>
+          <div className="card-sub">
+            {t.limitUsed.topSubLimit?.bank} {t.limitUsed.topSubLimit?.type} at {t.limitUsed.topSubLimit?.pct}%
+          </div>
         </div>
-        <div className="mini-kpi" onClick={() => onNavigate('/portfolio?tab=closure&view=closed')}>
-          <div className="card-sub">Money released YTD</div>
-          <div className="mini-kpi-val" style={{ color: 'var(--m-emerald)' }}>{formatInrShort(t.moneyReleasedYtd.limitInr)}</div>
-          <div className="card-sub">Margin {formatInrShort(t.moneyReleasedYtd.marginInr)}</div>
-        </div>
-        <div className="mini-kpi" onClick={() => onNavigate('/reconcile')}>
-          <div className="card-sub">Recon breaks</div>
+
+        <div className="mini-kpi" style={{ cursor: 'pointer' }} onClick={() => onNavigate('/reconcile')}>
+          <div className="card-sub">Open recon breaks</div>
           <div className="mini-kpi-val">{t.reconciliation.openBreaks} open</div>
-          <div className="card-sub">{formatInrShort(t.reconciliation.valueInr)} · oldest {t.reconciliation.oldestDays}d</div>
-        </div>
-        <div className="mini-kpi" onClick={() => onNavigate('/portfolio?status=PAYMENT_DUE')}>
-          <div className="card-sub">Payments due (30d)</div>
-          <div className="mini-kpi-val">{formatInrShort(t.paymentsDue30d.valueInr)}</div>
-          <div className="card-sub">{t.paymentsDue30d.count} usance LCs</div>
+          <div className="card-sub">
+            {formatInrShort(t.reconciliation.valueInr)} · oldest {t.reconciliation.oldestDays}d
+          </div>
         </div>
       </div>
 
+      {/* 2 Side-by-Side Charts */}
       <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
         <div className="card">
           <div className="card-head">
             <h3 className="card-title">Exposure vs limit by bank</h3>
             <span className="card-sub">Click bank → Limits</span>
           </div>
-          {data.exposureByBank.map((b: any) => {
+          {(data.exposureByBank || []).map((b: any) => {
             const bgPct = b.bgLimitInr ? Math.min(100, (b.bgUsedInr / b.bgLimitInr) * 100) : 0;
             const lcPct = b.lcLimitInr ? Math.min(100, (b.lcUsedInr / b.lcLimitInr) * 100) : 0;
             return (
-              <div key={b.bank} style={{ padding: '0.6rem 0', borderBottom: '1px solid var(--m-border)', cursor: 'pointer' }} onClick={() => onNavigate('/limits')}>
+              <div
+                key={b.bank}
+                style={{ padding: '0.6rem 0', borderBottom: '1px solid var(--m-border)', cursor: 'pointer' }}
+                onClick={() => onNavigate('/limits')}
+              >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                   <BankBadge code={b.bank} />
                   <span className="mono" style={{ fontSize: 11.5, color: bgPct >= 90 ? 'var(--m-rose)' : 'var(--m-muted)' }}>
@@ -156,7 +175,12 @@ export const OverviewPage: React.FC<{
             {weeks.map((wk) => {
               const tot = wk.bg + wk.lc;
               return (
-                <div key={wk.w} className="expiry-col" onClick={() => onNavigate('/register')} title={`${wk.w}: BG ₹${wk.bg} cr · LC ₹${wk.lc} cr`}>
+                <div
+                  key={wk.w}
+                  className="expiry-col"
+                  onClick={() => onNavigate('/register')}
+                  title={`${wk.w}: BG ₹${wk.bg} cr · LC ₹${wk.lc} cr`}
+                >
                   <div className="expiry-stack" style={{ height: `${tot > 0 ? Math.max(6, (tot / maxWeek) * 100) : 0}%` }}>
                     <div style={{ height: `${tot > 0 ? (wk.bg / tot) * 100 : 0}%`, background: 'var(--m-bg)' }} />
                     <div style={{ height: `${tot > 0 ? (wk.lc / tot) * 100 : 0}%`, background: 'var(--m-lc)' }} />
@@ -169,78 +193,41 @@ export const OverviewPage: React.FC<{
         </div>
       </div>
 
-      <div className="grid-2-wide">
-        <div className="card">
-          <div className="card-head"><h3 className="card-title">Status mix</h3><span className="card-sub">Click to filter</span></div>
+      {/* Full-Width Status Mix Chart */}
+      <div className="card">
+        <div className="card-head">
+          <h3 className="card-title">Status mix</h3>
+          <span className="card-sub">Click a status to filter the register</span>
+        </div>
+        <div style={{ display: 'grid', gap: '0.15rem' }}>
           {(data.statusMix || []).map((s: any) => (
-            <div key={s.status} style={{ display: 'grid', gridTemplateColumns: '132px 1fr 34px', alignItems: 'center', gap: 10, padding: '0.42rem 0', cursor: 'pointer' }} onClick={() => onNavigate(`/portfolio?status=${s.status}`)}>
+            <div
+              key={s.status}
+              style={{
+                display: 'grid',
+                gridTemplateColumns: '148px 1fr 42px',
+                alignItems: 'center',
+                gap: 12,
+                padding: '0.42rem 0',
+                cursor: 'pointer',
+              }}
+              onClick={() => onNavigate(`/register?status=${s.status}`)}
+            >
               <StatusPill status={s.status} />
               <div className="bar-track" style={{ marginTop: 0 }}>
-                <div className="bar-fill" style={{ width: `${(s.count / maxStatus) * 100}%`, background: s.status === 'OVERDUE_FOR_CLOSURE' ? 'var(--m-rose)' : 'var(--m-accent)' }} />
+                <div
+                  className="bar-fill"
+                  style={{
+                    width: `${(s.count / maxStatus) * 100}%`,
+                    background: s.status === 'OVERDUE_FOR_CLOSURE' ? 'var(--m-rose)' : 'var(--m-accent)',
+                  }}
+                />
               </div>
-              <span className="mono num" style={{ fontSize: 12 }}>{s.count}</span>
+              <span className="mono num" style={{ fontSize: 12, textAlign: 'right' }}>{s.count}</span>
             </div>
           ))}
         </div>
-
-        <div className="card">
-          <div className="card-head">
-            <h3 className="card-title">Priority actions</h3>
-            <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => onNavigate('/alerts')}>View all</button>
-          </div>
-          <div className="m-table-wrap">
-            <table className="m-table">
-              <thead><tr><th>Alert</th><th>Due</th><th /></tr></thead>
-              <tbody>
-                {data.todaysActions.slice(0, 6).map((a: any) => (
-                  <tr key={a.id}>
-                    <td>
-                      <div style={{ fontWeight: 500, fontSize: 12.5 }}>{a.title}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>{a.recommended_action}</div>
-                    </td>
-                    <td className="mono" style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>{formatDate(a.due_date)}</td>
-                    <td style={{ textAlign: 'right' }}>
-                      <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => setDecide(a)}>Decide</button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
       </div>
-
-      {decide && (
-        <div className="modal-center" onClick={() => setDecide(null)}>
-          <div className="modal-box" onClick={(e) => e.stopPropagation()}>
-            <h3 style={{ margin: '0 0 0.35rem 0' }}>{decide.title}</h3>
-            <p style={{ fontSize: 13, color: 'var(--m-muted)', marginBottom: '1rem' }}>{decide.recommended_action}</p>
-            <label className="m-label">Decision</label>
-            <select className="m-select" style={{ marginBottom: '0.75rem' }} value={decision} onChange={(e) => setDecision(e.target.value)}>
-              <option value="RELEASE">Release / Cancel</option>
-              <option value="EXTEND">Extend validity</option>
-              <option value="PAY">Pay / Settle</option>
-              <option value="HOLD">Hold / Escalate</option>
-            </select>
-            <label className="m-label">Decision note</label>
-            <textarea className="m-textarea" rows={3} value={note} onChange={(e) => setNote(e.target.value)} placeholder="Record decision rationale…" />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '1rem' }}>
-              <button type="button" className="m-btn m-btn-ghost" onClick={() => setDecide(null)}>Cancel</button>
-              <button
-                type="button"
-                className="m-btn m-btn-primary"
-                onClick={() => {
-                  apiFetch(`/alerts/${decide.id}/decision`, user.email, { method: 'POST', body: JSON.stringify({ decision, note: note || `Decision: ${decision}` }) })
-                    .then(() => { setDecide(null); setNote(''); onToast(`Decision (${decision}) recorded & logged.`); load(); })
-                    .catch((e) => onToast(`Failed: ${e.message}`));
-                }}
-              >
-                Save decision
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };
