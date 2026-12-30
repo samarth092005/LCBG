@@ -443,7 +443,7 @@ export const InstrumentDetailPage: React.FC<{
               : latestCancelUpload;
             return (
               <div className="card">
-                <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>UC1 Closure Sign-Off (Maker ≠ Approver)</h4>
+                <h4 className="card-title" style={{ marginBottom: '0.45rem' }}>Release &amp; Closure Sign-Off</h4>
                 <div style={{ fontSize: 12.5, color: 'var(--m-muted)', marginBottom: '0.6rem', lineHeight: 1.55 }}>
                   1. Proof:{' '}
                   {hasCancelAdvice
@@ -569,7 +569,7 @@ export const InstrumentDetailPage: React.FC<{
                 )}
 
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-                  {!hasCancelAdvice && !latestCancelUpload && user.role !== 'VIEWER' && (
+                  {!hasCancelAdvice && !latestCancelUpload && user.role === 'MAKER' && (
                     <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType('CANCELLATION_ADVICE')}>
                       Upload Cancellation Advice
                     </button>
@@ -602,7 +602,7 @@ export const InstrumentDetailPage: React.FC<{
                       Waiting for MAKER to click &ldquo;Record Cancellation Event&rdquo; (so you can confirm it).
                     </span>
                   )}
-                  {user.role !== 'VIEWER' && !ownerBy && (
+                  {user.role === 'MAKER' && !ownerBy && (
                     <button
                       type="button"
                       className="m-btn m-btn-soft m-btn-sm"
