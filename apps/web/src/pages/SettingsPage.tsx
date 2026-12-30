@@ -3,7 +3,7 @@ import { Locked, Renew, Security, UserAvatar } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
 
-type SettingsTab = 'workspace' | 'sources' | 'audit';
+type SettingsTab = 'workspace' | 'sources';
 
 const ROLE_SUMMARY: Record<string, string> = {
   MAKER: 'Daily operations: creates LC/BG requests, uploads bank advices & statements, drafts chase letters, confirms completion, and records cancellation events.',
@@ -31,8 +31,6 @@ export const SettingsPage: React.FC<{
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [savingKey, setSavingKey] = useState<string | null>(null);
   const [s21, setS21] = useState<any>(null);
-  const [ready, setReady] = useState<any>(null);
-  const [auditRows, setAuditRows] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -43,12 +41,10 @@ export const SettingsPage: React.FC<{
     setError(null);
     const errors: string[] = [];
 
-    const [usersRes, settingsRes, s21Res, readyRes, auditRes] = await Promise.allSettled([
+    const [usersRes, settingsRes, s21Res] = await Promise.allSettled([
       apiFetch('/admin/users', user.email),
       apiFetch('/admin/settings', user.email),
       apiFetch('/admin/s21-status', user.email),
-      apiFetch('/ready', user.email),
-      apiFetch('/admin/audit-log?limit=50', user.email),
     ]);
 
     if (usersRes.status === 'fulfilled') setUsers(usersRes.value.rows || []);
@@ -72,12 +68,6 @@ export const SettingsPage: React.FC<{
       setS21({ _error: s21Res.reason?.message || 'unreachable' });
       errors.push(`S21 status: ${s21Res.reason?.message || 'failed'}`);
     }
-
-    if (readyRes.status === 'fulfilled') setReady(readyRes.value);
-    else setReady({ status: 'unreachable' });
-
-    if (auditRes.status === 'fulfilled') setAuditRows(auditRes.value.rows || []);
-    else errors.push(`Audit log: ${auditRes.reason?.message || 'failed'}`);
 
     if (errors.length > 0) setError(errors.join(' · '));
     setLoading(false);
@@ -132,7 +122,7 @@ export const SettingsPage: React.FC<{
       <div className="page-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
         <div>
           <h1 className="page-h1">Settings</h1>
-          <p className="page-sub">Workspace roles, system rules, SAP S21 read-only status &amp; audit trail</p>
+          <p className="page-sub">Workspace roles, system rules &amp; SAP S21 read-only status</p>
         </div>
         <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => void loadAll()} disabled={loading}>
           <Renew size={14} /> {loading ? 'Refreshing…' : 'Refresh'}
@@ -160,9 +150,6 @@ export const SettingsPage: React.FC<{
         </button>
         <button type="button" className={`subtab ${tab === 'sources' ? 'active' : ''}`} onClick={() => setTab('sources')}>
           Data Sources
-        </button>
-        <button type="button" className={`subtab ${tab === 'audit' ? 'active' : ''}`} onClick={() => setTab('audit')}>
-          Audit Log ({auditRows.length})
         </button>
       </div>
 
@@ -217,7 +204,7 @@ export const SettingsPage: React.FC<{
             <h3 className="card-title">System Settings</h3>
             <p className="card-sub" style={{ marginBottom: 12 }}>
               {isApprover
-                ? 'Approver can update allow-listed thresholds. Every change is logged to the audit trail.'
+                ? 'Approver can update allow-listed thresholds. Every change is logged.'
                 : 'Read-only view. Only APPROVER can change system settings.'}
             </p>
             <div style={{ display: 'grid', gap: 8 }}>
@@ -283,112 +270,55 @@ export const SettingsPage: React.FC<{
       )}
 
       {tab === 'sources' && (
-        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1rem' }}>
-          <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <h3 className="card-title" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
-                <Security size={16} /> SAP S/4HANA (S21)
-              </h3>
-              <span
-                className="pill"
-                style={{
-                  background: s21BadgeBg,
-                  color: s21BadgeColor,
-                  fontSize: 11.5,
-                  padding: '2px 10px',
-                  borderRadius: 999,
-                }}
-              >
-                {s21BadgeText}
-              </span>
-            </div>
-            {s21 && !s21._error && (
-              <div style={{ display: 'grid', gap: 6, fontSize: 12.5, marginBottom: 12 }}>
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                  <span style={{ color: 'var(--m-muted)' }}>Source Mode</span>
-                  <strong className="mono">{s21.source_mode}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                  <span style={{ color: 'var(--m-muted)' }}>Database</span>
-                  <strong className="mono">{s21.db_connected ? 'PostgreSQL (live)' : 'Snapshot mode'}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                  <span style={{ color: 'var(--m-muted)' }}>SAP Client</span>
-                  <strong className="mono">{s21.s21_client}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                  <span style={{ color: 'var(--m-muted)' }}>As-of Date</span>
-                  <strong className="mono">{s21.as_of || '—'}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                  <span style={{ color: 'var(--m-muted)' }}>Last Successful Sync</span>
-                  <strong className="mono">{s21.last_sync_at ? String(s21.last_sync_at).slice(0, 19).replace('T', ' ') : 'Never'}</strong>
-                </div>
-                <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                  <span style={{ color: 'var(--m-muted)' }}>Read-only Ack</span>
-                  <strong className="mono">{s21.s21_read_only_ack ? 'true' : 'false'}</strong>
-                </div>
-              </div>
-            )}
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--m-muted)' }}>
-              <Locked size={14} /> Strictly read-only (HTTP GET only). TradeVault never writes to SAP S21 or sends bank messages.
-            </div>
+        <div className="card" style={{ maxWidth: 620 }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+            <h3 className="card-title" style={{ margin: 0, display: 'flex', alignItems: 'center', gap: 6 }}>
+              <Security size={16} /> SAP S/4HANA (S21)
+            </h3>
+            <span
+              className="pill"
+              style={{
+                background: s21BadgeBg,
+                color: s21BadgeColor,
+                fontSize: 11.5,
+                padding: '2px 10px',
+                borderRadius: 999,
+              }}
+            >
+              {s21BadgeText}
+            </span>
           </div>
-
-          <div className="card">
-            <h3 className="card-title" style={{ marginBottom: 10 }}>Rule Engine &amp; Runtime</h3>
-            <div style={{ display: 'grid', gap: 6, fontSize: 12.5 }}>
+          {s21 && !s21._error && (
+            <div style={{ display: 'grid', gap: 6, fontSize: 12.5, marginBottom: 12 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                <span style={{ color: 'var(--m-muted)' }}>API Status</span>
-                <strong className="mono">{ready?.status || 'Checking…'}</strong>
+                <span style={{ color: 'var(--m-muted)' }}>Source Mode</span>
+                <strong className="mono">{s21.source_mode}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                <span style={{ color: 'var(--m-muted)' }}>Engine Mode</span>
-                <strong className="mono">{ready?.engine?.mode || '—'}</strong>
+                <span style={{ color: 'var(--m-muted)' }}>Database</span>
+                <strong className="mono">{s21.db_connected ? 'PostgreSQL (live)' : 'Snapshot mode'}</strong>
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
-                <span style={{ color: 'var(--m-muted)' }}>Engine Health</span>
-                <strong className="mono">{ready?.engine ? (ready.engine.ok ? 'OK' : 'DOWN') : '—'}</strong>
+                <span style={{ color: 'var(--m-muted)' }}>SAP Client</span>
+                <strong className="mono">{s21.s21_client}</strong>
               </div>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {tab === 'audit' && (
-        <div className="card">
-          <h3 className="card-title">Recent Audit Log</h3>
-          <p className="card-sub" style={{ marginBottom: 12 }}>Last {auditRows.length} workspace events (latest first).</p>
-          {auditRows.length === 0 ? (
-            <div style={{ fontSize: 12.5, color: 'var(--m-muted)' }}>No audit events recorded yet.</div>
-          ) : (
-            <div style={{ overflowX: 'auto' }}>
-              <table className="m-table">
-                <thead>
-                  <tr>
-                    <th>Time</th>
-                    <th>Event</th>
-                    <th>Entity</th>
-                    <th>Actor</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {auditRows.map((row, idx) => (
-                    <tr key={row.id || idx}>
-                      <td className="mono" style={{ fontSize: 11.5, whiteSpace: 'nowrap' }}>
-                        {String(row.occurred_at || '').slice(0, 19).replace('T', ' ') || '—'}
-                      </td>
-                      <td className="mono" style={{ fontSize: 11.5 }}>{row.event_type || '—'}</td>
-                      <td className="mono" style={{ fontSize: 11.5 }}>
-                        {row.entity_type || ''}{row.entity_id ? `:${row.entity_id}` : ''}
-                      </td>
-                      <td style={{ fontSize: 12 }}>{row.actor_email || row.actor_id || '—'}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
+                <span style={{ color: 'var(--m-muted)' }}>As-of Date</span>
+                <strong className="mono">{s21.as_of || '—'}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
+                <span style={{ color: 'var(--m-muted)' }}>Last Successful Sync</span>
+                <strong className="mono">{s21.last_sync_at ? String(s21.last_sync_at).slice(0, 19).replace('T', ' ') : 'Never'}</strong>
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 5, borderBottom: '1px solid var(--m-border)' }}>
+                <span style={{ color: 'var(--m-muted)' }}>Read-only Ack</span>
+                <strong className="mono">{s21.s21_read_only_ack ? 'true' : 'false'}</strong>
+              </div>
             </div>
           )}
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: 'var(--m-muted)' }}>
+            <Locked size={14} /> Strictly read-only (HTTP GET only). TradeVault never writes to SAP S21 or sends bank messages.
+          </div>
         </div>
       )}
     </div>
