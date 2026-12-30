@@ -8,7 +8,12 @@ __pycache__/
 .pytest_cache/
 .venv/
 venv/
-data/
+data/*
+!data/inbox/
+data/inbox/*
+!data/inbox/sap/
+data/inbox/sap/*
+!data/inbox/sap/engine_snapshot.json
 coverage/
 *.log
 .DS_Store
