@@ -11,6 +11,7 @@ const EVENT_LABELS: Record<string, string> = {
   CHARGES: 'Charges Debit',
   PAYMENT: 'Payment',
   CANCELLATION: 'Cancellation',
+  MARGIN_RELEASE: 'Margin FD Release',
 };
 
 export const CaseActionsPanel: React.FC<{
@@ -30,7 +31,7 @@ export const CaseActionsPanel: React.FC<{
   const [msg, setMsg] = useState('');
 
   // Smart default event type based on case status
-  const defaultEventType: 'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION' =
+  const defaultEventType: string =
     inst.status === 'OVERDUE_FOR_CLOSURE' || inst.status === 'IN_CLAIM_PERIOD' || inst.status === 'READY_TO_CLOSE'
       ? 'CANCELLATION'
       : inst.status === 'PAYMENT_DUE'
@@ -38,7 +39,7 @@ export const CaseActionsPanel: React.FC<{
         : tpl.bankEvents[0] || 'ISSUED';
 
   // Record Bank Event — defaults to app's as_of date and selects real uploaded document ID
-  const [evType, setEvType] = useState<'ISSUED' | 'AMENDED' | 'CHARGES' | 'PAYMENT' | 'CANCELLATION'>(defaultEventType);
+  const [evType, setEvType] = useState<string>(defaultEventType);
   const [evDocId, setEvDocId] = useState('');
   const [evDate, setEvDate] = useState(asOf || new Date().toISOString().slice(0, 10));
   const [evNote, setEvNote] = useState('');
@@ -74,7 +75,9 @@ export const CaseActionsPanel: React.FC<{
       onToast(`Bank event (${evType}) recorded & logged.`);
       onReload();
     } catch (e: unknown) {
-      setMsg(e instanceof Error ? e.message : 'Failed to record bank event');
+      const errText = e instanceof Error ? e.message : 'Failed to record bank event';
+      setMsg(errText);
+      onToast(errText);
     } finally {
       setBusy(false);
     }
@@ -224,8 +227,8 @@ export const CaseActionsPanel: React.FC<{
             <h4 className="card-title" style={{ margin: 0 }}>Record Bank Event</h4>
             <p className="card-sub" style={{ margin: 0 }}>Links a real uploaded proof document and appends to history.</p>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-              <select className="m-select" value={evType} onChange={(e) => setEvType(e.target.value as any)}>
-                {tpl.bankEvents.map((ev) => (
+              <select className="m-select" value={evType} onChange={(e) => setEvType(e.target.value)}>
+                {Array.from(new Set([...tpl.bankEvents, 'MARGIN_RELEASE'])).map((ev) => (
                   <option key={ev} value={ev}>{EVENT_LABELS[ev] || ev}</option>
                 ))}
               </select>
@@ -257,6 +260,11 @@ export const CaseActionsPanel: React.FC<{
             <button type="button" className="m-btn m-btn-primary m-btn-sm" style={{ alignSelf: 'flex-start' }} disabled={busy || !evDocId.trim()} onClick={runBankEvent}>
               <Checkmark size={13} /> Save Bank Event
             </button>
+            {msg && (
+              <div style={{ fontSize: 12, padding: '0.45rem 0.65rem', borderRadius: 8, background: 'var(--m-rose-soft)', color: 'var(--m-rose)' }}>
+                {msg}
+              </div>
+            )}
           </div>
 
           <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.6rem' }}>

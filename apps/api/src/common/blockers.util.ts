@@ -22,6 +22,8 @@ export const APPROVAL_GATES = new Set([
   'AMENDMENT',
   'WAIVER',
   'INVOCATION',
+  'LC_CLOSURE',
+  'BG_CLOSURE',
   'CLOSURE_NO_ORIGINAL',
 ]);
 
@@ -233,7 +235,10 @@ export function normalizeGateName(raw: string | undefined): string {
   if (up.includes('AMEND') || up.includes('EXTEN') || up.includes('INCREAS')) return 'AMENDMENT';
   if (up.includes('WAIV') || up.includes('DISCREP')) return 'WAIVER';
   if (up.includes('INVOC')) return 'INVOCATION';
-  if (up.includes('CLOSURE') || up.includes('INDEMN') || up.includes('NO_ORIGINAL')) return 'CLOSURE_NO_ORIGINAL';
+  if (up.includes('LC_CLOS') || up.includes('LC CLOS')) return 'LC_CLOSURE';
+  if (up.includes('BG_CLOS') || up.includes('BG CLOS')) return 'BG_CLOSURE';
+  if (up.includes('INDEMN') || up.includes('NO_ORIGINAL') || up.includes('CLOSURE_NO_ORIGINAL')) return 'CLOSURE_NO_ORIGINAL';
+  if (up.includes('CLOSURE')) return 'BG_CLOSURE';
   return 'CREATION';
 }
 
@@ -265,14 +270,25 @@ export function syncAutoClosureChecks(
 
   for (const cc of checks) {
     const code = String(cc.item_code || '').toUpperCase();
+    const labelUp = String(cc.item_label || '').toUpperCase();
     if (code === 'BG_1' && ownerConfirmed) cc.done = true;
     else if (code === 'BG_2' && docs.has('RELEASE_LETTER')) cc.done = true;
     else if (code === 'BG_3') cc.done = docs.has('CANCELLATION_ADVICE');
     else if (code === 'BG_4') cc.done = claimExpired || status === 'CLOSED';
     else if (code === 'BG_8') cc.done = status === 'CLOSED';
-    else if (code === 'LC_1') cc.done = status === 'PAID' || status === 'CLOSED' || docs.has('PAYMENT_ADVICE');
-    else if (code === 'LC_4') cc.done = docs.has('BILL_OF_ENTRY');
-    else if (code === 'LC_5') cc.done = status === 'CLOSED';
+    else if (code === 'LC_1' && labelUp.includes('NO DOCUMENTS')) {
+      cc.done = status === 'CLOSED' || status === 'PAID';
+    } else if (code === 'LC_2' || labelUp.includes('ALL PAYMENTS MADE')) {
+      cc.done = status === 'PAID' || status === 'CLOSED' || docs.has('PAYMENT_ADVICE');
+    } else if (code === 'LC_3' || labelUp.includes('UNUSED BALANCE')) {
+      cc.done = status === 'CLOSED' || status === 'PAID';
+    } else if (code === 'LC_4' || labelUp.includes('MARGIN RELEASE')) {
+      cc.done = status === 'CLOSED' || docs.has('FD_RELEASE_ADVICE');
+    } else if (code === 'LC_5' || labelUp.includes('BILL OF ENTRY')) {
+      cc.done = docs.has('BILL_OF_ENTRY');
+    } else if (code === 'LC_6' || labelUp.includes('TRM')) {
+      cc.done = status === 'CLOSED';
+    }
   }
 
   const doneCount = checks.filter((c) => c.done).length;

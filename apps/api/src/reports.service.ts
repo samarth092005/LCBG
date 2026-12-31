@@ -557,12 +557,31 @@ export class ReportsService {
           ['deal_no', 'bank_ref_no', 'bank_short', 'counterparty_name', 'currency', 'amount', 'amount_inr', 'end_date', 'status'],
           allInst.filter((i) => i.kind === 'EXPORT_LC'),
         );
-      case 'RP-05':
+      case 'RP-05': {
+        // UI-04: Schedule III split — Ind AS 37 (contingent BGs), Ind AS 109 (financial guarantees), LC commitments + Ind AS 7 restricted FD + CARO 2020
+        const rp05Rows = allInst
+          .filter((i) => i.direction === 'ISSUED' && i.status !== 'CLOSED')
+          .map((i) => {
+            const k = String(i.kind || '').toUpperCase();
+            const bgType = String(i.bg_type || '').toUpperCase();
+            const indAsClass = k.includes('LC') && k !== 'SBLC'
+              ? 'LC_COMMITMENT'
+              : bgType.includes('FINAN')
+                ? 'IND_AS_109_FINANCIAL_GUARANTEE'
+                : 'IND_AS_37_CONTINGENT_LIABILITY';
+            return {
+              ...i,
+              ind_as_classification: indAsClass,
+              ind_as_7_restricted_fd_inr: Number(i.required_margin_inr || 0),
+              caro_2020_flag: bgType.includes('FINAN') ? 'REVIEW_FOR_CARO_2020' : 'OPERATING_GUARANTEE',
+            };
+          });
         return this.pack(
           meta,
-          ['deal_no', 'kind', 'bank_short', 'counterparty_name', 'amount_inr', 'required_margin_inr', 'status'],
-          allInst.filter((i) => i.direction === 'ISSUED' && i.status !== 'CLOSED'),
+          ['deal_no', 'kind', 'ind_as_classification', 'bank_short', 'counterparty_name', 'amount_inr', 'ind_as_7_restricted_fd_inr', 'caro_2020_flag', 'status'],
+          rp05Rows,
         );
+      }
       case 'RP-06':
         return this.pack(
           meta,

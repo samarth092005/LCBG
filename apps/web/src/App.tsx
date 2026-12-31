@@ -13,6 +13,7 @@ import {
   Settings,
 } from '@carbon/icons-react';
 import { apiFetch } from './api/client';
+import { formatRole } from './utils/format';
 import { AskDrawer } from './components/AskDrawer';
 import { AuthView, SessionUser } from './components/AuthView';
 import { CommandPalette } from './components/CommandPalette';
@@ -150,7 +151,7 @@ export default function App() {
     <div className="app-shell">
       <aside className="sidebar">
         <div className="sidebar-brand" onClick={() => navigate('/')}>
-          <span className="auth-brand-dot">TV</span>
+          <span className="auth-brand-dot">TD</span>
           <div>
             <div style={{ fontSize: 13.5, fontWeight: 600, letterSpacing: '-0.01em' }}>TradeDesk</div>
             <div className="mono" style={{ fontSize: 10, color: 'var(--m-subtle)' }}>SAP TRM · CO {user.companyCode || '1000'}</div>
@@ -171,7 +172,7 @@ export default function App() {
           <div className="avatar">{initials}</div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 12.5, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{user.name}</div>
-            <div className="mono" style={{ fontSize: 10, color: 'var(--m-subtle)' }}>{user.role}</div>
+            <div className="mono" style={{ fontSize: 10, color: 'var(--m-subtle)' }}>{formatRole(user.role)}</div>
           </div>
           <button type="button" className="m-btn m-btn-ghost m-btn-sm" style={{ padding: '0.3rem' }} title="Sign out" onClick={handleLogout}>
             <Logout size={15} />

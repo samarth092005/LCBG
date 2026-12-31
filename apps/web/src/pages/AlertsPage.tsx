@@ -61,6 +61,10 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
   const [exceptions, setExceptions] = useState<any[]>([]);
   const [bankRates, setBankRates] = useState<Record<string, number>>({});
   const [showManualForm, setShowManualForm] = useState(false);
+  const [propDealNo, setPropDealNo] = useState('');
+  const [approvalError, setApprovalError] = useState('');
+  const [returnTarget, setReturnTarget] = useState<{ id: string; summary: string } | null>(null);
+  const [returnNote, setReturnNote] = useState('');
 
   // Alert filters
   const [group, setGroup] = useState<'all' | 'overdue' | 'week' | 'decisions' | 'data'>('all');
@@ -248,11 +252,19 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
     if (!propSummary.trim()) return;
     setBusy(true);
     try {
+      const dealRef = propDealNo.trim() || undefined;
       await apiFetch('/agents/proposals', user.email, {
         method: 'POST',
-        body: JSON.stringify({ agent: propGate, summary: propSummary.trim(), confidence: 1.0 }),
+        body: JSON.stringify({
+          agent: propGate,
+          gate: propGate,
+          deal_no: dealRef,
+          summary: dealRef && !propSummary.includes(dealRef) ? `${dealRef}: ${propSummary.trim()}` : propSummary.trim(),
+          confidence: 1.0,
+        }),
       });
       setPropSummary('');
+      setPropDealNo('');
       onToast('Approval proposal submitted.');
       load();
     } catch (e: unknown) {
@@ -262,17 +274,25 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
     }
   };
 
-  const handleApproval = async (id: string, action: 'approve' | 'reject') => {
+  const handleApproval = async (id: string, action: 'approve' | 'reject', customNote?: string) => {
     setBusy(true);
+    setApprovalError('');
     try {
       await apiFetch(`/agents/proposals/${encodeURIComponent(id)}/${action}`, user.email, {
         method: 'POST',
-        body: JSON.stringify({ note: action === 'approve' ? 'Approved via Action Queue' : 'Returned via Action Queue' }),
+        body: JSON.stringify({
+          action: action === 'reject' ? 'RETURN' : undefined,
+          note: customNote || (action === 'approve' ? 'Approved via Action Queue' : 'Returned for rework via Action Queue'),
+        }),
       });
-      onToast(action === 'approve' ? 'Approved.' : 'Returned for changes.');
+      onToast(action === 'approve' ? 'Approved.' : 'Returned for rework.');
+      setReturnTarget(null);
+      setReturnNote('');
       load();
     } catch (e: unknown) {
-      onToast(e instanceof Error ? e.message : 'Approval action failed');
+      const msg = e instanceof Error ? e.message : 'Approval action failed';
+      setApprovalError(msg);
+      onToast(msg);
     } finally {
       setBusy(false);
     }
@@ -611,6 +631,12 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
               </button>
             )}
           </div>
+          {approvalError && (
+            <div style={{ padding: '0.6rem 0.9rem', borderRadius: 8, background: 'var(--m-rose-soft)', color: 'var(--m-rose)', fontSize: 12.5, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+              <span><strong>Action blocked:</strong> {approvalError}</span>
+              <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => setApprovalError('')}>Dismiss</button>
+            </div>
+          )}
           {user.role !== 'VIEWER' && showManualForm && (
             <div className="card" style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', padding: '0.8rem 1rem' }}>
               <select className="m-select" style={{ width: 210 }} value={propGate} onChange={(e) => setPropGate(e.target.value)}>
@@ -618,12 +644,42 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                 <option value="AMENDMENT">Gate 2: Increase / Extension</option>
                 <option value="WAIVER">Gate 3: Discrepancy Waiver</option>
                 <option value="INVOCATION">Gate 4: Invocation</option>
-                <option value="CLOSURE_NO_ORIGINAL">Gate 5: Closure w/o Original</option>
+                <option value="LC_CLOSURE">LC Closure</option>
+                <option value="BG_CLOSURE">BG Closure</option>
+                <option value="CLOSURE_NO_ORIGINAL">Closure w/o Original BG</option>
               </select>
-              <input className="m-input" style={{ flex: 1, minWidth: 200 }} placeholder="Proposal summary (deal ref, amount, reason)…" value={propSummary} onChange={(e) => setPropSummary(e.target.value)} />
+              <input className="m-input mono" style={{ width: 175 }} placeholder="Deal / Bank Ref (optional)" value={propDealNo} onChange={(e) => setPropDealNo(e.target.value)} />
+              <input className="m-input" style={{ flex: 1, minWidth: 200 }} placeholder="Proposal summary (amount, reason)…" value={propSummary} onChange={(e) => setPropSummary(e.target.value)} />
               <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={busy || !propSummary.trim()} onClick={async () => { await createProposal(); setShowManualForm(false); }}>
                 Submit for Approval
               </button>
+            </div>
+          )}
+          {returnTarget && (
+            <div className="modal-center" onClick={() => setReturnTarget(null)}>
+              <div className="modal-box" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+                <h3 style={{ margin: '0 0 0.35rem 0', fontSize: 16 }}>Return Proposal for Rework</h3>
+                <p className="card-sub" style={{ marginBottom: '0.8rem' }}>{returnTarget.summary}</p>
+                <label className="m-label">Reason for returning *</label>
+                <textarea
+                  className="m-textarea"
+                  rows={3}
+                  placeholder="Tell the maker what needs to be fixed or uploaded…"
+                  value={returnNote}
+                  onChange={(e) => setReturnNote(e.target.value)}
+                />
+                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.9rem' }}>
+                  <button type="button" className="m-btn m-btn-ghost" onClick={() => setReturnTarget(null)}>Cancel</button>
+                  <button
+                    type="button"
+                    className="m-btn m-btn-primary"
+                    disabled={busy || returnNote.trim().length < 3}
+                    onClick={() => handleApproval(returnTarget.id, 'reject', returnNote.trim())}
+                  >
+                    Return to Maker
+                  </button>
+                </div>
+              </div>
             </div>
           )}
           <div className="card" style={{ padding: '0.5rem 0.75rem' }}>
@@ -638,7 +694,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                   ) : shownApprovals.map((p) => (
                     <tr key={p.id}>
                       <td style={{ fontWeight: 500 }}>
-                        {({ CREATION: 'Creation', AMENDMENT: 'Amendment / Extension', WAIVER: 'Discrepancy Waiver', INVOCATION: 'Invocation', CLOSURE_NO_ORIGINAL: 'Closure w/o Original BG' } as Record<string, string>)[String(p.gate || p.agent || '').toUpperCase()] || p.agent || 'Approval'}
+                        {({ CREATION: 'Creation', AMENDMENT: 'Amendment / Extension', WAIVER: 'Discrepancy Waiver', INVOCATION: 'Invocation', LC_CLOSURE: 'LC Closure', BG_CLOSURE: 'BG Closure', CLOSURE_NO_ORIGINAL: 'Closure w/o Original BG' } as Record<string, string>)[String(p.gate || p.agent || '').toUpperCase()] || p.agent || 'Approval'}
                       </td>
                       <td>
                         {p.deal_no || p.instrument_id ? (
@@ -659,7 +715,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                           user.role === 'APPROVER' ? (
                             <div style={{ display: 'flex', gap: '0.35rem' }}>
                               <button type="button" className="m-btn m-btn-primary m-btn-sm" disabled={busy} onClick={() => handleApproval(p.id, 'approve')}>Approve</button>
-                              <button type="button" className="m-btn m-btn-ghost m-btn-sm" disabled={busy} onClick={() => handleApproval(p.id, 'reject')}>Return</button>
+                              <button type="button" className="m-btn m-btn-ghost m-btn-sm" disabled={busy} onClick={() => { setReturnNote(''); setReturnTarget({ id: p.id, summary: p.summary }); }}>Return</button>
                             </div>
                           ) : (
                             <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>Awaiting CFO</span>

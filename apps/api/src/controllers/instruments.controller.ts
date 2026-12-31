@@ -110,11 +110,60 @@ export class InstrumentsController {
       }
       const asOf = await this.data.getAsOfDate();
       syncAutoClosureChecks(inst, asOf);
+      // TD-01: Ensure LC instruments always expose a PAYMENT_ADVICE upload slot in required_documents.
+      const isLc = String(inst.kind || '').toUpperCase().includes('LC') && String(inst.kind || '').toUpperCase() !== 'SBLC';
+      const baseReqDocs: any[] = Array.isArray(inst.flow?.required_documents) ? [...inst.flow.required_documents] : [];
+      if (isLc && !baseReqDocs.some((d: any) => String(d.doc_type || '').toUpperCase() === 'PAYMENT_ADVICE')) {
+        baseReqDocs.push({
+          doc_type: 'PAYMENT_ADVICE',
+          label: 'Payment Advice (Bank Debit)',
+          title: 'Payment Advice (Bank Debit)',
+          state: (inst.docs || []).includes('PAYMENT_ADVICE') ? 'RECEIVED' : 'REQUIRED',
+          step: 'PAY',
+          required_for: 'Payment recording & LC settlement proof',
+        });
+      }
+      if (!baseReqDocs.some((d: any) => String(d.doc_type || '').toUpperCase() === 'FD_RELEASE_ADVICE')) {
+        baseReqDocs.push({
+          doc_type: 'FD_RELEASE_ADVICE',
+          label: 'Margin FD Release Advice',
+          title: 'Margin FD Release Advice',
+          state: (inst.docs || []).includes('FD_RELEASE_ADVICE') ? 'RECEIVED' : 'REQUIRED',
+          step: 'CLOSE',
+          required_for: 'Margin FD release proof (LC_4 / BG_5)',
+        });
+      }
+      // TD-10: Cap wasted commission so daily accrual can never exceed total commission paid/booked (incl. flows).
+      const flowsCommPaid = (Array.isArray(inst.flows) ? inst.flows : [])
+        .filter((f: any) => f.category === 'COMMISSION' || f.category === 'GST')
+        .reduce((s: number, f: any) => s + Number(f.amount_inr || 0), 0);
+      const commPaid = Number(inst.commission_paid_inr || inst.commission_paid || flowsCommPaid || 0);
+      const commWasted = Number(inst.commission_wasted_to_date || 0);
+      const safeWasted = commPaid > 0 && commWasted > commPaid ? commPaid : commWasted;
+      // TD-13: Return pending approval proposals for this instrument so the case page can display status & prevent duplicates.
+      const pendingProposals = (snap.agent_proposals || []).filter(
+        (p: any) =>
+          p.status === 'PENDING' &&
+          ((p.deal_no && p.deal_no === inst.deal_no) || (p.instrument_id && String(p.instrument_id) === String(inst.id))),
+      );
+      // TD-17: Include document upload/verify/reject audit events linked via after.instrumentId / after.instrument_id.
+      const idStr = String(inst.id);
+      const docIds = new Set((inst.uploaded_documents || []).map((d: any) => String(d.id)));
+      const history = (snap.event_log || []).filter((e: any) => {
+        if (String(e.entity_id) === idStr) return true;
+        if (docIds.has(String(e.entity_id))) return true;
+        const after = e.after || {};
+        return String(after.instrumentId || after.instrument_id || '') === idStr || String(after.deal_no || '') === String(inst.deal_no || '');
+      });
       return {
         ...inst,
+        as_of: asOf,
+        commission_wasted_to_date: safeWasted,
+        flow: inst.flow ? { ...inst.flow, required_documents: baseReqDocs } : { lanes: [], steps: [], required_documents: baseReqDocs, party_checks: [], next_action: null },
+        pending_proposals: pendingProposals,
         alerts: (snap.alerts || []).filter((a: any) => a.deal_no === inst.deal_no),
         breaks: (snap.recon_breaks || []).filter((b: any) => b.deal_no === inst.deal_no),
-        history: (snap.event_log || []).filter((e: any) => e.entity_id === String(inst.id)),
+        history,
       };
     }
     const isNum = /^\d+$/.test(id);
@@ -142,6 +191,7 @@ export class InstrumentsController {
     });
     return serializeJson({
       ...this.data.mapInstrument(inst),
+      as_of: await this.data.getAsOfDate(),
       versions: inst.versions,
       closure_checks: inst.closureChecks,
       alerts: inst.alerts,
@@ -184,7 +234,16 @@ export class InstrumentsController {
   @Get('instruments/:id/history')
   async getHistory(@Param('id') id: string) {
     if (this.data.useSnapshot) {
-      const history = (this.data.getSnapshot().event_log || []).filter((e: any) => e.entity_id === id);
+      const snap = this.data.getSnapshot();
+      const inst = (snap.instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+      const idStr = inst ? String(inst.id) : id;
+      const docIds = new Set((inst?.uploaded_documents || []).map((d: any) => String(d.id)));
+      const history = (snap.event_log || []).filter((e: any) => {
+        if (String(e.entity_id) === idStr) return true;
+        if (docIds.has(String(e.entity_id))) return true;
+        const after = e.after || {};
+        return String(after.instrumentId || after.instrument_id || '') === idStr || (inst?.deal_no && String(after.deal_no || '') === String(inst.deal_no));
+      });
       return { instrumentId: id, history };
     }
     const rows = await this.data.prisma.eventLog.findMany({
@@ -1511,5 +1570,187 @@ export class InstrumentsController {
     });
     await this.data.logEvent(user, 'DRAFT_REQUEST_CREATED', 'request', dealNo, null, body);
     return serializeJson({ ok: true, deal_no: dealNo, approval_id: String(createdProposal.id) });
+  }
+
+  /** LC-06: Record a partial or full LC drawing with R06 cumulative tolerance check. */
+  @Post('instruments/:id/drawings')
+  async recordDrawing(
+    @Param('id') id: string,
+    @Body() body: { amount_inr: number; presentation_date?: string; docs_ref?: string; note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const drawAmt = Number(body?.amount_inr || 0);
+    if (!Number.isFinite(drawAmt) || drawAmt <= 0) {
+      throw new BadRequestException('Drawing amount_inr must be a positive number.');
+    }
+    if (!this.data.useSnapshot) {
+      throw new ConflictException('Drawings write endpoint currently supports demo snapshot mode; run against Postgres migration for live writes.');
+    }
+    const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const face = Number(inst.amount_inr || 0);
+    const tolPct = Number(inst.tolerance_pct || 0);
+    const maxAllowed = face * (1 + tolPct / 100);
+    const existingDrawings: any[] = Array.isArray(inst.drawings) ? inst.drawings : [];
+    const totalDrawn = existingDrawings.reduce((s, d) => s + Number(d.amount_inr || 0), 0);
+    if (totalDrawn + drawAmt > maxAllowed + 0.01) {
+      throw new ConflictException(`R06: Cumulative drawings (${totalDrawn + drawAmt}) exceed LC face + tolerance (${maxAllowed.toFixed(2)}).`);
+    }
+    const drawing = {
+      id: `draw-${Date.now()}`,
+      presentation_date: body.presentation_date || (await this.data.getAsOfDate()),
+      amount_inr: drawAmt,
+      docs_ref: body.docs_ref || null,
+      note: body.note || '',
+      status: 'PRESENTED',
+      recorded_by: user.email,
+      recorded_at: new Date().toISOString(),
+    };
+    inst.drawings = [drawing, ...existingDrawings];
+    const newTotal = totalDrawn + drawAmt;
+    inst.paid_amount_inr = newTotal;
+    inst.remaining_balance_inr = Math.max(0, Math.round((maxAllowed - newTotal) * 100) / 100);
+    if (inst.remaining_balance_inr <= 0) inst.status = 'PAID';
+    this.data.persistSnapshot();
+    await this.data.logEvent(user, 'LC_DRAWING_RECORDED', 'instrument', String(inst.id), null, drawing);
+    return { ok: true, drawing, total_drawn_inr: newTotal, remaining_balance_inr: inst.remaining_balance_inr, status: inst.status };
+  }
+
+  /** LC-11 / UC5: Record a bank discrepancy notice with 5-banking-day examination deadline. */
+  @Post('instruments/:id/discrepancies')
+  async recordDiscrepancy(
+    @Param('id') id: string,
+    @Body() body: { notice_date?: string; items: string[]; charges_inr?: number; note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    if (!this.data.useSnapshot) {
+      throw new ConflictException('Discrepancy endpoint currently supports demo snapshot mode.');
+    }
+    const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const noticeDate = body.notice_date || (await this.data.getAsOfDate());
+    const due = new Date(`${noticeDate}T00:00:00Z`);
+    due.setUTCDate(due.getUTCDate() + 7); // ~5 banking days buffer
+    const disc = {
+      id: `disc-${Date.now()}`,
+      notice_date: noticeDate,
+      exam_deadline: due.toISOString().slice(0, 10),
+      items: Array.isArray(body.items) ? body.items : [],
+      charges_inr: Number(body.charges_inr || 0),
+      decision: 'PENDING',
+      decided_by: null,
+      note: body.note || '',
+      recorded_by: user.email,
+      recorded_at: new Date().toISOString(),
+    };
+    inst.discrepancies = [disc, ...(Array.isArray(inst.discrepancies) ? inst.discrepancies : [])];
+    this.data.persistSnapshot();
+    await this.data.logEvent(user, 'LC_DISCREPANCY_RECORDED', 'instrument', String(inst.id), null, disc);
+    return { ok: true, discrepancy: disc };
+  }
+
+  /** LC-11 / UC5: Approver HITL decision (WAIVED / REFUSED) on a pending discrepancy. */
+  @Post('instruments/:id/discrepancies/:discId/decide')
+  async decideDiscrepancy(
+    @Param('id') id: string,
+    @Param('discId') discId: string,
+    @Body() body: { decision: 'WAIVED' | 'REFUSED'; reason: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertApprover(user.role, 'deciding LC discrepancy waiver/refusal');
+    if (!body?.reason || body.reason.trim().length < 5) {
+      throw new BadRequestException('A decision reason (>= 5 chars) is required.');
+    }
+    const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const disc = (inst.discrepancies || []).find((d: any) => d.id === discId);
+    if (!disc) throw new NotFoundException('Discrepancy not found');
+    disc.decision = body.decision;
+    disc.decision_reason = body.reason.trim();
+    disc.decided_by = user.email;
+    disc.decided_at = new Date().toISOString();
+    this.data.persistSnapshot();
+    await this.data.logEvent(user, `LC_DISCREPANCY_${body.decision}`, 'instrument', String(inst.id), null, disc);
+    return { ok: true, discrepancy: disc };
+  }
+
+  /** UC6 / R08: Create versioned amendment (MT707/MT767) — holds until beneficiary acceptance. */
+  @Post('instruments/:id/amendments')
+  async recordAmendment(
+    @Param('id') id: string,
+    @Body() body: { field_changed: string; new_value: string | number; beneficiary_accepted?: boolean; note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const nextVersion = Number(inst.version_no || 1) + 1;
+    const accepted = Boolean(body.beneficiary_accepted);
+    const amend = {
+      id: `amd-${Date.now()}`,
+      version_no: nextVersion,
+      field_changed: body.field_changed,
+      old_value: inst[body.field_changed] ?? null,
+      new_value: body.new_value,
+      status: accepted ? 'EFFECTIVE' : 'HOLD_AWAITING_BENEFICIARY_ACCEPTANCE',
+      recorded_by: user.email,
+      recorded_at: new Date().toISOString(),
+      note: body.note || '',
+    };
+    inst.versions = [{ version_no: Number(inst.version_no || 1), snapshot_at: new Date().toISOString(), amount_inr: inst.amount_inr, end_date: inst.end_date }, ...(Array.isArray(inst.versions) ? inst.versions : [])];
+    inst.amendments = [amend, ...(Array.isArray(inst.amendments) ? inst.amendments : [])];
+    if (accepted) {
+      inst.version_no = nextVersion;
+      if (body.field_changed === 'amount_inr' || body.field_changed === 'end_date' || body.field_changed === 'claim_expiry_date') {
+        (inst as Record<string, unknown>)[body.field_changed] = body.new_value;
+      }
+    }
+    this.data.persistSnapshot();
+    await this.data.logEvent(user, accepted ? 'AMENDMENT_EFFECTIVE' : 'AMENDMENT_HELD_R08', 'instrument', String(inst.id), null, amend);
+    return { ok: true, amendment: amend, version_no: inst.version_no };
+  }
+
+  /** BG-02 / BG-03: Record BG reduction (pro-rata), invocation (5bd URDG 758 Art. 20), or claim paid. */
+  @Post('instruments/:id/bg-event')
+  async recordBgLifecycleEvent(
+    @Param('id') id: string,
+    @Body() body: { event_type: 'REDUCTION' | 'INVOCATION' | 'CLAIM_PAID'; amount_inr: number; event_date?: string; note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const amt = Number(body.amount_inr || 0);
+    const evDate = body.event_date || (await this.data.getAsOfDate());
+    let examDeadline: string | null = null;
+    if (body.event_type === 'REDUCTION') {
+      const curAmt = Number(inst.amount_inr || 0);
+      if (amt <= 0 || amt > curAmt) throw new BadRequestException('Reduction amount must be > 0 and <= current BG amount.');
+      const ratio = (curAmt - amt) / curAmt;
+      inst.amount_inr = Math.round((curAmt - amt) * 100) / 100;
+      if (inst.required_margin_inr != null) {
+        inst.required_margin_inr = Math.round(Number(inst.required_margin_inr) * ratio * 100) / 100;
+      }
+    } else if (body.event_type === 'INVOCATION') {
+      inst.status = 'INVOKED';
+      const d = new Date(`${evDate}T00:00:00Z`);
+      d.setUTCDate(d.getUTCDate() + 7); // 5 business days URDG 758 Art. 20
+      examDeadline = d.toISOString().slice(0, 10);
+    } else if (body.event_type === 'CLAIM_PAID') {
+      inst.status = 'PAID';
+      inst.paid_amount_inr = Number(inst.paid_amount_inr || 0) + amt;
+    }
+    const ev = { id: `bgev-${Date.now()}`, event_type: body.event_type, amount_inr: amt, event_date: evDate, urdg_exam_deadline: examDeadline, note: body.note || '', recorded_by: user.email };
+    inst.bg_events = [ev, ...(Array.isArray(inst.bg_events) ? inst.bg_events : [])];
+    this.data.persistSnapshot();
+    await this.data.logEvent(user, `BG_${body.event_type}`, 'instrument', String(inst.id), null, ev);
+    return { ok: true, event: ev, amount_inr: inst.amount_inr, required_margin_inr: inst.required_margin_inr, status: inst.status };
   }
 }

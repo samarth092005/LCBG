@@ -16,6 +16,7 @@ const SETTING_META: Array<{ key: string; label: string; type: 'number' | 'boolea
   { key: 'recon_tolerance_inr', label: 'Recon tolerance (₹)', type: 'number', defaultValue: 1000 },
   { key: 'dlp_days', label: 'Default DLP days', type: 'number', defaultValue: 90 },
   { key: 'default_bg_margin_pct', label: 'Default BG margin (%)', type: 'number', defaultValue: 10 },
+  { key: 'default_lc_margin_pct', label: 'Default LC margin (%)', type: 'number', defaultValue: 15 },
   { key: 'alert_expiry_days', label: 'Expiry alert window (days)', type: 'number', defaultValue: 30 },
   { key: 'alert_claim_days', label: 'Claim alert window (days)', type: 'number', defaultValue: 15 },
   { key: 'agents_enabled', label: 'AI assistants enabled', type: 'boolean', defaultValue: false },

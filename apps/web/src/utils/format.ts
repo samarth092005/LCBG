@@ -27,3 +27,11 @@ export function formatDate(iso?: string | null): string {
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
 }
+
+export function formatRole(role?: string | null): string {
+  const r = String(role || '').toUpperCase();
+  if (r === 'MAKER') return 'Treasury Ops';
+  if (r === 'APPROVER') return 'CFO / Approver';
+  if (r === 'VIEWER') return 'Auditor';
+  return role || '—';
+}

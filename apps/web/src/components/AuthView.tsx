@@ -101,7 +101,7 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
     <div className="auth-shell">
       <section className="auth-left">
         <div className="auth-brand">
-          <span className="auth-brand-dot">TV</span>
+          <span className="auth-brand-dot">TD</span>
           <span>TradeDesk</span>
         </div>
 
@@ -176,7 +176,7 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
             <div className="role-pills">
               {DEMO_USERS.map((u) => (
                 <button key={u.email} type="button" className="role-pill" onClick={() => quickLogin(u)}>
-                  {u.role.replace('_', ' ')}
+                  {u.role === 'MAKER' ? 'Treasury Ops' : u.role === 'APPROVER' ? 'CFO / Approver' : u.role === 'VIEWER' ? 'Auditor' : u.role.replace('_', ' ')}
                 </button>
               ))}
             </div>

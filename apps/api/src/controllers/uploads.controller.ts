@@ -99,9 +99,9 @@ export class UploadsController {
 
     const systemPrompt =
       'You are a trade-finance OCR extractor for Indian SAP TRM LC/BG documents. Return ONLY valid JSON with keys: ' +
-      'doc_type (LC_SCAN|BG_SCAN|ISSUE_ADVICE|INVOICE|BILL_OF_LADING|BILL_OF_ENTRY|CANCELLATION_ADVICE|RELEASE_LETTER|BANK_VERIFICATION|OTHER), ' +
+      'doc_type (LC_ISSUE_ADVICE|MT700|LC_SCAN|BG_SCAN|ISSUE_ADVICE|COMMERCIAL_INVOICE|INVOICE|PACKING_LIST|BILL_OF_LADING|AIRWAY_BILL|CERT_ORIGIN|DOC_ARRIVAL_ADVICE|ACCEPTANCE_ADVICE|PAYMENT_ADVICE|BILL_OF_ENTRY|FD_RELEASE_ADVICE|CANCELLATION_ADVICE|RELEASE_LETTER|BANK_VERIFICATION|OTHER), ' +
       'extracted_text (concise plain text summary of key clauses), ' +
-      'fields (object with keys bank_ref_no, party_name, currency, amount, tolerance_pct, issue_date, expiry_date, claim_expiry_date, latest_shipment_date, boe_no, boe_date — each {value, confidence: HIGH|MEDIUM|LOW}), ' +
+      'fields (object with keys bank_ref_no, party_name, currency, amount, tolerance_pct, issue_date, expiry_date, claim_expiry_date, latest_shipment_date, maturity_date, boe_no, boe_date, utr_no — each {value, confidence: HIGH|MEDIUM|LOW}), ' +
       'warnings (string[]). Never guess unreadable values; mark them null with LOW confidence.';
 
     const { data: ocr, raw } = await this.ai.generateJson<OcrExtractionResult>(
@@ -113,7 +113,9 @@ export class UploadsController {
     );
 
     const fields = ocr?.fields || {};
-    const criticalKeys = ['bank_ref_no', 'currency', 'amount', 'expiry_date'];
+    const inferredType = String(ocr?.doc_type || '').toUpperCase();
+    const needsExpiry = ['LC_ISSUE_ADVICE', 'MT700', 'LC_SCAN', 'BG_SCAN', 'ISSUE_ADVICE'].includes(inferredType);
+    const criticalKeys = needsExpiry ? ['bank_ref_no', 'currency', 'amount', 'expiry_date'] : ['bank_ref_no'];
     const lowConfidence = criticalKeys.filter((k) => fields[k] && fields[k].confidence === 'LOW');
     const reviewStatus = !ocr || lowConfidence.length > 0 ? 'NEEDS_HUMAN_REVIEW' : 'AUTO_EXTRACTED';
 
@@ -240,9 +242,20 @@ export class UploadsController {
         'BANK_CONFIRMATION',
         'BANK_VERIFICATION',
         'RELEASE_LETTER',
+        'FD_RELEASE_ADVICE',
+        'COMMERCIAL_INVOICE',
         'INVOICE',
+        'PACKING_LIST',
         'BILL_OF_LADING',
+        'AIRWAY_BILL',
+        'CERT_ORIGIN',
+        'CERT_OF_ORIGIN',
+        'DOC_ARRIVAL_ADVICE',
+        'ACCEPTANCE_ADVICE',
+        'PAYMENT_ADVICE',
         'BILL_OF_ENTRY',
+        'LC_ISSUE_ADVICE',
+        'MT700',
         'LC_SCAN',
         'BG_SCAN',
         'ISSUE_ADVICE',
@@ -252,38 +265,94 @@ export class UploadsController {
         : null;
       let ocrMeta: { provider?: string; fields?: Record<string, any>; low_confidence_fields?: string[] } | null = null;
 
-      if (needsContentCheck && extraction?.status === 'UNREADABLE') {
+      // Trigger Gemini Vision OCR when text layer is unreadable OR when critical reference/date checks failed.
+      const shouldRunOcr =
+        needsContentCheck &&
+        (!extraction ||
+          extraction.status === 'UNREADABLE' ||
+          extraction.status === 'MISMATCH' ||
+          !extraction.extracted?.ref_match);
+      if (shouldRunOcr) {
         const simFlag = isDealSimulated(snapInst);
         const aiGate = this.ai.assertAiAllowedForDeal(simFlag, 'ocr_extract', user.email);
         if (aiGate.allowed) {
           try {
-            const ocrRes = await this.ocrExtractDocument(file, snapInst.deal_no || String(snapInst.id), email);
+            const ocrRes = await this.ocrExtractDocument(file, snapInst.bank_ref_no || snapInst.deal_no || String(snapInst.id), email);
             if (ocrRes && (ocrRes as any).ok && String((ocrRes as any).provider || '').toLowerCase() !== 'stub') {
               const fields: Record<string, any> = (ocrRes as any).fields || {};
               const issues: string[] = [...((ocrRes as any).warnings || [])];
-              const expectedRef = String(snapInst.bank_ref_no || snapInst.deal_no || '').trim().toUpperCase();
+              const validationChecks: Array<{ field: string; expected: string; extracted: string; status: 'PASS' | 'FAIL' | 'WARN'; rule: string; reason: string }> = [];
+              const expectedBankRef = String(snapInst.bank_ref_no || '').trim().toUpperCase();
+              const expectedDealNo = String(snapInst.deal_no || '').trim().toUpperCase();
               const ocrRef = String(fields.bank_ref_no?.value || '').trim().toUpperCase();
-              if (expectedRef && (!ocrRef || (!ocrRef.includes(expectedRef) && !expectedRef.includes(ocrRef)))) {
-                issues.push(`OCR bank reference mismatch: got "${ocrRef || 'MISSING'}", expected "${expectedRef}".`);
+              const ocrTextUp = String((ocrRes as any).extracted_text_preview || '').toUpperCase();
+              const norm = (s: string) => s.replace(/[^A-Z0-9]/g, '');
+              // Strict ref match: if OCR extracted an explicit bank_ref_no, it MUST match expected ref (never bypass via body text summary).
+              const refMatched = ocrRef
+                ? Boolean(
+                    (expectedBankRef && (norm(ocrRef).includes(norm(expectedBankRef)) || norm(expectedBankRef).includes(norm(ocrRef)))) ||
+                    (expectedDealNo && (norm(ocrRef).includes(norm(expectedDealNo)) || norm(expectedDealNo).includes(norm(ocrRef)))),
+                  )
+                : Boolean(
+                    (expectedBankRef && norm(ocrTextUp).includes(norm(expectedBankRef))) ||
+                    (expectedDealNo && norm(ocrTextUp).includes(norm(expectedDealNo))),
+                  );
+              validationChecks.push({
+                field: 'reference',
+                expected: expectedBankRef && expectedDealNo ? `${expectedBankRef} or ${expectedDealNo}` : expectedBankRef || expectedDealNo || 'N/A',
+                extracted: ocrRef || 'Not detected',
+                status: refMatched ? 'PASS' : 'FAIL',
+                rule: 'OCR Cross-Check',
+                reason: refMatched ? 'Reference matched via OCR.' : `OCR bank reference mismatch: got "${ocrRef || 'MISSING'}".`,
+              });
+              if (!refMatched && (expectedBankRef || expectedDealNo)) {
+                issues.push(`OCR bank reference mismatch: got "${ocrRef || 'MISSING'}", expected "${expectedBankRef || expectedDealNo}".`);
               }
               const expectedAmt = Number(snapInst.amount_inr || snapInst.amount || 0);
               const ocrAmt = Number(fields.amount?.value || 0);
-              if (expectedAmt > 0 && ocrAmt > 0 && Math.abs(ocrAmt - expectedAmt) / expectedAmt > 0.1) {
-                issues.push(`OCR amount differs significantly from instrument (${ocrAmt} vs ${expectedAmt}).`);
+              if (expectedAmt > 0 && ocrAmt > 0) {
+                const diffPct = Math.abs(ocrAmt - expectedAmt) / expectedAmt;
+                const amtOk = diffPct <= 0.1;
+                validationChecks.push({
+                  field: 'amount',
+                  expected: `INR ${Math.round(expectedAmt).toLocaleString('en-IN')}`,
+                  extracted: `INR ${Math.round(ocrAmt).toLocaleString('en-IN')}`,
+                  status: amtOk ? 'PASS' : 'WARN',
+                  rule: 'Amount Tolerance (±10%)',
+                  reason: amtOk ? 'OCR amount within tolerance.' : `OCR amount differs by ${(diffPct * 100).toFixed(1)}% from instrument.`,
+                });
+                if (!amtOk) {
+                  issues.push(`OCR amount differs significantly from instrument (${ocrAmt} vs ${expectedAmt}).`);
+                }
+              }
+              const hasCancelWord = upperDocType !== 'CANCELLATION_ADVICE' || /\b(CANCEL|CANCELLED|CANCELED|DISCHARGE|DISCHARGED|RELEASED)\b/i.test(ocrTextUp);
+              if (upperDocType === 'CANCELLATION_ADVICE') {
+                validationChecks.push({
+                  field: 'cancellation_wording',
+                  expected: 'cancelled / discharged / released',
+                  extracted: hasCancelWord ? 'Found' : 'Not found',
+                  status: hasCancelWord ? 'PASS' : 'FAIL',
+                  rule: 'URDG 758 / R11',
+                  reason: hasCancelWord ? 'Cancellation wording confirmed via OCR.' : 'Cancellation wording not found via OCR.',
+                });
+                if (!hasCancelWord) issues.push('Cancellation advice wording not found via OCR.');
               }
               const lowConf: string[] = (ocrRes as any).low_confidence_fields || [];
               if (lowConf.length > 0) {
                 issues.push(`Low-confidence OCR fields need manual review: ${lowConf.join(', ')}.`);
               }
               extraction = {
-                status: issues.length === 0 ? 'MATCHED' : 'NEEDS_REVIEW',
+                status: issues.length === 0 ? 'MATCHED' : !refMatched ? 'MISMATCH' : 'NEEDS_REVIEW',
                 extracted: {
-                  ref_match: Boolean(ocrRef && expectedRef && (ocrRef.includes(expectedRef) || expectedRef.includes(ocrRef))),
-                  has_date: Boolean(fields.issue_date?.value || fields.expiry_date?.value || fields.boe_date?.value),
-                  has_cancel_wording: upperDocType !== 'CANCELLATION_ADVICE' || String((ocrRes as any).extracted_text_preview || '').toUpperCase().includes('CANCEL'),
+                  ref_match: refMatched,
+                  has_date: Boolean(fields.issue_date?.value || fields.expiry_date?.value || fields.boe_date?.value || fields.maturity_date?.value),
+                  has_cancel_wording: hasCancelWord,
                   has_amount_hint: ocrAmt > 0,
+                  matched_ref: refMatched ? (ocrRef || expectedBankRef || expectedDealNo) : null,
+                  detected_dates: [fields.issue_date?.value, fields.expiry_date?.value, fields.boe_date?.value, fields.maturity_date?.value].filter(Boolean).map(String),
                 },
                 issues,
+                validation_checks: validationChecks,
               };
               ocrMeta = {
                 provider: (ocrRes as any).provider,
@@ -292,7 +361,7 @@ export class UploadsController {
               };
             }
           } catch {
-            // Keep UNREADABLE safely when OCR call fails — never fabricate a match
+            // Keep deterministic extraction safely when OCR call fails — never fabricate a match
           }
         }
       }
@@ -309,6 +378,7 @@ export class UploadsController {
         note: note || null,
         extraction_status: extraction?.status || null,
         extraction_issues: extraction?.issues || [],
+        validation_checks: extraction?.validation_checks || [],
         ocr_provider: ocrMeta?.provider || null,
         ocr_fields: ocrMeta?.fields || null,
       });
@@ -332,6 +402,7 @@ export class UploadsController {
         docs: snapInst.docs,
         extraction_status: extraction?.status || null,
         extraction_issues: extraction?.issues || [],
+        validation_checks: extraction?.validation_checks || [],
         ocr_provider: ocrMeta?.provider || null,
       };
     }

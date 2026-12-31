@@ -1,4 +1,4 @@
-import { Injectable, Optional } from '@nestjs/common';
+import { Injectable, Optional, ServiceUnavailableException } from '@nestjs/common';
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -296,39 +296,53 @@ export class AiService {
     let usedModel = status.model;
 
     if (status.provider === 'gemini' && apiKey) {
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(usedModel)}:generateContent`;
-        const userParts: Array<Record<string, unknown>> = [{ text: userPrompt }];
-        for (const f of inlineFiles || []) {
-          userParts.push({ inlineData: { mimeType: f.mimeType, data: f.base64Data } });
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(usedModel)}:generateContent`;
+      const userParts: Array<Record<string, unknown>> = [{ text: userPrompt }];
+      for (const f of inlineFiles || []) {
+        userParts.push({ inlineData: { mimeType: f.mimeType, data: f.base64Data } });
+      }
+      const genCfg: Record<string, unknown> = { temperature: jsonMode ? 0.0 : 0.15 };
+      if (jsonMode) genCfg.responseMimeType = 'application/json';
+      const payload = JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: 'user', parts: userParts }],
+        generationConfig: genCfg,
+      });
+
+      let lastErr = 'unknown error';
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const resp = await fetch(url, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
+            body: payload,
+            signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
+          });
+          if (!resp.ok) {
+            const errBody = await resp.text();
+            throw new Error(`Gemini HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
+          }
+          const json = (await resp.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
+          const parts = json?.candidates?.[0]?.content?.parts || [];
+          text = parts.map((p) => p.text || '').join('').trim();
+          if (!text) {
+            throw new Error('Gemini returned an empty response.');
+          }
+          lastErr = '';
+          break;
+        } catch (e: unknown) {
+          lastErr = e instanceof Error ? e.message : 'unknown error';
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 800));
+          }
         }
-        const genCfg: Record<string, unknown> = { temperature: jsonMode ? 0.0 : 0.15 };
-        if (jsonMode) genCfg.responseMimeType = 'application/json';
-        const resp = await fetch(url, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-goog-api-key': apiKey,
-          },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: [{ role: 'user', parts: userParts }],
-            generationConfig: genCfg,
-          }),
-          signal: AbortSignal.timeout(DEFAULT_TIMEOUT_MS),
-        });
-        if (!resp.ok) {
-          const errBody = await resp.text();
-          throw new Error(`Gemini HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
-        }
-        const json = (await resp.json()) as { candidates?: Array<{ content?: { parts?: Array<{ text?: string }> } }> };
-        const parts = json?.candidates?.[0]?.content?.parts || [];
-        text = parts.map((p) => p.text || '').join('').trim();
-      } catch (e: unknown) {
-        usedProvider = 'stub-fallback';
-        usedModel = 'stub-deterministic-v1';
-        const msg = e instanceof Error ? e.message : 'unknown error';
-        text = `AI temporarily fell back to stub (${msg}). Please review the live data directly in the portal.`;
+      }
+      if (lastErr) {
+        // Never silently return fake stub text when Gemini is configured
+        throw new ServiceUnavailableException(`Live Gemini request failed (${lastErr}). Please retry.`);
       }
     } else if (status.provider === 'ollama') {
       try {

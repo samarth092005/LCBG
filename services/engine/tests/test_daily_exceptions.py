@@ -20,7 +20,7 @@ class TestDailyExceptions(unittest.TestCase):
         ]
         hits = evaluate_daily_exceptions(deals, as_of)
         ids = {h["exception_id"] for h in hits}
-        expected = {"EX-01", "EX-02", "EX-03", "EX-04", "EX-05", "EX-06", "EX-07", "EX-08", "EX-09", "EX-10", "EX-11"}
+        expected = {"EX-01", "EX-02", "EX-03", "EX-04", "EX-05", "EX-06", "EX-07", "EX-08", "EX-09", "EX-10", "EX-11", "BG-04"}
         self.assertEqual(ids, expected)
 
 

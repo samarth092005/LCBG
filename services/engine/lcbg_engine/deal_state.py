@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 
 
@@ -15,14 +16,17 @@ def _parse_iso(val: Optional[str]) -> Optional[date]:
         return None
 
 
-def compute_extend_or_pay(amount_inr: float, commission_rate_pct: float, extend_months: int = 6) -> Dict[str, Any]:
-    """P4 UC1: compare extend cost vs immediate invocation payout."""
-    extend_cost = round(amount_inr * (commission_rate_pct / 100.0) * (extend_months / 12.0), 2)
+def compute_extend_or_pay(amount_inr: float | Decimal, commission_rate_pct: float | Decimal, extend_months: int = 6) -> Dict[str, Any]:
+    """P4 UC1: compare extend cost vs immediate invocation payout using Decimal math."""
+    amt = Decimal(str(amount_inr or 0))
+    rate = Decimal(str(commission_rate_pct or 0))
+    extend_cost = (amt * (rate / Decimal("100")) * (Decimal(str(extend_months)) / Decimal("12"))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    pay_amt = amt.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
     return {
         "extend_months": extend_months,
-        "extend_cost_inr": extend_cost,
-        "pay_amount_inr": round(amount_inr, 2),
-        "recommendation": "EXTEND_FOR_REVIEW" if extend_cost < amount_inr * 0.05 else "CFO_DECISION",
+        "extend_cost_inr": float(extend_cost),
+        "pay_amount_inr": float(pay_amt),
+        "recommendation": "EXTEND_FOR_REVIEW" if extend_cost < amt * Decimal("0.05") else "CFO_DECISION",
     }
 
 
@@ -121,7 +125,10 @@ def build_deal_state(
             "advance_blocked": advance_blocked,
             "closure_allowed": closure_allowed,
             "extend_or_pay": (
-                compute_extend_or_pay(float(inst.get("amount_inr") or 0), float(inst["commission_rate_pct"]))
+                compute_extend_or_pay(
+                    Decimal(str(inst.get("amount_inr") or 0)),
+                    Decimal(str(inst["commission_rate_pct"])),
+                )
                 if inst.get("commission_rate_pct") is not None
                 else {"status": "NEEDS_REVIEW", "reason": "Commission rate missing from sanction/SAP data (no 1.2% default assumed)."}
             )

@@ -52,6 +52,8 @@ export const InstrumentDetailPage: React.FC<{
   const [showCloseModal, setShowCloseModal] = useState(false);
   const [closeNote, setCloseNote] = useState('');
   const [closeBusy, setCloseBusy] = useState(false);
+  const [clearCheckTarget, setClearCheckTarget] = useState<{ item_code: string; item_label: string } | null>(null);
+  const [clearCheckNote, setClearCheckNote] = useState('');
   const [syncBusy, setSyncBusy] = useState(false);
   const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [postings, setPostings] = useState<any[] | null>(null);
@@ -116,12 +118,13 @@ export const InstrumentDetailPage: React.FC<{
     const bankName = inst.bank_name || inst.bank_short || 'the bank';
     const amtShort = formatInrShort(inst.amount_inr);
     const marginShort = formatInrShort(inst.required_margin_inr);
-    const wastedInr = Number(inst.commission_wasted_to_date || 0);
+    const rawWastedInr = Number(inst.commission_wasted_to_date || 0);
     const commPaid = Number(
       (inst.flows || [])
         .filter((f: any) => f.category === 'COMMISSION' || f.category === 'GST')
         .reduce((s: number, f: any) => s + Number(f.amount_inr || f.amount || 0), 0),
     );
+    const wastedInr = commPaid > 0 && rawWastedInr > commPaid ? commPaid : rawWastedInr;
     const dEnd = daysBetween(asOf, inst.end_date);
     const dClaim = inst.claim_expiry_date ? daysBetween(asOf, inst.claim_expiry_date) : null;
     const dMat = inst.maturity_date ? daysBetween(asOf, inst.maturity_date) : null;
@@ -216,6 +219,32 @@ export const InstrumentDetailPage: React.FC<{
       nextDue = formatDate(inst.end_date);
       cta = { label: 'Draft extension letter', onClick: () => openLetter('EXTENSION') };
       waitNote = 'Awaiting decision: extend validity or release before expiry.';
+    } else if (inst.status === 'REQUESTED' || inst.status === 'IN_APPROVAL') {
+      tone = 'amber';
+      s1 = `This ${amtShort} ${isBg ? 'guarantee' : 'letter of credit'} request is awaiting Gate 1 (Creation) approval.`;
+      s2 = `Once approved by an APPROVER, it moves to "Approved — create in SAP" and waits for the bank issue advice.`;
+      nextAct = 'Await Gate 1 approval';
+      nextOwner = 'APPROVER';
+      nextDue = 'Pending';
+      waitNote = 'Action Queue — different APPROVER must review and approve creation.';
+    } else if (inst.status === 'APPROVED_CREATE_IN_SAP') {
+      tone = 'amber';
+      s1 = `This ${amtShort} ${isBg ? 'guarantee' : 'letter of credit'} request is approved and ready to create in SAP.`;
+      s2 = `After ${bankName} issues it, upload the issue advice (MT700 / BG scan) and record the ISSUED event.`;
+      nextAct = `Open at ${bankName} & upload issue advice`;
+      nextOwner = 'MAKER';
+      nextDue = 'Pending';
+      waitNote = `${bankName} — issue advice / MT700 needed to activate.`;
+    } else if (inst.status === 'PAID') {
+      tone = 'green';
+      s1 = `Payment for this ${amtShort} ${isBg ? 'guarantee' : 'LC'} has been recorded.`;
+      s2 = isBg
+        ? `Complete remaining closure checks and obtain bank cancellation.`
+        : `Ensure Bill of Entry (IDPMS) is uploaded and margin FD release is recorded to close the LC.`;
+      nextAct = isBg ? 'Complete closure checks' : 'Upload Bill of Entry & close LC';
+      nextOwner = 'MAKER';
+      nextDue = 'Before closure';
+      waitNote = 'Payment completed — remaining compliance & margin release pending.';
     } else if (inst.status === 'DATA_ISSUE') {
       tone = 'red';
       s1 = `Key information is missing or invalid on this deal (for example, claim expiry date).`;
@@ -265,7 +294,7 @@ export const InstrumentDetailPage: React.FC<{
         { n: 2, t: 'LC opened', d: hasBankRef ? formatDate(inst.start_date) : 'No proof yet', cls: hasBankRef ? 'done' : 'pending' },
         { n: 3, t: 'Shipped', d: hasDocArrival ? 'doc arrival proof' : 'No proof yet', cls: hasDocArrival ? 'done' : hasBankRef ? 'now' : 'pending' },
         { n: 4, t: 'Checked', d: hasAcceptance ? 'acceptance proof' : 'No proof yet', cls: hasAcceptance ? 'done' : hasDocArrival ? 'now amber' : 'pending' },
-        { n: 5, t: 'Pay', d: closed ? 'paid' : mat ? `due ${formatDate(inst.maturity_date)}` : 'No proof yet', cls: closed ? 'done' : mat ? 'now amber' : 'pending' },
+        { n: 5, t: 'Pay', d: closed || inst.status === 'PAID' || docs.includes('PAYMENT_ADVICE') ? 'paid' : mat ? `due ${formatDate(inst.maturity_date)}` : 'No proof yet', cls: closed || inst.status === 'PAID' || docs.includes('PAYMENT_ADVICE') ? 'done' : mat ? 'now amber' : 'pending' },
         { n: 6, t: 'Close', d: closed ? 'closed' : 'after BoE + margin', cls: closed ? 'done' : 'pending' },
       ];
     }
@@ -405,12 +434,23 @@ export const InstrumentDetailPage: React.FC<{
                 {view.cta.label}
               </button>
             )}
-            {inst.status === 'EXPIRING_SOON' && isOperator && (
-              <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setShowCloseModal(true)}>
-                Release / Close
+            {['EXPIRING_SOON', 'OVERDUE_FOR_CLOSURE', 'READY_TO_CLOSE', 'IN_CLAIM_PERIOD'].includes(String(inst.status || '').toUpperCase()) && isOperator && (
+              <button
+                type="button"
+                className="m-btn m-btn-soft m-btn-sm"
+                disabled={Array.isArray(inst.pending_proposals) && inst.pending_proposals.length > 0}
+                title={Array.isArray(inst.pending_proposals) && inst.pending_proposals.length > 0 ? 'An approval proposal is already pending for this case' : undefined}
+                onClick={() => setShowCloseModal(true)}
+              >
+                {Array.isArray(inst.pending_proposals) && inst.pending_proposals.length > 0 ? 'Approval Pending' : 'Release / Close'}
               </button>
             )}
           </div>
+          {Array.isArray(inst.pending_proposals) && inst.pending_proposals.length > 0 && (
+            <div style={{ marginTop: 6, padding: '0.35rem 0.6rem', borderRadius: 6, background: 'var(--m-amber-soft, #fffbeb)', color: '#b45309', fontSize: 11.5 }}>
+              <strong>Pending approval:</strong> {inst.pending_proposals[0].gate || 'Approval'} submitted by {inst.pending_proposals[0].created_by || 'user'}.
+            </div>
+          )}
         </div>
       </div>
 
@@ -743,14 +783,19 @@ export const InstrumentDetailPage: React.FC<{
       {/* 5. Clean Tabbed Case Workspace */}
       <div className="ops-divider">Case Workspace · {tpl.label}</div>
       <div className="subtabs">
-        {([
-          ['overview', 'Overview'],
-          ['docs', `Documents (${(inst.docs || []).length}/${(inst.flow?.required_documents || []).length})`],
-          ['checks', `Checks & Close (${closureChecks.filter((c) => c.done).length}/${closureChecks.length})`],
-          ['history', `History & Details (${(inst.history || []).length})`],
-        ] as const).map(([k, lbl]) => (
-          <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
-        ))}
+        {(() => {
+          const postCodes = new Set(['BG_5', 'BG_6', 'BG_7', 'BG_8', 'BG_9']);
+          const preChecksTab = closureChecks.filter((c) => !postCodes.has(String(c.item_code || '').toUpperCase()));
+          const preDoneTab = preChecksTab.filter((c) => c.done).length;
+          return ([
+            ['overview', 'Overview'],
+            ['docs', `Documents (${(inst.docs || []).length}/${(inst.flow?.required_documents || []).length})`],
+            ['checks', `Checks & Close (${preDoneTab}/${preChecksTab.length})`],
+            ['history', `History & Details (${(inst.history || []).length})`],
+          ] as const).map(([k, lbl]) => (
+            <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
+          ));
+        })()}
       </div>
 
       {tab === 'overview' && (
@@ -778,6 +823,40 @@ export const InstrumentDetailPage: React.FC<{
               </tbody>
             </table>
           </div>
+
+          {!view.isBg && (
+            <div className="card">
+              <h3 className="card-title" style={{ marginBottom: '0.6rem' }}>LC Terms (MT700)</h3>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: '0.65rem', fontSize: 12.5 }}>
+                <div>
+                  <div className="card-sub">Expiry (31D)</div>
+                  <div className="mono">{formatDate(inst.end_date)}</div>
+                </div>
+                <div>
+                  <div className="card-sub">Tolerance (39A)</div>
+                  <div className="mono">{inst.tolerance_pct != null ? `±${Number(inst.tolerance_pct)}%` : '0%'}</div>
+                </div>
+                <div>
+                  <div className="card-sub">Tenor (42C)</div>
+                  <div className="mono">{inst.usance_days ? `${inst.usance_days}d Usance` : 'Sight'}</div>
+                </div>
+                <div>
+                  <div className="card-sub">Latest Ship (44C)</div>
+                  <div className="mono">{formatDate(inst.latest_shipment_date)}</div>
+                </div>
+                <div>
+                  <div className="card-sub">Presentation (48)</div>
+                  <div className="mono">{inst.presentation_days ? `${inst.presentation_days} days` : '21 days'}</div>
+                </div>
+                {inst.incoterm && (
+                  <div>
+                    <div className="card-sub">Incoterm</div>
+                    <div className="mono">{inst.incoterm}</div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
 
           <div className="card">
             <h3 className="card-title" style={{ marginBottom: '0.75rem' }}>SAP vs Bank</h3>
@@ -857,35 +936,45 @@ export const InstrumentDetailPage: React.FC<{
                   const matchingUploads = uploadedList.filter((u) => String(u.doc_type || '').toUpperCase() === String(doc.doc_type || '').toUpperCase());
                   const latestUpload = matchingUploads.length > 0 ? matchingUploads[matchingUploads.length - 1] : null;
                   const isPresent = docsList.includes(doc.doc_type) || doc.state === 'RECEIVED' || doc.state === 'VERIFIED';
-                  const needsReview = !isPresent && latestUpload?.extraction_status === 'NEEDS_REVIEW';
+                  const extStatus = String(latestUpload?.extraction_status || '').toUpperCase();
+                  const needsReview = !isPresent && (extStatus === 'NEEDS_REVIEW' || extStatus === 'MISMATCH' || extStatus === 'UNREADABLE');
                   const awaitingConfirm = !isPresent && !needsReview && String(doc.doc_type || '').toUpperCase() === 'CANCELLATION_ADVICE' && Boolean(latestUpload);
                   const displayState = isPresent
-                    ? (doc.state === 'VERIFIED' ? 'VERIFIED' : 'RECEIVED')
+                    ? (doc.state === 'VERIFIED' ? 'VERIFIED' : extStatus === 'MISMATCH' ? 'MISMATCH' : extStatus === 'NEEDS_REVIEW' ? 'NEEDS REVIEW' : extStatus === 'MATCHED' ? 'MATCHED' : 'RECEIVED')
                     : needsReview
-                      ? 'NEEDS REVIEW'
+                      ? (extStatus === 'MISMATCH' ? 'MISMATCH' : extStatus === 'UNREADABLE' ? 'UNREADABLE' : 'NEEDS REVIEW')
                       : awaitingConfirm
                         ? 'AWAITING CONFIRMATION'
                         : (doc.state === 'REQUIRED' && !tpl.showClosureDocsAsRequired && isClosureDocType(doc.doc_type) ? 'AT CLOSURE' : doc.state);
-                  const pillBg = displayState === 'VERIFIED' || displayState === 'RECEIVED'
+                  const pillBg = displayState === 'VERIFIED' || displayState === 'RECEIVED' || displayState === 'MATCHED'
                     ? 'var(--m-emerald-soft)'
-                    : displayState === 'NEEDS REVIEW'
+                    : displayState === 'NEEDS REVIEW' || displayState === 'MISMATCH'
                       ? 'var(--m-rose-soft)'
-                      : displayState === 'AWAITING CONFIRMATION'
+                      : displayState === 'AWAITING CONFIRMATION' || displayState === 'UNREADABLE'
                         ? 'var(--m-amber-soft, #fffbeb)'
                         : 'var(--m-surface-muted)';
-                  const pillColor = displayState === 'VERIFIED' || displayState === 'RECEIVED'
+                  const pillColor = displayState === 'VERIFIED' || displayState === 'RECEIVED' || displayState === 'MATCHED'
                     ? '#047857'
-                    : displayState === 'NEEDS REVIEW'
+                    : displayState === 'NEEDS REVIEW' || displayState === 'MISMATCH'
                       ? 'var(--m-rose)'
-                      : displayState === 'AWAITING CONFIRMATION'
+                      : displayState === 'AWAITING CONFIRMATION' || displayState === 'UNREADABLE'
                         ? '#b45309'
                         : 'var(--m-muted)';
                   const issues: string[] = Array.isArray(latestUpload?.extraction_issues) ? latestUpload.extraction_issues : [];
+                  const valChecks: Array<{ field: string; expected: string; extracted: string; status: string; rule: string; reason: string }> =
+                    Array.isArray(latestUpload?.validation_checks) ? latestUpload.validation_checks : [];
                   return (
                     <div key={doc.doc_type} style={{ padding: '0.7rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 13 }}>
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
                         <div style={{ minWidth: 0 }}>
-                          <div style={{ fontWeight: 500 }}>{doc.label}</div>
+                          <div style={{ fontWeight: 500 }}>
+                            {doc.label}
+                            {latestUpload?.ocr_provider && (
+                              <span className="pill" style={{ marginLeft: 6, fontSize: 9.5, background: 'var(--m-surface-muted)', color: 'var(--m-muted)' }}>
+                                OCR: {latestUpload.ocr_provider}
+                              </span>
+                            )}
+                          </div>
                           {latestUpload && (
                             <div className="mono" style={{ fontSize: 11, color: 'var(--m-muted)', marginTop: 2, wordBreak: 'break-all' }}>
                               {latestUpload.file_name} · {latestUpload.doc_date || ''}
@@ -901,9 +990,37 @@ export const InstrumentDetailPage: React.FC<{
                           )}
                         </div>
                       </div>
-                      {needsReview && issues.length > 0 && (
+                      {valChecks.length > 0 && (
+                        <div style={{ marginTop: 6, overflowX: 'auto' }}>
+                          <table className="m-table" style={{ fontSize: 11.5, background: 'var(--m-surface-muted)', borderRadius: 6 }}>
+                            <thead>
+                              <tr><th>Field</th><th>Extracted</th><th>Expected</th><th>Rule</th><th>Check</th></tr>
+                            </thead>
+                            <tbody>
+                              {valChecks.map((vc, idx) => (
+                                <tr key={idx}>
+                                  <td style={{ fontWeight: 500 }}>{vc.field}</td>
+                                  <td className="mono">{vc.extracted}</td>
+                                  <td className="mono" style={{ color: 'var(--m-muted)' }}>{vc.expected}</td>
+                                  <td style={{ color: 'var(--m-muted)' }}>{vc.rule}</td>
+                                  <td>
+                                    <span className="pill" style={{
+                                      fontSize: 9.5,
+                                      background: vc.status === 'PASS' ? 'var(--m-emerald-soft)' : vc.status === 'FAIL' ? 'var(--m-rose-soft)' : 'var(--m-amber-soft, #fffbeb)',
+                                      color: vc.status === 'PASS' ? '#047857' : vc.status === 'FAIL' ? 'var(--m-rose)' : '#b45309',
+                                    }}>
+                                      {vc.status}
+                                    </span>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+                      {issues.length > 0 && (
                         <div style={{ marginTop: 6, padding: '0.45rem 0.7rem', borderRadius: 8, background: 'var(--m-rose-soft)', color: 'var(--m-rose)', fontSize: 11.5 }}>
-                          <strong>Held for review — not accepted as proof yet:</strong>
+                          <strong>{needsReview ? 'Held for review — not accepted as proof yet:' : 'Validation notes:'}</strong>
                           <ul style={{ margin: '4px 0 0 0', paddingLeft: '1.1rem' }}>
                             {issues.map((iss, idx) => <li key={idx}>{iss}</li>)}
                           </ul>
@@ -987,18 +1104,17 @@ export const InstrumentDetailPage: React.FC<{
                                   disabled={isLocked}
                                   title={isLocked ? 'Unlock by clicking Release / Close first' : undefined}
                                   onClick={async () => {
-                                    let note = '';
                                     if (!c.done) {
-                                      const entered = window.prompt(`Evidence / reason note for clearing "${c.item_label}":`, '');
-                                      if (entered === null) return;
-                                      note = entered.trim();
+                                      setClearCheckNote('');
+                                      setClearCheckTarget({ item_code: c.item_code, item_label: c.item_label });
+                                      return;
                                     }
                                     try {
                                       await apiFetch(`/instruments/${id}/closure-checks/${c.item_code}`, user.email, {
                                         method: 'POST',
-                                        body: JSON.stringify({ done: !c.done, note }),
+                                        body: JSON.stringify({ done: false, note: 'Re-opened by reviewer' }),
                                       });
-                                      onToast(`${c.item_code} updated.`);
+                                      onToast(`${c.item_code} re-opened.`);
                                       load();
                                     } catch (e: unknown) {
                                       onToast(e instanceof Error ? e.message : `Failed to update ${c.item_code}`);
@@ -1125,7 +1241,10 @@ export const InstrumentDetailPage: React.FC<{
 
       {/* Release / Close Confirmation Modal — styled consistently with modal-center / modal-box */}
       {showCloseModal && (() => {
-        const checksDone = closureChecks.filter((c) => c.done).length;
+        const postCodesModal = new Set(['BG_5', 'BG_6', 'BG_7', 'BG_8', 'BG_9']);
+        const preChecksModal = closureChecks.filter((c) => !postCodesModal.has(String(c.item_code || '').toUpperCase()));
+        const checksDone = preChecksModal.filter((c) => c.done).length;
+        const checksTotal = preChecksModal.length;
         return (
           <div className="modal-center" onClick={() => setShowCloseModal(false)}>
             <div className="modal-box" style={{ maxWidth: 480 }} onClick={(e) => e.stopPropagation()}>
@@ -1161,7 +1280,7 @@ export const InstrumentDetailPage: React.FC<{
                 </div>
                 <div>
                   <div style={{ fontSize: 10.5, color: 'var(--m-muted)' }}>Checks Done</div>
-                  <div className="mono" style={{ fontWeight: 600, marginTop: 2 }}>{checksDone}/{closureChecks.length}</div>
+                  <div className="mono" style={{ fontWeight: 600, marginTop: 2 }}>{checksDone}/{checksTotal}</div>
                 </div>
               </div>
 
@@ -1188,16 +1307,22 @@ export const InstrumentDetailPage: React.FC<{
                   className="m-btn m-btn-primary"
                   disabled={closeBusy}
                   onClick={async () => {
+                    const gateName = view.isBg ? 'BG_CLOSURE' : 'LC_CLOSURE';
+                    const refLabel = inst.bank_ref_no || inst.deal_no;
+                    const notePart = closeNote.trim();
+                    const summaryText = notePart
+                      ? `${refLabel}: ${notePart}`
+                      : `Request release / closure for ${refLabel} (${checksDone}/${closureChecks.length} checks done).`;
                     setCloseBusy(true);
                     try {
                       await apiFetch('/agents/proposals', user.email, {
                         method: 'POST',
                         body: JSON.stringify({
-                          gate: 'CLOSURE_NO_ORIGINAL',
+                          gate: gateName,
                           instrument_id: String(inst.id),
                           deal_no: inst.deal_no,
                           amount_inr: Number(inst.amount_inr || 0),
-                          summary: closeNote.trim() || `Request release / closure for ${inst.bank_ref_no || inst.deal_no}.`,
+                          summary: summaryText,
                         }),
                       });
                       setShowCloseModal(false);
@@ -1219,6 +1344,47 @@ export const InstrumentDetailPage: React.FC<{
           </div>
         );
       })()}
+
+      {/* Clear Check Reason Modal (replaces native browser prompt — TD-19a) */}
+      {clearCheckTarget && (
+        <div className="modal-center" onClick={() => setClearCheckTarget(null)}>
+          <div className="modal-box" style={{ maxWidth: 440 }} onClick={(e) => e.stopPropagation()}>
+            <h3 style={{ margin: '0 0 0.35rem 0', fontSize: 16 }}>Clear Check</h3>
+            <p className="card-sub" style={{ marginBottom: '0.8rem' }}>{clearCheckTarget.item_label}</p>
+            <label className="m-label">Evidence / reason note *</label>
+            <textarea
+              className="m-textarea"
+              rows={3}
+              placeholder="Enter supporting evidence or reason for clearing this check…"
+              value={clearCheckNote}
+              onChange={(e) => setClearCheckNote(e.target.value)}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.5rem', marginTop: '0.9rem' }}>
+              <button type="button" className="m-btn m-btn-ghost" onClick={() => setClearCheckTarget(null)}>Cancel</button>
+              <button
+                type="button"
+                className="m-btn m-btn-primary"
+                onClick={async () => {
+                  try {
+                    await apiFetch(`/instruments/${id}/closure-checks/${clearCheckTarget.item_code}`, user.email, {
+                      method: 'POST',
+                      body: JSON.stringify({ done: true, note: clearCheckNote.trim() }),
+                    });
+                    onToast(`${clearCheckTarget.item_code} cleared.`);
+                    setClearCheckTarget(null);
+                    setClearCheckNote('');
+                    load();
+                  } catch (e: unknown) {
+                    onToast(e instanceof Error ? e.message : `Failed to clear ${clearCheckTarget.item_code}`);
+                  }
+                }}
+              >
+                Clear Check
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Upload Modal — clean drag & drop card */}
       {uploadDocType && (() => {

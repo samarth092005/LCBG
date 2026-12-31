@@ -393,13 +393,12 @@ export const AskDrawer: React.FC<{
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, busy]);
 
-  // Auto-load focused case breakdown when opened directly from a case drawer
+  // Reset conversation cleanly when case context changes (no auto-LLM fire on open)
   useEffect(() => {
     if (!open || !activeRef || lastAutoRef.current === activeRef) return;
     lastAutoRef.current = activeRef;
     setMessages([]);
     setConversationId(undefined);
-    void ask(`Give me a crisp status summary, any open issue or missing documents, and next action for ${activeRef}.`, activeRef);
   }, [open, activeRef]);
 
   if (!open) return null;

@@ -332,26 +332,44 @@ def evaluate_daily_exceptions(
                     suggested_next_action="Record CFO (APPROVER) waive or reject decision immediately",
                 )
 
-    # EX-12: Bank NFB limit utilisation above threshold (default 90%)
+        # BG-04: Claim period < 12 months legal review warning (Indian Contract Act s.28 Exc. 3)
+        if "BG" in kind and end_date and claim_date and claim_date > end_date:
+            claim_gap_days = (claim_date - end_date).days
+            if claim_gap_days < 365:
+                add(
+                    "BG-04",
+                    "LOW",
+                    d,
+                    f"BG claim period is {claim_gap_days}d (< 12 months) after expiry — flag for Legal review (Contract Act s.28 Exc. 3).",
+                    rule_id="R04",
+                    owner="LEGAL",
+                    days_to_deadline=claim_gap_days,
+                    suggested_next_action="Confirm enforceability of <12-month claim clause with Legal / issuing bank",
+                )
+
+    # EX-12 / LM-01: Bank NFB limit utilisation (LIMIT_BREACH > 100%, LIMIT_TIGHT >= 90%)
     for lim in (limits or []):
         util_pct = Decimal(str(lim.get("utilisation_pct") or 0))
         headroom = Decimal(str(lim.get("sanctioned_inr") or 0)) - Decimal(str(lim.get("used_inr") or 0))
         if headroom < 0 or util_pct >= limit_warn_pct:
             bank_name = lim.get("bank_short") or lim.get("bank_id") or "UNKNOWN"
             ltype = lim.get("limit_type") or "NFB"
+            is_breach = headroom < 0 or util_pct > Decimal("100")
+            exc_type = "LIMIT_BREACH" if is_breach else "LIMIT_TIGHT"
             out.append({
                 "exception_id": "EX-12",
+                "exception_type": exc_type,
                 "rule_id": "R01",
-                "severity": "CRITICAL" if headroom < 0 or util_pct >= Decimal("95") else "HIGH",
+                "severity": "CRITICAL" if is_breach or util_pct >= Decimal("95") else "HIGH",
                 "deal_no": None,
                 "bank_ref_no": f"{bank_name}-{ltype}",
                 "bank": bank_name,
                 "counterparty": None,
                 "amount_inr": str(headroom),
                 "days_to_deadline": 0,
-                "owner": "CFO",
+                "owner": "TREASURY_HEAD",
                 "suggested_next_action": "Review limit enhancement or route new issuance to alternate bank",
-                "message": f"{bank_name} {ltype} limit utilisation at {util_pct}% (threshold: {limit_warn_pct}%).",
+                "message": f"{exc_type}: {bank_name} {ltype} limit utilisation at {util_pct}% (threshold: {limit_warn_pct}%).",
             })
 
     return out

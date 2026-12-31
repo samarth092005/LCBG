@@ -186,8 +186,11 @@ export class AgentOrchestratorService {
   } {
     const combined = [question || '', ...(history || []).slice(-4).map((h) => h.text || '')].join(' ');
     const refMatch =
+      question.match(/\b[A-Z]{2,8}-(?:LC|BG|SBLC)-\d{4}-\d{3,6}\b/i) ||
+      question.match(/\bREQ-\d{3,12}\b/i) ||
+      question.match(/\b300\d{7}\b/) ||
       combined.match(/\b[A-Z]{2,8}-(?:LC|BG|SBLC)-\d{4}-\d{3,6}\b/i) ||
-      question.match(/\b300\d{7}\b/);
+      combined.match(/\bREQ-\d{3,12}\b/i);
     const bankMatch = BANK_CODES.find((code) => new RegExp(`\\b${code}\\b`, 'i').test(question));
     const qLower = (question || '').toLowerCase();
 
@@ -219,7 +222,7 @@ export class AgentOrchestratorService {
     const records: Array<Record<string, unknown>> = [];
 
     // 1. Route to specialist agent
-    const route = this.routeQuestion(question, opts?.history, opts?.agentOverride);
+    let route = this.routeQuestion(question, opts?.history, opts?.agentOverride);
     steps.push({
       step: steps.length + 1,
       kind: 'ROUTE',
@@ -252,6 +255,15 @@ export class AgentOrchestratorService {
       if (instExec.ok && instExec.data) {
         const rec = instExec.data as Record<string, unknown>;
         records.push(rec);
+        const recKind = String(rec.kind || '').toUpperCase();
+        if (!opts?.agentOverride && route.agent !== 'RECON_AGENT') {
+          const inferredAgent: SpecialistAgent | null =
+            recKind === 'LC' || recKind === 'SBLC' ? 'LC_AGENT' : recKind === 'BG' ? 'BG_AGENT' : null;
+          if (inferredAgent && inferredAgent !== route.agent) {
+            route = { agent: inferredAgent, reason: `Matched fetched ${recKind} instrument ${entities.dealRef}.` };
+            steps[0] = { ...steps[0], label: `Routed to ${route.agent}`, summary: route.reason };
+          }
+        }
         await runTool('get_documents', { ref: String(rec.deal_no || entities.dealRef) });
         await runTool('get_blockers', { deal_no: String(rec.deal_no || entities.dealRef) });
       }
@@ -358,7 +370,14 @@ export class AgentOrchestratorService {
     });
 
     const isStub = llmRes.provider === 'stub' || llmRes.provider === 'stub-fallback';
-    const finalAnswer = isStub ? this.buildGroundedStubAnswer(route.agent, toolExecs, ragHits.map((h) => h.source)) : llmRes.text;
+    const finalAnswer = isStub
+      ? this.buildGroundedStubAnswer(
+          route.agent,
+          toolExecs,
+          ragHits.map((h) => h.source),
+          llmRes.provider === 'stub-fallback' ? llmRes.text : undefined,
+        )
+      : llmRes.text;
 
     // 6. Verify cited bank references against fetched records
     const allowedRefs = records.flatMap((r) => [String(r.deal_no || ''), String(r.bank_ref_no || '')]).filter(Boolean);
@@ -474,8 +493,16 @@ export class AgentOrchestratorService {
       });
   }
 
-  private buildGroundedStubAnswer(agent: SpecialistAgent, toolExecs: AgentToolExecution[], sources: string[]): string {
-    const lines: string[] = [`**${agent}** *(grounded tool summary — LLM_PROVIDER=stub)*`];
+  private buildGroundedStubAnswer(
+    agent: SpecialistAgent,
+    toolExecs: AgentToolExecution[],
+    sources: string[],
+    fallbackReason?: string,
+  ): string {
+    const header = fallbackReason
+      ? `**${agent}** *(grounded tool summary — LLM fallback)*`
+      : `**${agent}** *(grounded tool summary — LLM_PROVIDER=stub)*`;
+    const lines: string[] = [header];
     for (const e of toolExecs) {
       if (!e.ok || e.data == null) continue;
       const d = e.data as Record<string, any>;
@@ -496,7 +523,11 @@ export class AgentOrchestratorService {
     if (sources.length) {
       lines.push(`- **Policy sources:** ${sources.map((s) => `\`${s}\``).join(', ')}.`);
     }
-    lines.push('- *Configure `GEMINI_API_KEY` or `OLLAMA_BASE_URL` for full natural-language synthesis.*');
+    lines.push(
+      fallbackReason
+        ? `- *${fallbackReason}*`
+        : '- *Configure `GEMINI_API_KEY` or `OLLAMA_BASE_URL` for full natural-language synthesis.*',
+    );
     return lines.join('\n');
   }
 }

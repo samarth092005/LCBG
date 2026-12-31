@@ -412,7 +412,7 @@ export class AgentsController {
       };
     }
     const settings = await this.data.getSettingsMap();
-    const rows = await this.data.prisma.agentProposal.findMany({ orderBy: { createdAt: 'desc' }, take: 50 });
+    const rows = await this.data.prisma.agentProposal.findMany({ orderBy: { createdAt: 'desc' }, take: 200 });
     return serializeJson({
       enabled: Boolean(settings.agents_enabled),
       gates: [...APPROVAL_GATES],
@@ -527,7 +527,13 @@ export class AgentsController {
       const prop = (snap.agent_proposals || []).find((p: any) => String(p.id) === String(id));
       if (!prop) throw new NotFoundException('Proposal not found');
       if (String(prop.guardrail_result?.overall || '').toUpperCase() === 'BLOCK') {
-        throw new ConflictException('Approval blocked by G1–G11 guardrails.');
+        const failed = (prop.guardrail_result?.checks || [])
+          .filter((c: any) => String(c.status || '').toUpperCase() === 'BLOCK')
+          .map((c: any) => `${c.code || c.rule || 'RULE'}: ${c.reason || c.detail || 'Blocked'}`)
+          .join('; ');
+        throw new ConflictException(
+          failed ? `Approval blocked by guardrails — ${failed}` : 'Approval blocked by G1–G11 guardrails.',
+        );
       }
       this.auth.assertMakerNotChecker(prop.created_by || '', user.email, 'approval gate');
       const amt = Number(prop.amount_inr || 0);
@@ -552,9 +558,15 @@ export class AgentsController {
     }
     const existing = await this.data.prisma.agentProposal.findUnique({ where: { id: BigInt(id) } });
     if (!existing) throw new NotFoundException('Proposal not found');
-    const gr = (existing.guardrailResult || {}) as { overall?: string };
+    const gr = (existing.guardrailResult || {}) as { overall?: string; checks?: Array<{ code?: string; rule?: string; status?: string; reason?: string; detail?: string }> };
     if (String(gr.overall || '').toUpperCase() === 'BLOCK') {
-      throw new ConflictException('Approval blocked by G1–G11 guardrails.');
+      const failed = (gr.checks || [])
+        .filter((c) => String(c.status || '').toUpperCase() === 'BLOCK')
+        .map((c) => `${c.code || c.rule || 'RULE'}: ${c.reason || c.detail || 'Blocked'}`)
+        .join('; ');
+      throw new ConflictException(
+        failed ? `Approval blocked by guardrails — ${failed}` : 'Approval blocked by G1–G11 guardrails.',
+      );
     }
     const payload = (existing.payload || {}) as Record<string, unknown>;
     this.auth.assertMakerNotChecker(String(payload.created_by || ''), user.email, 'approval gate');
@@ -588,21 +600,23 @@ export class AgentsController {
   @Post('agents/proposals/:id/reject')
   async rejectProposal(
     @Param('id') id: string,
-    @Body() body: { note?: string },
+    @Body() body: { note?: string; action?: 'RETURN' | 'REJECT' },
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
+    const nextStatus = body?.action === 'REJECT' ? 'REJECTED' : 'RETURNED';
+    const noteText = (body?.note || '').trim() || (nextStatus === 'RETURNED' ? 'Returned for rework' : 'Rejected by reviewer');
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
       const prop = (snap.agent_proposals || []).find((p: any) => String(p.id) === String(id));
       if (!prop) throw new NotFoundException('Proposal not found');
-      prop.status = 'REJECTED';
+      prop.status = nextStatus;
       prop.reviewed_by = user.email;
-      prop.review_note = body?.note || 'Rejected by reviewer';
+      prop.review_note = noteText;
       prop.reviewed_at = new Date().toISOString();
       this.data.persistSnapshot();
-      await this.data.logEvent(user, 'APPROVAL_REJECTED', 'agent_proposal', id, null, { note: prop.review_note });
+      await this.data.logEvent(user, nextStatus === 'RETURNED' ? 'APPROVAL_RETURNED' : 'APPROVAL_REJECTED', 'agent_proposal', id, null, { note: noteText });
       return { ok: true, proposal: prop };
     }
     const existing = await this.data.prisma.agentProposal.findUnique({ where: { id: BigInt(id) } });
@@ -610,13 +624,13 @@ export class AgentsController {
     const updated = await this.data.prisma.agentProposal.update({
       where: { id: existing.id },
       data: {
-        status: 'REJECTED',
+        status: nextStatus,
         reviewedBy: user.id ? BigInt(user.id) : null,
-        reviewNote: body?.note || 'Rejected by reviewer',
+        reviewNote: noteText,
         reviewedAt: new Date(),
       },
     });
-    await this.data.logEvent(user, 'APPROVAL_REJECTED', 'agent_proposal', id, { status: existing.status }, { status: 'REJECTED', note: body?.note || 'Rejected by reviewer' });
-    return serializeJson({ ok: true, id, status: 'REJECTED', proposal: updated });
+    await this.data.logEvent(user, nextStatus === 'RETURNED' ? 'APPROVAL_RETURNED' : 'APPROVAL_REJECTED', 'agent_proposal', id, { status: existing.status }, { status: nextStatus, note: noteText });
+    return serializeJson({ ok: true, id, status: nextStatus, proposal: updated });
   }
 }
