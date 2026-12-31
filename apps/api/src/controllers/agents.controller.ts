@@ -527,9 +527,10 @@ export class AgentsController {
       const prop = (snap.agent_proposals || []).find((p: any) => String(p.id) === String(id));
       if (!prop) throw new NotFoundException('Proposal not found');
       if (String(prop.guardrail_result?.overall || '').toUpperCase() === 'BLOCK') {
-        const failed = (prop.guardrail_result?.checks || [])
+        const list = prop.guardrail_result?.rules || prop.guardrail_result?.checks || [];
+        const failed = list
           .filter((c: any) => String(c.status || '').toUpperCase() === 'BLOCK')
-          .map((c: any) => `${c.code || c.rule || 'RULE'}: ${c.reason || c.detail || 'Blocked'}`)
+          .map((c: any) => `${c.rule_id || c.code || c.rule || 'RULE'}: ${c.message || c.reason || c.detail || 'Blocked'}`)
           .join('; ');
         throw new ConflictException(
           failed ? `Approval blocked by guardrails — ${failed}` : 'Approval blocked by G1–G11 guardrails.',

@@ -338,7 +338,7 @@ def evaluate_daily_exceptions(
             if claim_gap_days < 365:
                 add(
                     "BG-04",
-                    "LOW",
+                    "INFO",
                     d,
                     f"BG claim period is {claim_gap_days}d (< 12 months) after expiry — flag for Legal review (Contract Act s.28 Exc. 3).",
                     rule_id="R04",

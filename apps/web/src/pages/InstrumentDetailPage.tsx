@@ -266,13 +266,21 @@ export const InstrumentDetailPage: React.FC<{
       waitNote = 'Nothing overdue — active and within validity.';
     }
 
-    // 6 Plain Stages — PROOF ONLY (Phase 0: zero guessed ticks! Unknown = not done)
+    // 6 Plain Stages — PROOF ONLY (Phase 0: zero guessed ticks! MISMATCH/REJECTED never count as verified proof)
     const docs: string[] = inst.docs || [];
+    const uploadedDocsList: any[] = Array.isArray(inst.uploaded_documents) ? inst.uploaded_documents : [];
+    const hasVerifiedDoc = (type: string) => {
+      const matching = uploadedDocsList.filter((u) => String(u.doc_type || '').toUpperCase() === type);
+      if (matching.length > 0) {
+        return matching.some((u) => !['MISMATCH', 'FAILED', 'REJECTED'].includes(String(u.extraction_status || '').toUpperCase()));
+      }
+      return docs.includes(type);
+    };
     const hasBankRef = Boolean(inst.bank_ref_no);
     const closed = inst.status === 'CLOSED';
-    const released = closed || docs.includes('RELEASE_LETTER') || docs.includes('ORIGINAL_RETURNED');
-    const hasDocArrival = docs.includes('DOC_ARRIVAL_ADVICE');
-    const hasAcceptance = docs.includes('ACCEPTANCE_ADVICE');
+    const released = closed || hasVerifiedDoc('RELEASE_LETTER') || hasVerifiedDoc('ORIGINAL_RETURNED');
+    const hasDocArrival = hasVerifiedDoc('DOC_ARRIVAL_ADVICE');
+    const hasAcceptance = hasVerifiedDoc('ACCEPTANCE_ADVICE');
     const pastValid = dEnd < 0 || released || closed;
     const pastClaim = (dClaim !== null && dClaim < 0) || released || closed;
     const invoked = inst.status === 'INVOKED';
@@ -468,7 +476,7 @@ export const InstrumentDetailPage: React.FC<{
             </div>
           )}
 
-          {tpl.showActionCard && tpl.actionMode === 'UC1_CLOSURE' ? (() => {
+          {(tpl.showActionCard && tpl.actionMode === 'UC1_CLOSURE') || (Array.isArray(inst.bank_events) && inst.bank_events.some((e: any) => e.event_type === 'CANCELLATION' && e.confirmation_status === 'PENDING_CONFIRMATION')) ? (() => {
             const ownerBy = inst.uc1_workflow?.owner_confirmed_by || '';
             const sameUser = Boolean(ownerBy && ownerBy.toLowerCase() === user.email.toLowerCase());
             const bankEvents: any[] = Array.isArray(inst.bank_events) ? inst.bank_events : [];
@@ -1122,6 +1130,37 @@ export const InstrumentDetailPage: React.FC<{
                                   }}
                                 >
                                   {c.done ? 'Re-open' : 'Clear Check'}
+                                </button>
+                              )}
+                              {c.auto && !c.done && ['APPROVER', 'CFO', 'TREASURY_HEAD', 'ADMIN'].includes(user.role) && (
+                                <button
+                                  type="button"
+                                  className="m-btn m-btn-sm m-btn-soft"
+                                  style={{ whiteSpace: 'nowrap' }}
+                                  onClick={async () => {
+                                    const reason = window.prompt(`Approver Override for ${c.item_code} (${c.item_label})\nEnter mandatory reason (>= 10 characters):`);
+                                    if (!reason || reason.trim().length < 10) {
+                                      onToast('Override cancelled — reason must be at least 10 characters.');
+                                      return;
+                                    }
+                                    try {
+                                      const firstDoc = (inst.uploaded_documents || [])[0];
+                                      await apiFetch(`/instruments/${id}/closure-checks/${c.item_code}`, user.email, {
+                                        method: 'POST',
+                                        body: JSON.stringify({
+                                          done: true,
+                                          note: reason.trim(),
+                                          document_id: firstDoc?.id ? String(firstDoc.id) : undefined,
+                                        }),
+                                      });
+                                      onToast(`${c.item_code} overridden by ${user.name}.`);
+                                      load();
+                                    } catch (e: unknown) {
+                                      onToast(e instanceof Error ? e.message : `Override failed for ${c.item_code}`);
+                                    }
+                                  }}
+                                >
+                                  Override
                                 </button>
                               )}
                             </div>
