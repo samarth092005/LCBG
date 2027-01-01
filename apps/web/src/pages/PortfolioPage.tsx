@@ -271,6 +271,7 @@ export const PortfolioPage: React.FC<{
             <thead>
               <tr>
                 <th>Status</th>
+                <th>Flag</th>
                 <th style={{ whiteSpace: 'nowrap' }}>{subTab === 'lcs' ? 'LC Number' : subTab === 'deals' ? 'Instrument Ref' : 'BG Number'}</th>
                 <th>Bank</th>
                 <th>{subTab === 'lcs' ? 'Supplier / Buyer' : subTab === 'bgs_received' ? 'Supplier / Applicant' : 'Beneficiary / Supplier'}</th>
@@ -284,16 +285,35 @@ export const PortfolioPage: React.FC<{
               {loading ? (
                 Array.from({ length: 6 }, (_, idx) => (
                   <tr key={`skel-${idx}`}>
-                    <td colSpan={8} style={{ padding: '0.65rem 0.5rem' }}>
+                    <td colSpan={9} style={{ padding: '0.65rem 0.5rem' }}>
                       <div className="skel" style={{ height: 20, width: '100%' }} />
                     </td>
                   </tr>
                 ))
               ) : rows.length === 0 ? (
-                <tr><td colSpan={8} style={{ textAlign: 'center', padding: '2rem', color: 'var(--m-muted)' }}>No deals match the current filter.</td></tr>
+                <tr><td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: 'var(--m-muted)' }}>No deals match the current filter.</td></tr>
               ) : rows.map((r) => (
                 <tr key={r.id} className="clickable" onClick={() => onInspect(r)}>
                   <td><StatusPill status={r.status} /></td>
+                  <td>
+                    {r.attention_flag ? (
+                      <span
+                        className="pill"
+                        style={{
+                          fontSize: 10.5,
+                          padding: '2px 7px',
+                          borderRadius: 999,
+                          background: 'rgba(245,158,11,0.14)',
+                          color: '#92400e',
+                          whiteSpace: 'nowrap',
+                        }}
+                      >
+                        {r.attention_flag}
+                      </span>
+                    ) : (
+                      <span style={{ fontSize: 11, color: 'var(--m-subtle)' }}>—</span>
+                    )}
+                  </td>
                   <td>
                     <div className="mono" style={{ fontSize: 12.5, fontWeight: 500 }}>{r.bank_ref_no || r.deal_no}</div>
                     <div style={{ fontSize: 11, color: 'var(--m-subtle)' }}>{r.bg_type || r.business || ''}</div>

@@ -94,7 +94,7 @@ export class AuthService {
       ? [
           // Option A: Clean 3-role demo setup (4 unique accounts, zero duplicate aliases)
           makeAccount('maker@demo.local', 'Amit Kulkarni', 'MAKER', 0, seedPw),
-          makeAccount('approver@demo.local', 'Priya Nair', 'APPROVER', 500_000_000, seedPw),
+          makeAccount('approver@demo.local', 'Vikram Mehta', 'APPROVER', 500_000_000, seedPw),
           makeAccount('viewer@demo.local', 'Kavita Shah', 'VIEWER', 0, seedPw),
         ]
       : [];
@@ -175,6 +175,13 @@ export class AuthService {
   assertApprover(role: string, actionLabel = 'this action'): void {
     if (normalizeRole(role) !== 'APPROVER') {
       throw new ForbiddenException(`Only APPROVER role is allowed to perform ${actionLabel}.`);
+    }
+  }
+
+  /** SEC-03: Strict maker-only endpoints (APPROVER decides, never submits maker steps). */
+  assertMakerOnly(role: string, actionLabel = 'this maker action'): void {
+    if (normalizeRole(role) !== 'MAKER') {
+      throw new ForbiddenException(`SEC-03: Only MAKER (Treasury Ops) may perform ${actionLabel}.`);
     }
   }
 

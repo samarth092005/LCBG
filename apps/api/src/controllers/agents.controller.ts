@@ -553,17 +553,32 @@ export class AgentsController {
           reqInst.status = 'APPROVED_CREATE_IN_SAP';
         }
       }
+      const doaTier = amt > 500_000_000 ? 'BOARD_ESCALATION' : amt > 50_000_000 ? 'CFO' : 'STANDARD';
       this.data.persistSnapshot();
-      await this.data.logEvent(user, 'APPROVAL_GRANTED', 'agent_proposal', id, null, { gate: prop.gate, amount_inr: amt, note: prop.review_note });
+      await this.data.logEvent(user, 'APPROVAL_GRANTED', 'agent_proposal', id, null, {
+        gate: prop.gate,
+        deal_no: prop.deal_no || null,
+        instrument_id: prop.instrument_id || null,
+        requester: prop.created_by || null,
+        approver: user.email,
+        doa_tier: doaTier,
+        amount_inr: amt,
+        note: prop.review_note,
+      });
       return { ok: true, proposal: prop };
     }
     const existing = await this.data.prisma.agentProposal.findUnique({ where: { id: BigInt(id) } });
     if (!existing) throw new NotFoundException('Proposal not found');
-    const gr = (existing.guardrailResult || {}) as { overall?: string; checks?: Array<{ code?: string; rule?: string; status?: string; reason?: string; detail?: string }> };
+    const gr = (existing.guardrailResult || {}) as {
+      overall?: string;
+      rules?: Array<{ rule_id?: string; code?: string; rule?: string; status?: string; message?: string; reason?: string; detail?: string }>;
+      checks?: Array<{ rule_id?: string; code?: string; rule?: string; status?: string; message?: string; reason?: string; detail?: string }>;
+    };
     if (String(gr.overall || '').toUpperCase() === 'BLOCK') {
-      const failed = (gr.checks || [])
+      const list = gr.rules || gr.checks || [];
+      const failed = list
         .filter((c) => String(c.status || '').toUpperCase() === 'BLOCK')
-        .map((c) => `${c.code || c.rule || 'RULE'}: ${c.reason || c.detail || 'Blocked'}`)
+        .map((c) => `${c.rule_id || c.code || c.rule || 'RULE'}: ${c.message || c.reason || c.detail || 'Blocked'}`)
         .join('; ');
       throw new ConflictException(
         failed ? `Approval blocked by guardrails — ${failed}` : 'Approval blocked by G1–G11 guardrails.',
@@ -594,7 +609,25 @@ export class AgentsController {
         });
       }
     }
-    await this.data.logEvent(user, 'APPROVAL_GRANTED', 'agent_proposal', id, { status: existing.status }, { status: 'APPROVED', note: body?.note || 'Approved' });
+    const doaTier = amt > 500_000_000 ? 'BOARD_ESCALATION' : amt > 50_000_000 ? 'CFO' : 'STANDARD';
+    await this.data.logEvent(
+      user,
+      'APPROVAL_GRANTED',
+      'agent_proposal',
+      id,
+      { status: existing.status },
+      {
+        status: 'APPROVED',
+        gate: existing.proposalType || existing.agent,
+        deal_no: payload.deal_no || null,
+        requester: payload.created_by || null,
+        approver: user.email,
+        doa_tier: doaTier,
+        amount_inr: amt,
+        note: body?.note || 'Approved',
+      },
+      existing.instrumentId,
+    );
     return serializeJson({ ok: true, id, status: 'APPROVED', proposal: updated });
   }
 
@@ -617,11 +650,19 @@ export class AgentsController {
       prop.review_note = noteText;
       prop.reviewed_at = new Date().toISOString();
       this.data.persistSnapshot();
-      await this.data.logEvent(user, nextStatus === 'RETURNED' ? 'APPROVAL_RETURNED' : 'APPROVAL_REJECTED', 'agent_proposal', id, null, { note: noteText });
+      await this.data.logEvent(user, nextStatus === 'RETURNED' ? 'APPROVAL_RETURNED' : 'APPROVAL_REJECTED', 'agent_proposal', id, null, {
+        gate: prop.gate,
+        deal_no: prop.deal_no || null,
+        instrument_id: prop.instrument_id || null,
+        requester: prop.created_by || null,
+        approver: user.email,
+        note: noteText,
+      });
       return { ok: true, proposal: prop };
     }
     const existing = await this.data.prisma.agentProposal.findUnique({ where: { id: BigInt(id) } });
     if (!existing) throw new NotFoundException('Proposal not found');
+    const rejPayload = (existing.payload || {}) as Record<string, unknown>;
     const updated = await this.data.prisma.agentProposal.update({
       where: { id: existing.id },
       data: {
@@ -631,7 +672,22 @@ export class AgentsController {
         reviewedAt: new Date(),
       },
     });
-    await this.data.logEvent(user, nextStatus === 'RETURNED' ? 'APPROVAL_RETURNED' : 'APPROVAL_REJECTED', 'agent_proposal', id, { status: existing.status }, { status: nextStatus, note: noteText });
+    await this.data.logEvent(
+      user,
+      nextStatus === 'RETURNED' ? 'APPROVAL_RETURNED' : 'APPROVAL_REJECTED',
+      'agent_proposal',
+      id,
+      { status: existing.status },
+      {
+        status: nextStatus,
+        gate: existing.proposalType || existing.agent,
+        deal_no: rejPayload.deal_no || null,
+        requester: rejPayload.created_by || null,
+        approver: user.email,
+        note: noteText,
+      },
+      existing.instrumentId,
+    );
     return serializeJson({ ok: true, id, status: nextStatus, proposal: updated });
   }
 }

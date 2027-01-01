@@ -1750,4 +1750,63 @@ export class InstrumentsController {
     await this.data.logEvent(user, `BG_${body.event_type}`, 'instrument', String(inst.id), null, ev);
     return { ok: true, event: ev, amount_inr: inst.amount_inr, required_margin_inr: inst.required_margin_inr, status: inst.status };
   }
+
+  /** P2 (RUL-07, RUL-08, RUL-15, WF-04): Unified case-level P2 checks & costed options. */
+  @Get('instruments/:id/p2-checks')
+  async getP2Checks(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    const asOf = await this.data.getAsOfDate();
+    let inst: any = null;
+    if (this.data.useSnapshot) {
+      inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+    } else {
+      const isNum = /^\d+$/.test(id);
+      const dbInst = await this.data.prisma.instrument.findFirst({
+        where: isNum ? { OR: [{ id: BigInt(id) }, { dealNo: id }] } : { dealNo: id },
+        include: { bank: true, counterparty: true, documents: true },
+      });
+      if (dbInst) inst = this.data.mapInstrument(dbInst);
+    }
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const amt = Number(inst.amount_inr || inst.amount || 0);
+    const rate = Number(inst.commission_rate ?? 0);
+    const extendCost6m = Math.round(amt * (rate / 100) * 0.5 * 100) / 100;
+    const isBg = String(inst.kind || '').toUpperCase().includes('BG');
+    const isReceivedBg = String(inst.kind || '').toUpperCase() === 'RECEIVED_BG';
+    const docs = new Set((inst.docs || []).map((d: string) => String(d).toUpperCase()));
+    return {
+      deal_no: inst.deal_no,
+      as_of: asOf,
+      kind: inst.kind,
+      extend_or_release: isBg
+        ? {
+            options: [
+              { code: 'EXTEND_6M', label: 'Extend 6 months', estimated_cost_inr: extendCost6m, commission_rate_pct: rate },
+              { code: 'RELEASE', label: 'Obtain release & close', estimated_cost_inr: 0, limit_freed_inr: amt },
+            ],
+            recommendation: rate > 0 ? 'Compare contract need vs renewal cost' : 'Commission rate missing — needs review',
+          }
+        : null,
+      received_bg_gate: isReceivedBg
+        ? {
+            verified: docs.has('BANK_VERIFICATION') || docs.has('BANK_CONFIRMATION'),
+            advance_blocked: !(docs.has('BANK_VERIFICATION') || docs.has('BANK_CONFIRMATION')),
+            sla_working_days: 5,
+          }
+        : null,
+      lc_closure_auto: !isBg
+        ? {
+            trm_settled: ['SETTLED', 'EXPIRED', 'CLOSED', 'REVERSED_IN_SAP'].includes(String(inst.status || '').toUpperCase()),
+            margin_release_proven: docs.has('FD_RELEASE_ADVICE') || Number(inst.required_margin_inr || 0) <= 0,
+          }
+        : null,
+      gates_map: {
+        CREATE: 'GATE_1_CREATION',
+        AMEND: 'GATE_2_INCREASE_EXTENSION',
+        DISCREPANCY_WAIVER: 'GATE_3_DISCREPANCY_WAIVER',
+        INVOCATION: 'GATE_4_INVOCATION_RESPONSE',
+        CLOSURE_NO_ORIGINAL: 'GATE_5_CLOSURE_NO_ORIGINAL',
+      },
+    };
+  }
 }

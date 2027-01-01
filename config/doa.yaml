@@ -1,27 +1,18 @@
-# TradeVault Delegation of Authority (DoA) Config (B3)
-# Strictly uses the 3 portal roles: MAKER, APPROVER, VIEWER.
-# Thresholds are in INR. Amounts above the highest band escalate to BOARD_REQUIRED (R13 fails if no approver band covers).
-
+version: 1
+# RUL-11: Single Approver model (Vikram Mehta — CFO / Approver)
+# Amounts in INR; above board_escalation_inr requires board escalation flag.
+default_approver:
+  email: approver@demo.local
+  name: Vikram Mehta
+  role: APPROVER
 bands:
-  BG:
-    - max_amount_inr: 100000000   # Up to Rs 10 cr
-      tier: APPROVER_L1
-      approver_role: APPROVER
-    - max_amount_inr: 500000000   # Up to Rs 50 cr
-      tier: APPROVER_L2
-      approver_role: APPROVER
-    - max_amount_inr: null        # Above Rs 50 cr -> escalation required
-      tier: BOARD_ESCALATION
-      approver_role: APPROVER
-      requires_escalation: true
-  LC:
-    - max_amount_inr: 150000000   # Up to Rs 15 cr
-      tier: APPROVER_L1
-      approver_role: APPROVER
-    - max_amount_inr: 500000000   # Up to Rs 50 cr
-      tier: APPROVER_L2
-      approver_role: APPROVER
-    - max_amount_inr: null        # Above Rs 50 cr -> escalation required
-      tier: BOARD_ESCALATION
-      approver_role: APPROVER
-      requires_escalation: true
+  - max_amount_inr: 50000000
+    approver_role: APPROVER
+    label: Standard (<= ₹5 cr)
+  - max_amount_inr: 500000000
+    approver_role: APPROVER
+    label: CFO (<= ₹50 cr)
+  - max_amount_inr: null
+    approver_role: APPROVER
+    escalation: BOARD
+    label: Board Escalation (> ₹50 cr)

@@ -169,6 +169,24 @@ export class EngineClientService {
     return runPythonJson<T>(script, payload, 10000);
   }
 
+  /** P1 (DAT-01): Fetch the exact 100 curated demo scenarios (S001-S100). */
+  async getCuratedScenarios<T = { as_of: string; mode: string; count: number; instruments: Array<Record<string, unknown>> }>(): Promise<T> {
+    if (this.baseUrl) {
+      const resp = await fetch(`${this.baseUrl}/scenarios/100`, {
+        method: 'GET',
+        headers: this.headers,
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!resp.ok) {
+        throw new Error(`Engine HTTP /scenarios/100 failed: ${resp.status}`);
+      }
+      return (await resp.json()) as T;
+    }
+    const script =
+      'import json; from lcbg_engine.dummy.scenario_generator import generate_curated_scenarios; print(json.dumps(generate_curated_scenarios()))';
+    return runPythonJson<T>(script, {}, 10000);
+  }
+
   /** N-09 / AR-3: Portal-vs-SAP closure reconciliation check. */
   async reconcilePortalVsSap<T = { breaks: Array<Record<string, unknown>> }>(
     instruments: Array<Record<string, unknown>>,

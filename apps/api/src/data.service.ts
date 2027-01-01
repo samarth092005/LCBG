@@ -133,7 +133,7 @@ export class DataService {
         return { id: 'maker-1', email: 'maker@demo.local', name: 'Amit Kulkarni', role: 'MAKER', is_finance_controller: false, profit_centers: [] };
       }
       if (lower === 'approver@demo.local') {
-        return { id: 'approver-1', email: 'approver@demo.local', name: 'Priya Nair', role: 'APPROVER', is_finance_controller: true, profit_centers: [] };
+        return { id: 'approver-1', email: 'approver@demo.local', name: 'Vikram Mehta', role: 'APPROVER', is_finance_controller: true, profit_centers: [] };
       }
       if (lower === 'viewer@demo.local') {
         return { id: 'viewer-1', email: 'viewer@demo.local', name: 'Kavita Shah', role: 'VIEWER', is_finance_controller: false, profit_centers: [] };

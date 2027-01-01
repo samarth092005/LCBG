@@ -24,6 +24,7 @@ from lcbg_engine.blockers import derive_blockers
 from lcbg_engine.config_engine import evaluate_config_rules
 from lcbg_engine.deal_state import build_deal_state
 from lcbg_engine.draft_package import build_draft_package
+from lcbg_engine.dummy.scenario_generator import generate_curated_scenarios
 from lcbg_engine.exceptions import evaluate_daily_exceptions
 from lcbg_engine.reconcile.engine import reconcile_portal_vs_sap
 
@@ -64,6 +65,13 @@ class EngineHandler(BaseHTTPRequestHandler):
         t0 = time.perf_counter()
         if self.path in ("/health", "/ready"):
             self._send_json(200, {"status": "ok", "service": "lcbg-engine", "ts": datetime.now(timezone.utc).isoformat()})
+            _log_json("http_request", method="GET", path=self.path, status=200, ms=round((time.perf_counter() - t0) * 1000, 2))
+            return
+        if self.path.startswith("/scenarios/100"):
+            if not self._is_authorized():
+                self._send_json(401, {"error": "Unauthorized: missing or invalid ENGINE_SERVICE_TOKEN"})
+                return
+            self._send_json(200, generate_curated_scenarios())
             _log_json("http_request", method="GET", path=self.path, status=200, ms=round((time.perf_counter() - t0) * 1000, 2))
             return
         self._send_json(404, {"error": f"Unknown route: {self.path}"})

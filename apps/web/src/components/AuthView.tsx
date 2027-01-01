@@ -10,7 +10,7 @@ export interface SessionUser {
 
 export const DEMO_USERS: SessionUser[] = [
   { email: 'maker@demo.local', name: 'Amit Kulkarni', role: 'MAKER', companyCode: '1000' },
-  { email: 'approver@demo.local', name: 'Priya Nair', role: 'APPROVER', companyCode: '1000' },
+  { email: 'approver@demo.local', name: 'Vikram Mehta', role: 'APPROVER', companyCode: '1000' },
   { email: 'viewer@demo.local', name: 'Kavita Shah', role: 'VIEWER', companyCode: '1000' },
 ];
 

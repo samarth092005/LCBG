@@ -87,7 +87,7 @@ export class AdminController {
       return {
         rows: [
           { id: 'maker-1', email: 'maker@demo.local', name: 'Amit Kulkarni', role: 'MAKER', is_finance_controller: false, profit_centers: [] },
-          { id: 'approver-1', email: 'approver@demo.local', name: 'Priya Nair', role: 'APPROVER', is_finance_controller: true, profit_centers: [] },
+          { id: 'approver-1', email: 'approver@demo.local', name: 'Vikram Mehta', role: 'APPROVER', is_finance_controller: true, profit_centers: [] },
           { id: 'viewer-1', email: 'viewer@demo.local', name: 'Kavita Shah', role: 'VIEWER', is_finance_controller: false, profit_centers: [] },
         ],
       };
@@ -315,5 +315,37 @@ export class AdminController {
     } catch (e: unknown) {
       return { ok: false, error: e instanceof Error ? e.message : 'Simulator execution failed' };
     }
+  }
+
+  /** P1 (DAT-01, DAT-02): Read the 100 curated demo scenarios (S001-S100). */
+  @Get('admin/scenarios')
+  async getCuratedScenarios(@Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    return this.engine.getCuratedScenarios();
+  }
+
+  /** P1 (DAT-05): Approver-only reset to the clean 100 curated scenarios. */
+  @Post('admin/demo/reset')
+  async resetDemoScenarios(@Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    this.auth.assertApprover(user.role, 'resetting demo scenarios');
+    const bundle = await this.engine.getCuratedScenarios();
+    if (this.data.useSnapshot) {
+      const snap = this.data.getSnapshot();
+      snap.instruments = bundle.instruments as any;
+      snap.as_of = bundle.as_of;
+      this.data.persistSnapshot();
+    }
+    await this.data.logEvent(user, 'DEMO_SCENARIOS_RESET', 'dataset', 'curated_100', null, {
+      count: bundle.count,
+      as_of: bundle.as_of,
+    });
+    return {
+      ok: true,
+      mode: bundle.mode,
+      count: bundle.count,
+      as_of: bundle.as_of,
+      note: 'Curated 100 scenarios (S001-S100) loaded.',
+    };
   }
 }

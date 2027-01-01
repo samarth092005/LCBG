@@ -1,0 +1,39 @@
+version: 1
+description: Scripted outside-world bank/seller replies for simulator clock demos (DAT-04)
+scripts:
+  - scenario_id: S004
+    trigger_after_days: 2
+    actor: BANK
+    event_type: MT700_ISSUED
+    doc_type: ISSUE_ADVICE
+    message: Bank transmits MT700 matching TRM deal terms.
+  - scenario_id: S015
+    trigger_after_days: 3
+    actor: SUPPLIER
+    event_type: MISSING_DOC_SUBMITTED
+    doc_type: CERTIFICATE_OF_ORIGIN
+    message: Supplier submits Certificate of Origin completing 46A checklist.
+  - scenario_id: S021
+    trigger_after_days: 1
+    actor: BANK
+    event_type: DISCREPANCY_NOTICE
+    doc_type: DISCREPANCY_ADVICE
+    message: Bank sends discrepancy notice; 5-banking-day clock active.
+  - scenario_id: S062
+    trigger_after_days: 4
+    actor: CONTRACT_OWNER
+    event_type: OWNER_DECISION
+    doc_type: OWNER_CONFIRMATION
+    message: Contract owner confirms obligation finished; release approved.
+  - scenario_id: S072
+    trigger_after_days: 5
+    actor: BANK
+    event_type: CANCELLATION_CONFIRMED
+    doc_type: CANCELLATION_ADVICE
+    message: Issuing bank confirms BG cancellation and releases limit.
+  - scenario_id: S081
+    trigger_after_days: 2
+    actor: ISSUING_BANK
+    event_type: BG_VERIFIED
+    doc_type: BANK_VERIFICATION
+    message: Issuing bank confirms received BG via SFMS; PO advance unblocked.

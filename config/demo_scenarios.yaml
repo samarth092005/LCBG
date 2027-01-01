@@ -1,0 +1,2204 @@
+version: 1
+as_of_note: offsets are days from the demo date (as_of); negative = in the past
+data_mode: MOCK
+scenarios:
+- id: S001
+  group: 1
+  group_name: Import LC - request and issuance
+  uc: UC4
+  kind: IMPORT_LC
+  bank: SBI
+  bank_ref: null
+  counterparty: Shandong Polymer Co Ltd
+  currency: USD
+  amount: 450000
+  start_offset_days: 0
+  expiry_offset_days: 150
+  claim_expiry_offset_days: null
+  status: Requested
+  attention_flag: ''
+  rules: R01 R02 R03 R05
+  docs_correct: PO, Pro forma invoice
+  docs_wrong: ''
+  open_item: Submit for Gate 1
+  owner: Treasury Ops
+  demo_point: Request filled from a real S21 PO and pro forma; all pre-checks green
+  next_status: In approval
+- id: S002
+  group: 1
+  group_name: Import LC - request and issuance
+  uc: UC4
+  kind: IMPORT_LC
+  bank: HDFC
+  bank_ref: null
+  counterparty: Pacific Resin Sdn Bhd
+  currency: USD
+  amount: 300000
+  start_offset_days: 0
+  expiry_offset_days: 120
+  claim_expiry_offset_days: null
+  status: In approval
+  attention_flag: ''
+  rules: R13
+  docs_correct: PO, Pro forma invoice
+  docs_wrong: ''
+  open_item: Approve creation (Gate 1)
+  owner: CFO / Approver
+  demo_point: Approver sees check results and recommendation on one line
+  next_status: Approved - create in SAP
+- id: S003
+  group: 1
+  group_name: Import LC - request and issuance
+  uc: UC4
+  kind: IMPORT_LC
+  bank: ICICI
+  bank_ref: null
+  counterparty: Vettori Macchine SpA
+  currency: EUR
+  amount: 600000
+  start_offset_days: 0
+  expiry_offset_days: 160
+  claim_expiry_offset_days: null
+  status: Approved - create in SAP
+  attention_flag: ''
+  rules: ''
+  docs_correct: PO, Pro forma invoice, Gate 1 approval
+  docs_wrong: ''
+  open_item: Create deal in TRM with request ID
+  owner: Treasury Ops
+  demo_point: Exact TRM entry steps shown; waits for S21 pull
+  next_status: Issued - awaiting advice
+- id: S004
+  group: 1
+  group_name: Import LC - request and issuance
+  uc: UC4
+  kind: IMPORT_LC
+  bank: AXIS
+  bank_ref: AXIS-LC-27-0004
+  counterparty: Midwest Extrusion Inc
+  currency: USD
+  amount: 250000
+  start_offset_days: -3
+  expiry_offset_days: 140
+  claim_expiry_offset_days: null
+  status: Issued - awaiting advice
+  attention_flag: ''
+  rules: ''
+  docs_correct: TRM deal
+  docs_wrong: ''
+  open_item: Upload MT700 from bank
+  owner: Bank
+  demo_point: Deal matched from S21 by request ID; waiting on MT700
+  next_status: Active
+- id: S005
+  group: 1
+  group_name: Import LC - request and issuance
+  uc: UC4
+  kind: IMPORT_LC
+  bank: KOTAK
+  bank_ref: KOTAK-LC-27-0005
+  counterparty: Nippon Valve Industries KK
+  currency: USD
+  amount: 400000
+  start_offset_days: -5
+  expiry_offset_days: 130
+  claim_expiry_offset_days: null
+  status: Issued - awaiting advice
+  attention_flag: MT700 differs from TRM
+  rules: ''
+  docs_correct: MT700
+  docs_wrong: MT700 with expiry 10 days earlier than TRM
+  open_item: Fix TRM or ask bank for MT707
+  owner: Treasury Ops
+  demo_point: Domain agent diffs MT700 against TRM field by field
+  next_status: Active
+- id: S006
+  group: 1
+  group_name: Import LC - request and issuance
+  uc: UC4
+  kind: IMPORT_LC
+  bank: ICICI
+  bank_ref: null
+  counterparty: Kessler Anlagenbau GmbH
+  currency: EUR
+  amount: 900000
+  start_offset_days: 0
+  expiry_offset_days: 150
+  claim_expiry_offset_days: null
+  status: Requested
+  attention_flag: Limit short
+  rules: R01
+  docs_correct: PO, Pro forma invoice
+  docs_wrong: ''
+  open_item: Choose other bank or ask limit increase
+  owner: Treasury Head
+  demo_point: R01 blocks; system drafts other-bank proposal (HDFC has headroom)
+  next_status: In approval
+- id: S007
+  group: 1
+  group_name: Import LC - request and issuance
+  uc: UC4
+  kind: IMPORT_LC
+  bank: SBI
+  bank_ref: null
+  counterparty: Shandong Polymer Co. Ltd.
+  currency: USD
+  amount: 200000
+  start_offset_days: 0
+  expiry_offset_days: 120
+  claim_expiry_offset_days: null
+  status: Requested
+  attention_flag: Name mismatch
+  rules: R02
+  docs_correct: PO, Pro forma invoice
+  docs_wrong: ''
+  open_item: Confirm exact beneficiary name
+  owner: Treasury Ops
+  demo_point: 'Side-by-side diff: PO says ''Co Ltd'', pro forma says ''Co. Ltd.'''
+  next_status: In approval
+- id: S008
+  group: 1
+  group_name: Import LC - request and issuance
+  uc: UC4
+  kind: IMPORT_LC
+  bank: HDFC
+  bank_ref: null
+  counterparty: Vettori Macchine SpA
+  currency: EUR
+  amount: 350000
+  start_offset_days: 0
+  expiry_offset_days: 20
+  claim_expiry_offset_days: null
+  status: Requested
+  attention_flag: Expiry too close to shipment
+  rules: R03
+  docs_correct: PO, Pro forma invoice
+  docs_wrong: ''
+  open_item: Move expiry to shipment + 21 days
+  owner: Treasury Ops
+  demo_point: 'R03: expiry must be at least presentation period after latest shipment'
+  next_status: In approval
+- id: S009
+  group: 1
+  group_name: Import LC - request and issuance
+  uc: Path B
+  kind: IMPORT_LC
+  bank: AXIS
+  bank_ref: AXIS-LC-27-0009
+  counterparty: Pacific Resin Sdn Bhd
+  currency: USD
+  amount: 300000
+  start_offset_days: -2
+  expiry_offset_days: 120
+  claim_expiry_offset_days: null
+  status: Imported - checking
+  attention_flag: Possible duplicate
+  rules: Duplicate check
+  docs_correct: TRM deal
+  docs_wrong: ''
+  open_item: Confirm or cancel duplicate
+  owner: Treasury Ops
+  demo_point: 'Same PO, bank and amount as an existing LC: blocked, not merged'
+  next_status: Active
+- id: S010
+  group: 1
+  group_name: Import LC - request and issuance
+  uc: Path B
+  kind: IMPORT_LC
+  bank: SBI
+  bank_ref: SBI-LC-27-0010
+  counterparty: Midwest Extrusion Inc
+  currency: USD
+  amount: 500000
+  start_offset_days: -4
+  expiry_offset_days: 140
+  claim_expiry_offset_days: null
+  status: Imported - checking
+  attention_flag: Created without approval
+  rules: R13
+  docs_correct: TRM deal
+  docs_wrong: ''
+  open_item: Record approval or reverse deal
+  owner: CFO / Approver
+  demo_point: 'LC keyed straight into S21 with no Gate 1 and no TRM checker: exception'
+  next_status: Active
+- id: S011
+  group: 2
+  group_name: Import LC - shipment and documents
+  uc: UC5
+  kind: IMPORT_LC
+  bank: HDFC
+  bank_ref: HDFC-LC-27-0011
+  counterparty: Pacific Resin Sdn Bhd
+  currency: USD
+  amount: 350000
+  start_offset_days: -40
+  expiry_offset_days: 110
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: ''
+  rules: ''
+  docs_correct: MT700
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Healthy sight LC, waiting for shipment; nobody's queue
+  next_status: Utilised
+- id: S012
+  group: 2
+  group_name: Import LC - shipment and documents
+  uc: UC5
+  kind: IMPORT_LC
+  bank: SBI
+  bank_ref: SBI-LC-27-0012
+  counterparty: Shandong Polymer Co Ltd
+  currency: USD
+  amount: 280000
+  start_offset_days: -60
+  expiry_offset_days: 45
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: Latest shipment in 7 days
+  rules: R03
+  docs_correct: MT700
+  docs_wrong: ''
+  open_item: Chase seller for shipment
+  owner: Seller
+  demo_point: Timer 7 days before 44C; draft chase to seller
+  next_status: Utilised
+- id: S013
+  group: 2
+  group_name: Import LC - shipment and documents
+  uc: UC5
+  kind: IMPORT_LC
+  bank: ICICI
+  bank_ref: ICICI-LC-27-0013
+  counterparty: Vettori Macchine SpA
+  currency: EUR
+  amount: 420000
+  start_offset_days: -90
+  expiry_offset_days: 30
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: Shipment date passed, nothing shipped
+  rules: R03
+  docs_correct: MT700
+  docs_wrong: ''
+  open_item: Decide amend or let expire
+  owner: Treasury Ops
+  demo_point: 'Seller missed 44C; options: extend via amendment or release'
+  next_status: Amended
+- id: S014
+  group: 2
+  group_name: Import LC - shipment and documents
+  uc: UC5
+  kind: IMPORT_LC
+  bank: AXIS
+  bank_ref: AXIS-LC-27-0014
+  counterparty: Midwest Extrusion Inc
+  currency: USD
+  amount: 300000
+  start_offset_days: -70
+  expiry_offset_days: 60
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: ''
+  rules: R06 R07
+  docs_correct: MT700, Invoice, B/L, Packing list, CoO, Insurance
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: 'Clean presentation: every field matched in the check table'
+  next_status: Utilised
+- id: S015
+  group: 2
+  group_name: Import LC - shipment and documents
+  uc: UC5
+  kind: IMPORT_LC
+  bank: KOTAK
+  bank_ref: KOTAK-LC-27-0015
+  counterparty: Nippon Valve Industries KK
+  currency: USD
+  amount: 250000
+  start_offset_days: -65
+  expiry_offset_days: 55
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: Missing 46A document
+  rules: R07
+  docs_correct: MT700, Invoice, B/L, Packing list
+  docs_wrong: Certificate of origin missing
+  open_item: Chase seller for CoO
+  owner: Seller
+  demo_point: 46A parsed into a checklist; one item missing
+  next_status: Utilised
+- id: S016
+  group: 2
+  group_name: Import LC - shipment and documents
+  uc: UC5
+  kind: IMPORT_LC
+  bank: HDFC
+  bank_ref: HDFC-LC-27-0016
+  counterparty: Kessler Anlagenbau GmbH
+  currency: EUR
+  amount: 500000
+  start_offset_days: -80
+  expiry_offset_days: 40
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: Invoice over tolerance
+  rules: R06
+  docs_correct: MT700, B/L, Packing list
+  docs_wrong: Invoice 6% above LC amount, tolerance 5%
+  open_item: Decide waiver
+  owner: CFO / Approver
+  demo_point: Invoice amount vs LC x (1 + 39A)
+  next_status: Utilised
+- id: S017
+  group: 2
+  group_name: Import LC - shipment and documents
+  uc: UC5
+  kind: IMPORT_LC
+  bank: SBI
+  bank_ref: SBI-LC-27-0017
+  counterparty: Pacific Resin Sdn Bhd
+  currency: USD
+  amount: 320000
+  start_offset_days: -85
+  expiry_offset_days: 35
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: Late presentation
+  rules: R07
+  docs_correct: MT700, Invoice, Packing list
+  docs_wrong: B/L on-board date 25 days before presentation
+  open_item: Decide waiver
+  owner: CFO / Approver
+  demo_point: 'Presented after 21 days from shipment: discrepant'
+  next_status: Utilised
+- id: S018
+  group: 2
+  group_name: Import LC - shipment and documents
+  uc: UC5
+  kind: IMPORT_LC
+  bank: ICICI
+  bank_ref: ICICI-LC-27-0018
+  counterparty: Shandong Polymer Co Ltd
+  currency: USD
+  amount: 260000
+  start_offset_days: -75
+  expiry_offset_days: 50
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: Late shipment
+  rules: R03 R07
+  docs_correct: MT700, Invoice, Packing list
+  docs_wrong: B/L on-board date after 44C
+  open_item: Decide waiver
+  owner: CFO / Approver
+  demo_point: B/L date, not invoice date, decides shipment (brief interpretation)
+  next_status: Utilised
+- id: S019
+  group: 2
+  group_name: Import LC - shipment and documents
+  uc: UC5
+  kind: IMPORT_LC
+  bank: AXIS
+  bank_ref: AXIS-LC-27-0019
+  counterparty: Vettori Macchine SpA
+  currency: EUR
+  amount: 700000
+  start_offset_days: -100
+  expiry_offset_days: 80
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: ''
+  rules: R06
+  docs_correct: MT700, Invoice 1, B/L 1
+  docs_wrong: ''
+  open_item: Wait for second shipment
+  owner: Seller
+  demo_point: Partial shipment 1 of 2; running balance shown
+  next_status: Utilised
+- id: S020
+  group: 2
+  group_name: Import LC - shipment and documents
+  uc: UC5
+  kind: IMPORT_LC
+  bank: KOTAK
+  bank_ref: KOTAK-LC-27-0020
+  counterparty: Midwest Extrusion Inc
+  currency: USD
+  amount: 380000
+  start_offset_days: -50
+  expiry_offset_days: 70
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: Low-confidence fields
+  rules: ''
+  docs_correct: MT700, scanned B/L
+  docs_wrong: B/L scan with two unreadable fields
+  open_item: Confirm two fields
+  owner: Treasury Ops
+  demo_point: OCR shows confidence; person confirms side by side
+  next_status: Utilised
+- id: S021
+  group: 3
+  group_name: Import LC - discrepancy, acceptance, payment
+  uc: UC5
+  kind: IMPORT_LC
+  bank: HDFC
+  bank_ref: HDFC-LC-27-0021
+  counterparty: Pacific Resin Sdn Bhd
+  currency: USD
+  amount: 300000
+  start_offset_days: -95
+  expiry_offset_days: 25
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: Discrepancy, 1 banking day left
+  rules: R07
+  docs_correct: MT700, MT734, Invoice, B/L
+  docs_wrong: Discrepancy notice lists 2 items
+  open_item: Waive or reject
+  owner: CFO / Approver
+  demo_point: 2-banking-day clock; waiver note drafted
+  next_status: Utilised
+- id: S022
+  group: 3
+  group_name: Import LC - discrepancy, acceptance, payment
+  uc: UC5
+  kind: IMPORT_LC
+  bank: SBI
+  bank_ref: SBI-LC-27-0022
+  counterparty: Shandong Polymer Co Ltd
+  currency: USD
+  amount: 240000
+  start_offset_days: -100
+  expiry_offset_days: 20
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: ''
+  rules: R07
+  docs_correct: MT734, Waiver approval
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Waiver approved with reason; continues to acceptance
+  next_status: Utilised
+- id: S023
+  group: 3
+  group_name: Import LC - discrepancy, acceptance, payment
+  uc: UC5
+  kind: IMPORT_LC
+  bank: ICICI
+  bank_ref: ICICI-LC-27-0023
+  counterparty: Vettori Macchine SpA
+  currency: EUR
+  amount: 330000
+  start_offset_days: -110
+  expiry_offset_days: 15
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: ''
+  rules: R07
+  docs_correct: MT734, Rejection note
+  docs_wrong: ''
+  open_item: Bank returns documents
+  owner: Bank
+  demo_point: 'Rejected: documents returned, LC balance restored'
+  next_status: Active
+- id: S024
+  group: 3
+  group_name: Import LC - discrepancy, acceptance, payment
+  uc: UC5
+  kind: IMPORT_LC
+  bank: AXIS
+  bank_ref: AXIS-LC-27-0024
+  counterparty: Midwest Extrusion Inc
+  currency: USD
+  amount: 450000
+  start_offset_days: -120
+  expiry_offset_days: 60
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: ''
+  rules: ''
+  docs_correct: Acceptance advice
+  docs_wrong: ''
+  open_item: Fund by maturity
+  owner: Treasury Ops
+  demo_point: Usance 90 days accepted; maturity fixed from advice
+  next_status: Utilised
+- id: S025
+  group: 3
+  group_name: Import LC - discrepancy, acceptance, payment
+  uc: UC5
+  kind: IMPORT_LC
+  bank: KOTAK
+  bank_ref: KOTAK-LC-27-0025
+  counterparty: Nippon Valve Industries KK
+  currency: USD
+  amount: 350000
+  start_offset_days: -150
+  expiry_offset_days: 10
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: Usance due in 7 days, no funding
+  rules: ''
+  docs_correct: Acceptance advice
+  docs_wrong: ''
+  open_item: Confirm funding
+  owner: Treasury Ops
+  demo_point: Usance maturity ladder alert
+  next_status: Utilised
+- id: S026
+  group: 3
+  group_name: Import LC - discrepancy, acceptance, payment
+  uc: UC5
+  kind: IMPORT_LC
+  bank: HDFC
+  bank_ref: HDFC-LC-27-0026
+  counterparty: Kessler Anlagenbau GmbH
+  currency: EUR
+  amount: 800000
+  start_offset_days: -200
+  expiry_offset_days: 90
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: ''
+  rules: R14
+  docs_correct: Acceptance advice
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: 180-day usance in EUR; FX revaluation at period end
+  next_status: Utilised
+- id: S027
+  group: 3
+  group_name: Import LC - discrepancy, acceptance, payment
+  uc: UC5
+  kind: IMPORT_LC
+  bank: SBI
+  bank_ref: SBI-LC-27-0027
+  counterparty: Pacific Resin Sdn Bhd
+  currency: USD
+  amount: 290000
+  start_offset_days: -130
+  expiry_offset_days: -10
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: Bill of Entry pending
+  rules: R12
+  docs_correct: Payment advice, Statement debit
+  docs_wrong: ''
+  open_item: Upload Bill of Entry
+  owner: Import desk
+  demo_point: Paid; BoE asked; IDPMS clock running
+  next_status: Closed
+- id: S028
+  group: 3
+  group_name: Import LC - discrepancy, acceptance, payment
+  uc: UC5
+  kind: IMPORT_LC
+  bank: ICICI
+  bank_ref: ICICI-LC-27-0028
+  counterparty: Shandong Polymer Co Ltd
+  currency: USD
+  amount: 270000
+  start_offset_days: -320
+  expiry_offset_days: -200
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: BoE missing 6+ months after payment
+  rules: R12
+  docs_correct: Payment advice
+  docs_wrong: ''
+  open_item: Upload Bill of Entry urgently
+  owner: Import desk
+  demo_point: IDPMS risk exception
+  next_status: Closed
+- id: S029
+  group: 3
+  group_name: Import LC - discrepancy, acceptance, payment
+  uc: UC5
+  kind: IMPORT_LC
+  bank: AXIS
+  bank_ref: AXIS-LC-27-0029
+  counterparty: Vettori Macchine SpA
+  currency: EUR
+  amount: 650000
+  start_offset_days: -140
+  expiry_offset_days: 40
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: ''
+  rules: ''
+  docs_correct: Acceptance advice, Buyer's credit sanction
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Usance refinanced by buyer's credit; linked financing deal
+  next_status: Utilised
+- id: S030
+  group: 3
+  group_name: Import LC - discrepancy, acceptance, payment
+  uc: UC5
+  kind: IMPORT_LC
+  bank: KOTAK
+  bank_ref: KOTAK-LC-27-0030
+  counterparty: Midwest Extrusion Inc
+  currency: USD
+  amount: 200000
+  start_offset_days: -45
+  expiry_offset_days: 100
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: ''
+  rules: ''
+  docs_correct: MT700 (red clause), Advance payment advice
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: 'Red clause: advance drawn before shipment is valid'
+  next_status: Utilised
+- id: S031
+  group: 4
+  group_name: Import LC - amendments and special types
+  uc: UC6
+  kind: IMPORT_LC
+  bank: HDFC
+  bank_ref: HDFC-LC-27-0031
+  counterparty: Pacific Resin Sdn Bhd
+  currency: USD
+  amount: 400000
+  start_offset_days: -60
+  expiry_offset_days: 90
+  claim_expiry_offset_days: null
+  status: Amended
+  attention_flag: Awaiting beneficiary acceptance
+  rules: R08 R13
+  docs_correct: MT707, Amendment approval
+  docs_wrong: ''
+  open_item: Record beneficiary acceptance
+  owner: Bank
+  demo_point: 'Amount increase: version 2 held until accepted'
+  next_status: Active
+- id: S032
+  group: 4
+  group_name: Import LC - amendments and special types
+  uc: UC6
+  kind: IMPORT_LC
+  bank: SBI
+  bank_ref: SBI-LC-27-0032
+  counterparty: Shandong Polymer Co Ltd
+  currency: USD
+  amount: 300000
+  start_offset_days: -80
+  expiry_offset_days: 60
+  claim_expiry_offset_days: null
+  status: Amended
+  attention_flag: ''
+  rules: R03 R13
+  docs_correct: MT707, Acceptance
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Expiry extension approved and accepted; version history
+  next_status: Active
+- id: S033
+  group: 4
+  group_name: Import LC - amendments and special types
+  uc: UC6
+  kind: IMPORT_LC
+  bank: ICICI
+  bank_ref: ICICI-LC-27-0033
+  counterparty: Vettori Macchine SpA
+  currency: EUR
+  amount: 380000
+  start_offset_days: -70
+  expiry_offset_days: 70
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: Amendment rejected
+  rules: R08
+  docs_correct: MT707, Rejection from beneficiary
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Partial acceptance = rejection; original terms stay
+  next_status: Active
+- id: S034
+  group: 4
+  group_name: Import LC - amendments and special types
+  uc: UC4
+  kind: IMPORT_LC
+  bank: AXIS
+  bank_ref: AXIS-LC-27-0034
+  counterparty: Midwest Extrusion Inc
+  currency: USD
+  amount: 500000
+  start_offset_days: -50
+  expiry_offset_days: 110
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: ''
+  rules: ''
+  docs_correct: MT700, Confirmation advice
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: 'Confirmed LC: second bank as party, confirmation fee flow'
+  next_status: Utilised
+- id: S035
+  group: 4
+  group_name: Import LC - amendments and special types
+  uc: UC4
+  kind: IMPORT_LC
+  bank: KOTAK
+  bank_ref: KOTAK-LC-27-0035
+  counterparty: Nippon Valve Industries KK
+  currency: USD
+  amount: 150000
+  start_offset_days: -180
+  expiry_offset_days: 180
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: ''
+  rules: R06
+  docs_correct: MT700 (revolving)
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: 'Revolving LC: 4 of 6 revolutions used'
+  next_status: Utilised
+- id: S036
+  group: 4
+  group_name: Import LC - amendments and special types
+  uc: UC4
+  kind: IMPORT_LC
+  bank: HDFC
+  bank_ref: HDFC-LC-27-0036
+  counterparty: Kessler Anlagenbau GmbH
+  currency: EUR
+  amount: 450000
+  start_offset_days: -40
+  expiry_offset_days: 120
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: ''
+  rules: ''
+  docs_correct: MT700 (transferable), Transfer advice
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Transferable LC with second beneficiary
+  next_status: Utilised
+- id: S037
+  group: 4
+  group_name: Import LC - amendments and special types
+  uc: UC4
+  kind: IMPORT_LC
+  bank: SBI
+  bank_ref: SBI-LC-27-0037
+  counterparty: Pacific Resin Sdn Bhd
+  currency: USD
+  amount: 300000
+  start_offset_days: -30
+  expiry_offset_days: 100
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: ''
+  rules: ''
+  docs_correct: MT700, Master export LC
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Back-to-back LC linked to an export LC
+  next_status: Utilised
+- id: S038
+  group: 4
+  group_name: Import LC - amendments and special types
+  uc: UC4
+  kind: SBLC
+  bank: ICICI
+  bank_ref: ICICI-SBLC-27-0038
+  counterparty: Shandong Polymer Co Ltd
+  currency: USD
+  amount: 250000
+  start_offset_days: -120
+  expiry_offset_days: 200
+  claim_expiry_offset_days: 260
+  status: Active
+  attention_flag: ''
+  rules: R04
+  docs_correct: SBLC copy
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: SBLC follows BG lifecycle logic though category 850
+  next_status: Released
+- id: S039
+  group: 4
+  group_name: Import LC - amendments and special types
+  uc: UC5
+  kind: IMPORT_LC
+  bank: AXIS
+  bank_ref: AXIS-LC-27-0039
+  counterparty: Vettori Macchine SpA
+  currency: EUR
+  amount: 400000
+  start_offset_days: -140
+  expiry_offset_days: 12
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: Expiry in 15 days, unused balance
+  rules: ''
+  docs_correct: MT700
+  docs_wrong: ''
+  open_item: Decide release of unused balance
+  owner: Treasury Ops
+  demo_point: LC near expiry with balance and no shipment advice
+  next_status: Expired
+- id: S040
+  group: 4
+  group_name: Import LC - amendments and special types
+  uc: UC5
+  kind: IMPORT_LC
+  bank: KOTAK
+  bank_ref: KOTAK-LC-27-0040
+  counterparty: Midwest Extrusion Inc
+  currency: USD
+  amount: 260000
+  start_offset_days: -200
+  expiry_offset_days: -10
+  claim_expiry_offset_days: null
+  status: Expired
+  attention_flag: Limit and margin still blocked
+  rules: ''
+  docs_correct: MT700
+  docs_wrong: ''
+  open_item: Send cancellation to bank
+  owner: Treasury Ops
+  demo_point: 'Expired unutilised: release limit and margin'
+  next_status: Closed
+- id: S041
+  group: 5
+  group_name: Export and inland LC
+  uc: Export
+  kind: EXPORT_LC
+  bank: HDFC
+  bank_ref: HDFC-ELC-27-0041
+  counterparty: Pacific Resin Sdn Bhd
+  currency: USD
+  amount: 500000
+  start_offset_days: -10
+  expiry_offset_days: 120
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: ''
+  rules: ''
+  docs_correct: Advice of export LC, SO
+  docs_wrong: ''
+  open_item: Prepare shipment
+  owner: Export desk
+  demo_point: Export LC advised; SO delivery released by LC
+  next_status: Utilised
+- id: S042
+  group: 5
+  group_name: Export and inland LC
+  uc: Export
+  kind: EXPORT_LC
+  bank: SBI
+  bank_ref: SBI-ELC-27-0042
+  counterparty: Midwest Extrusion Inc
+  currency: USD
+  amount: 350000
+  start_offset_days: -40
+  expiry_offset_days: 60
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: ''
+  rules: ''
+  docs_correct: Invoice, B/L, CoO prepared
+  docs_wrong: ''
+  open_item: Present to negotiating bank
+  owner: Export desk
+  demo_point: Our own documents checked against LC before presenting
+  next_status: Utilised
+- id: S043
+  group: 5
+  group_name: Export and inland LC
+  uc: Export
+  kind: EXPORT_LC
+  bank: ICICI
+  bank_ref: ICICI-ELC-27-0043
+  counterparty: Vettori Macchine SpA
+  currency: EUR
+  amount: 300000
+  start_offset_days: -60
+  expiry_offset_days: 30
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: Discrepancy at our cost
+  rules: R07
+  docs_correct: MT734
+  docs_wrong: B/L date after latest shipment
+  open_item: Fix and re-present
+  owner: Export desk
+  demo_point: Discrepancy cost sits with us on export side
+  next_status: Utilised
+- id: S044
+  group: 5
+  group_name: Export and inland LC
+  uc: Export
+  kind: EXPORT_LC
+  bank: AXIS
+  bank_ref: AXIS-ELC-27-0044
+  counterparty: Nippon Valve Industries KK
+  currency: USD
+  amount: 400000
+  start_offset_days: -120
+  expiry_offset_days: -20
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: EDPMS realisation pending
+  rules: R12
+  docs_correct: Shipping bill, Realisation advice pending
+  docs_wrong: ''
+  open_item: Follow up realisation
+  owner: Export desk
+  demo_point: Proceeds realised, EDPMS closure pending
+  next_status: Closed
+- id: S045
+  group: 5
+  group_name: Export and inland LC
+  uc: Export
+  kind: EXPORT_LC
+  bank: KOTAK
+  bank_ref: KOTAK-ELC-27-0045
+  counterparty: Shandong Polymer Co Ltd
+  currency: USD
+  amount: 250000
+  start_offset_days: -290
+  expiry_offset_days: -230
+  claim_expiry_offset_days: null
+  status: Utilised
+  attention_flag: EDPMS overdue (9 months)
+  rules: R12
+  docs_correct: Shipping bill
+  docs_wrong: ''
+  open_item: Escalate realisation
+  owner: Treasury Head
+  demo_point: Export realisation beyond permitted period
+  next_status: Closed
+- id: S046
+  group: 5
+  group_name: Export and inland LC
+  uc: Export
+  kind: EXPORT_LC
+  bank: HDFC
+  bank_ref: HDFC-ELC-27-0046
+  counterparty: Kessler Anlagenbau GmbH
+  currency: EUR
+  amount: 600000
+  start_offset_days: -20
+  expiry_offset_days: 150
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: ''
+  rules: ''
+  docs_correct: Advice, Confirmation by HDFC
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: 'Confirmed export LC: ''advised without engagement'' vs confirmed'
+  next_status: Utilised
+- id: S047
+  group: 5
+  group_name: Export and inland LC
+  uc: Export
+  kind: EXPORT_LC
+  bank: SBI
+  bank_ref: SBI-ELC-27-0047
+  counterparty: Pacific Resin Sdn Bhd
+  currency: USD
+  amount: 200000
+  start_offset_days: -100
+  expiry_offset_days: 10
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: Expiring, no shipment
+  rules: ''
+  docs_correct: Advice
+  docs_wrong: ''
+  open_item: Ask buyer to extend
+  owner: Export desk
+  demo_point: Export LC near expiry with goods not shipped
+  next_status: Expired
+- id: S048
+  group: 5
+  group_name: Export and inland LC
+  uc: Export
+  kind: EXPORT_LC
+  bank: ICICI
+  bank_ref: null
+  counterparty: Midwest Extrusion Inc
+  currency: USD
+  amount: 450000
+  start_offset_days: 0
+  expiry_offset_days: 0
+  claim_expiry_offset_days: null
+  status: Requested
+  attention_flag: SO without valid LC
+  rules: ''
+  docs_correct: SO
+  docs_wrong: ''
+  open_item: Wait for LC advice
+  owner: Buyer
+  demo_point: Delivery blocked until LC covers order value (SD financial document)
+  next_status: Active
+- id: S049
+  group: 5
+  group_name: Export and inland LC
+  uc: UC4
+  kind: INLAND_LC
+  bank: AXIS
+  bank_ref: AXIS-ILC-27-0049
+  counterparty: Gujarat Chemical Corp Ltd
+  currency: INR
+  amount: 20000000
+  start_offset_days: -30
+  expiry_offset_days: 90
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: ''
+  rules: ''
+  docs_correct: Inland LC advice
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Inland LC for domestic raw material
+  next_status: Utilised
+- id: S050
+  group: 5
+  group_name: Export and inland LC
+  uc: UC5
+  kind: INLAND_LC
+  bank: KOTAK
+  bank_ref: KOTAK-ILC-27-0050
+  counterparty: Sahyadri Builders Ltd
+  currency: INR
+  amount: 15000000
+  start_offset_days: -120
+  expiry_offset_days: -15
+  claim_expiry_offset_days: null
+  status: Closed
+  attention_flag: ''
+  rules: ''
+  docs_correct: Inland LC, Payment advice
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Inland LC paid and closed
+  next_status: Closed
+- id: S051
+  group: 6
+  group_name: Issued BG - issuance
+  uc: UC2
+  kind: ISSUED_BG
+  bank: SBI
+  bank_ref: null
+  counterparty: National Rural Roads Agency
+  currency: INR
+  amount: 30000000
+  start_offset_days: 0
+  expiry_offset_days: 365
+  claim_expiry_offset_days: 455
+  status: Requested
+  attention_flag: ''
+  rules: R01 R02 R04 R05
+  docs_correct: Tender document
+  docs_wrong: ''
+  open_item: Submit for Gate 1
+  owner: Treasury Ops
+  demo_point: 'Tender read: 10% performance security incl. taxes, NIT number found'
+  next_status: In approval
+- id: S052
+  group: 6
+  group_name: Issued BG - issuance
+  uc: UC2
+  kind: ISSUED_BG
+  bank: HDFC
+  bank_ref: null
+  counterparty: Metro Rail Infrastructure Board
+  currency: INR
+  amount: 25000000
+  start_offset_days: 0
+  expiry_offset_days: 365
+  claim_expiry_offset_days: 455
+  status: Requested
+  attention_flag: NIT number missing
+  rules: PSU format
+  docs_correct: Tender document, Draft BG
+  docs_wrong: Draft BG without NIT number
+  open_item: Add NIT number to draft
+  owner: Treasury Ops
+  demo_point: PSU formats reject BG without tender number
+  next_status: In approval
+- id: S053
+  group: 6
+  group_name: Issued BG - issuance
+  uc: UC2
+  kind: ISSUED_BG
+  bank: ICICI
+  bank_ref: null
+  counterparty: Public Works Department, Division 4
+  currency: INR
+  amount: 5000000
+  start_offset_days: 0
+  expiry_offset_days: 90
+  claim_expiry_offset_days: 120
+  status: In approval
+  attention_flag: ''
+  rules: R13
+  docs_correct: Tender
+  docs_wrong: ''
+  open_item: Approve creation
+  owner: CFO / Approver
+  demo_point: Bid / EMD BG, short validity
+  next_status: Approved - create in SAP
+- id: S054
+  group: 6
+  group_name: Issued BG - issuance
+  uc: UC2
+  kind: ISSUED_BG
+  bank: AXIS
+  bank_ref: null
+  counterparty: State Highways Development Authority
+  currency: INR
+  amount: 40000000
+  start_offset_days: 0
+  expiry_offset_days: 540
+  claim_expiry_offset_days: 630
+  status: Approved - create in SAP
+  attention_flag: ''
+  rules: ''
+  docs_correct: Contract, Gate 1 approval
+  docs_wrong: ''
+  open_item: Create 860 deal in TRM
+  owner: Treasury Ops
+  demo_point: Performance BG 10% of contract value
+  next_status: Issued - awaiting advice
+- id: S055
+  group: 6
+  group_name: Issued BG - issuance
+  uc: UC2
+  kind: ISSUED_BG
+  bank: KOTAK
+  bank_ref: KOTAK-BG-27-0055
+  counterparty: Smart City Special Purpose Vehicle
+  currency: INR
+  amount: 60000000
+  start_offset_days: -2
+  expiry_offset_days: 300
+  claim_expiry_offset_days: 390
+  status: Issued - awaiting advice
+  attention_flag: ''
+  rules: ''
+  docs_correct: TRM deal
+  docs_wrong: ''
+  open_item: Upload BG copy
+  owner: Bank
+  demo_point: Advance payment BG = 100% of advance
+  next_status: Active
+- id: S056
+  group: 6
+  group_name: Issued BG - issuance
+  uc: UC2
+  kind: ISSUED_BG
+  bank: SBI
+  bank_ref: SBI-BG-27-0056
+  counterparty: Port Trust Operations Division
+  currency: INR
+  amount: 35000000
+  start_offset_days: 0
+  expiry_offset_days: 400
+  claim_expiry_offset_days: 490
+  status: On hold
+  attention_flag: Beneficiary format rejected by bank
+  rules: R02
+  docs_correct: Beneficiary format, Bank comments
+  docs_wrong: Clause 7 not acceptable to bank
+  open_item: Negotiate format
+  owner: Legal
+  demo_point: 'Format loop: rejected clause highlighted'
+  next_status: Requested
+- id: S057
+  group: 6
+  group_name: Issued BG - issuance
+  uc: UC2
+  kind: ISSUED_BG
+  bank: HDFC
+  bank_ref: null
+  counterparty: Central Power Distribution Board
+  currency: INR
+  amount: 20000000
+  start_offset_days: 0
+  expiry_offset_days: 200
+  claim_expiry_offset_days: 290
+  status: Requested
+  attention_flag: Validity short of contract + DLP
+  rules: R04
+  docs_correct: Contract
+  docs_wrong: ''
+  open_item: Extend validity in request
+  owner: Treasury Ops
+  demo_point: Validity must cover contract end + defect liability period
+  next_status: In approval
+- id: S058
+  group: 6
+  group_name: Issued BG - issuance
+  uc: UC2
+  kind: ISSUED_BG
+  bank: ICICI
+  bank_ref: null
+  counterparty: Airport Infrastructure Authority
+  currency: INR
+  amount: 30000000
+  start_offset_days: 0
+  expiry_offset_days: 365
+  claim_expiry_offset_days: 455
+  status: Requested
+  attention_flag: ICICI BG limit above 90%
+  rules: R01
+  docs_correct: Contract
+  docs_wrong: ''
+  open_item: Choose other bank
+  owner: Treasury Head
+  demo_point: Headroom at ICICI too low; SBI suggested
+  next_status: In approval
+- id: S059
+  group: 6
+  group_name: Issued BG - issuance
+  uc: UC2
+  kind: ISSUED_BG
+  bank: SBI
+  bank_ref: null
+  counterparty: State Industrial Infrastructure Corp
+  currency: INR
+  amount: 80000000
+  start_offset_days: 0
+  expiry_offset_days: 365
+  claim_expiry_offset_days: 455
+  status: In approval
+  attention_flag: Needs CFO (above Rs 5 cr)
+  rules: R13
+  docs_correct: Contract
+  docs_wrong: ''
+  open_item: CFO approval
+  owner: CFO / Approver
+  demo_point: 'DoA: treasury head cannot approve this amount'
+  next_status: Approved - create in SAP
+- id: S060
+  group: 6
+  group_name: Issued BG - issuance
+  uc: UC2
+  kind: ISSUED_BG
+  bank: AXIS
+  bank_ref: AXIS-BG-27-0060
+  counterparty: Kessler Anlagenbau GmbH
+  currency: EUR
+  amount: 500000
+  start_offset_days: -10
+  expiry_offset_days: 365
+  claim_expiry_offset_days: 455
+  status: Active
+  attention_flag: ''
+  rules: ''
+  docs_correct: Counter-guarantee, Local BG copy
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: 'Foreign BG via correspondent bank: two linked deals'
+  next_status: Released
+- id: S061
+  group: 7
+  group_name: Issued BG - lifecycle and expiry
+  uc: UC1
+  kind: ISSUED_BG
+  bank: HDFC
+  bank_ref: HDFC-BG-27-0061
+  counterparty: Urban Water Supply Mission
+  currency: INR
+  amount: 30000000
+  start_offset_days: -120
+  expiry_offset_days: 245
+  claim_expiry_offset_days: 335
+  status: Active
+  attention_flag: ''
+  rules: ''
+  docs_correct: BG copy
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Healthy performance BG; no one's queue
+  next_status: Released
+- id: S062
+  group: 7
+  group_name: Issued BG - lifecycle and expiry
+  uc: UC1
+  kind: ISSUED_BG
+  bank: SBI
+  bank_ref: SBI-BG-27-0062
+  counterparty: State Housing Development Board
+  currency: INR
+  amount: 20000000
+  start_offset_days: -335
+  expiry_offset_days: 30
+  claim_expiry_offset_days: 120
+  status: Active
+  attention_flag: Expires in 30 days, no decision
+  rules: R09
+  docs_correct: BG copy, Completion certificate
+  docs_wrong: ''
+  open_item: Decide extend or release
+  owner: Contract owner
+  demo_point: 'Both options costed: extension commission vs release'
+  next_status: Released
+- id: S063
+  group: 7
+  group_name: Issued BG - lifecycle and expiry
+  uc: UC1
+  kind: ISSUED_BG
+  bank: ICICI
+  bank_ref: ICICI-BG-27-0063
+  counterparty: Irrigation Projects Authority
+  currency: INR
+  amount: 15000000
+  start_offset_days: -350
+  expiry_offset_days: 15
+  claim_expiry_offset_days: 105
+  status: Active
+  attention_flag: Expires in 15 days, no decision
+  rules: R09
+  docs_correct: BG copy
+  docs_wrong: ''
+  open_item: Decide extend or release
+  owner: Contract owner
+  demo_point: Second reminder; escalated to treasury head
+  next_status: Extended
+- id: S064
+  group: 7
+  group_name: Issued BG - lifecycle and expiry
+  uc: UC1
+  kind: ISSUED_BG
+  bank: AXIS
+  bank_ref: AXIS-BG-27-0064
+  counterparty: Municipal Corporation Water Works
+  currency: INR
+  amount: 10000000
+  start_offset_days: -358
+  expiry_offset_days: 7
+  claim_expiry_offset_days: 97
+  status: Active
+  attention_flag: Expires in 7 days, no decision
+  rules: R09
+  docs_correct: BG copy
+  docs_wrong: ''
+  open_item: Decide today
+  owner: CFO / Approver
+  demo_point: Third reminder goes to CFO
+  next_status: Released
+- id: S065
+  group: 7
+  group_name: Issued BG - lifecycle and expiry
+  uc: UC6
+  kind: ISSUED_BG
+  bank: KOTAK
+  bank_ref: KOTAK-BG-27-0065
+  counterparty: Regional Drainage & Sewerage Corp
+  currency: INR
+  amount: 12000000
+  start_offset_days: -400
+  expiry_offset_days: 180
+  claim_expiry_offset_days: 270
+  status: Extended
+  attention_flag: ''
+  rules: R04 R13
+  docs_correct: BG copy, MT767, Extension approval
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Extension approved; new commission period
+  next_status: Active
+- id: S066
+  group: 7
+  group_name: Issued BG - lifecycle and expiry
+  uc: UC1
+  kind: ISSUED_BG
+  bank: HDFC
+  bank_ref: HDFC-BG-27-0066
+  counterparty: Thermal Power Station Unit 3
+  currency: INR
+  amount: 25000000
+  start_offset_days: -300
+  expiry_offset_days: 45
+  claim_expiry_offset_days: 135
+  status: Active
+  attention_flag: Extend-or-pay demand
+  rules: R09
+  docs_correct: Demand letter
+  docs_wrong: ''
+  open_item: Extend or pay, deadline 10 days
+  owner: CFO / Approver
+  demo_point: Both options costed with deadline
+  next_status: Extended
+- id: S067
+  group: 7
+  group_name: Issued BG - lifecycle and expiry
+  uc: UC6
+  kind: ISSUED_BG
+  bank: SBI
+  bank_ref: SBI-BG-27-0067
+  counterparty: Metro Rail Infrastructure Board
+  currency: INR
+  amount: 40000000
+  start_offset_days: -200
+  expiry_offset_days: 300
+  claim_expiry_offset_days: 390
+  status: Reduced
+  attention_flag: ''
+  rules: ''
+  docs_correct: Milestone certificate, Bank reduction advice
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Step-down after milestone; commission recalculated
+  next_status: Active
+- id: S068
+  group: 7
+  group_name: Issued BG - lifecycle and expiry
+  uc: UC1
+  kind: ISSUED_BG
+  bank: ICICI
+  bank_ref: ICICI-BG-27-0068
+  counterparty: State Gas Pipeline Utility
+  currency: INR
+  amount: 8000000
+  start_offset_days: -340
+  expiry_offset_days: 25
+  claim_expiry_offset_days: 115
+  status: Active
+  attention_flag: Auto-renews after contract ended
+  rules: R09
+  docs_correct: BG copy (evergreen)
+  docs_wrong: ''
+  open_item: Send non-renewal notice
+  owner: Treasury Ops
+  demo_point: Evergreen BG would renew for a finished contract
+  next_status: Released
+- id: S069
+  group: 7
+  group_name: Issued BG - lifecycle and expiry
+  uc: UC1
+  kind: ISSUED_BG
+  bank: AXIS
+  bank_ref: AXIS-BG-27-0069
+  counterparty: Public Health Engineering Dept
+  currency: INR
+  amount: 18000000
+  start_offset_days: -400
+  expiry_offset_days: -35
+  claim_expiry_offset_days: 55
+  status: Active
+  attention_flag: Past validity, inside claim period
+  rules: R04
+  docs_correct: BG copy
+  docs_wrong: ''
+  open_item: Chase release letter
+  owner: Beneficiary
+  demo_point: Still live, still costing commission
+  next_status: Released
+- id: S070
+  group: 7
+  group_name: Issued BG - lifecycle and expiry
+  uc: UC1
+  kind: ISSUED_BG
+  bank: KOTAK
+  bank_ref: KOTAK-BG-27-0070
+  counterparty: Customs Commissionerate (Bond Desk)
+  currency: INR
+  amount: 10000000
+  start_offset_days: -500
+  expiry_offset_days: -130
+  claim_expiry_offset_days: -40
+  status: Expired
+  attention_flag: Past claim expiry, still open
+  rules: R11
+  docs_correct: BG copy
+  docs_wrong: ''
+  open_item: Ask bank to treat as cancelled
+  owner: Bank
+  demo_point: Limit and margin blocked for nothing; commission wasted in Rs
+  next_status: Closed
+- id: S071
+  group: 8
+  group_name: Issued BG - release, closure, invocation
+  uc: UC1
+  kind: ISSUED_BG
+  bank: HDFC
+  bank_ref: HDFC-BG-27-0071
+  counterparty: State Electricity Transmission Co
+  currency: INR
+  amount: 20000000
+  start_offset_days: -380
+  expiry_offset_days: -20
+  claim_expiry_offset_days: 70
+  status: Active
+  attention_flag: Release letter in, no bank cancellation
+  rules: R11
+  docs_correct: BG copy, Release letter
+  docs_wrong: ''
+  open_item: Request bank cancellation
+  owner: Bank
+  demo_point: Release letter alone does not close (R11)
+  next_status: Released
+- id: S072
+  group: 8
+  group_name: Issued BG - release, closure, invocation
+  uc: UC1
+  kind: ISSUED_BG
+  bank: SBI
+  bank_ref: SBI-BG-27-0072
+  counterparty: National Rural Roads Agency
+  currency: INR
+  amount: 15000000
+  start_offset_days: -400
+  expiry_offset_days: -40
+  claim_expiry_offset_days: 50
+  status: Released
+  attention_flag: Awaiting second-user confirmation
+  rules: R11
+  docs_correct: BG copy, Release letter, Cancellation advice
+  docs_wrong: ''
+  open_item: Confirm cancellation advice
+  owner: CFO / Approver
+  demo_point: Maker uploads, checker confirms
+  next_status: Closed
+- id: S073
+  group: 8
+  group_name: Issued BG - release, closure, invocation
+  uc: UC1
+  kind: ISSUED_BG
+  bank: ICICI
+  bank_ref: ICICI-BG-27-0073
+  counterparty: Industrial Pollution Control Board
+  currency: INR
+  amount: 30000000
+  start_offset_days: -450
+  expiry_offset_days: -90
+  claim_expiry_offset_days: -30
+  status: Closed
+  attention_flag: ''
+  rules: R11
+  docs_correct: BG copy, Release letter, Cancellation advice, Margin credit
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: 'Money freed card: limit, margin FD, commission stopped'
+  next_status: Closed
+- id: S074
+  group: 8
+  group_name: Issued BG - release, closure, invocation
+  uc: UC1
+  kind: ISSUED_BG
+  bank: AXIS
+  bank_ref: AXIS-BG-27-0074
+  counterparty: Smart City Special Purpose Vehicle
+  currency: INR
+  amount: 12000000
+  start_offset_days: -420
+  expiry_offset_days: -60
+  claim_expiry_offset_days: 30
+  status: Released
+  attention_flag: Original BG lost
+  rules: R11
+  docs_correct: Release letter, Indemnity bond
+  docs_wrong: ''
+  open_item: Closure without original (gate)
+  owner: CFO / Approver
+  demo_point: Alternate closure path with indemnity
+  next_status: Closed
+- id: S075
+  group: 8
+  group_name: Issued BG - release, closure, invocation
+  uc: UC1
+  kind: ISSUED_BG
+  bank: KOTAK
+  bank_ref: KOTAK-BG-27-0075
+  counterparty: State Highways Development Authority
+  currency: INR
+  amount: 25000000
+  start_offset_days: -250
+  expiry_offset_days: 100
+  claim_expiry_offset_days: 190
+  status: Invoked
+  attention_flag: Demand received
+  rules: ''
+  docs_correct: Demand letter
+  docs_wrong: ''
+  open_item: Respond to invocation
+  owner: CFO / Approver
+  demo_point: Immediate escalation; validity of demand checked
+  next_status: Closed
+- id: S076
+  group: 8
+  group_name: Issued BG - release, closure, invocation
+  uc: UC1
+  kind: ISSUED_BG
+  bank: HDFC
+  bank_ref: HDFC-BG-27-0076
+  counterparty: Port Trust Operations Division
+  currency: INR
+  amount: 10000000
+  start_offset_days: -300
+  expiry_offset_days: 20
+  claim_expiry_offset_days: 110
+  status: Invoked
+  attention_flag: ''
+  rules: ''
+  docs_correct: Demand letter, Bank debit
+  docs_wrong: ''
+  open_item: Record recovery action
+  owner: Legal
+  demo_point: Paid on first demand; legal log
+  next_status: Closed
+- id: S077
+  group: 8
+  group_name: Issued BG - release, closure, invocation
+  uc: UC7
+  kind: ISSUED_BG
+  bank: SBI
+  bank_ref: SBI-BG-27-0077
+  counterparty: Urban Water Supply Mission
+  currency: INR
+  amount: 8000000
+  start_offset_days: -500
+  expiry_offset_days: -150
+  claim_expiry_offset_days: -60
+  status: Closed
+  attention_flag: Commission charged after cancellation
+  rules: Recon
+  docs_correct: Cancellation advice, Bank statement
+  docs_wrong: Commission debit dated after cancellation
+  open_item: Ask bank for refund
+  owner: Bank
+  demo_point: Bank statement break; draft refund letter
+  next_status: Closed
+- id: S078
+  group: 8
+  group_name: Issued BG - release, closure, invocation
+  uc: UC7
+  kind: ISSUED_BG
+  bank: ICICI
+  bank_ref: ICICI-BG-27-0078
+  counterparty: State Housing Development Board
+  currency: INR
+  amount: 15000000
+  start_offset_days: -480
+  expiry_offset_days: -120
+  claim_expiry_offset_days: -30
+  status: Released
+  attention_flag: Margin FD not refunded
+  rules: Recon
+  docs_correct: Cancellation advice
+  docs_wrong: ''
+  open_item: Chase bank for margin
+  owner: Bank
+  demo_point: 'Money-back check fails: margin still held'
+  next_status: Closed
+- id: S079
+  group: 8
+  group_name: Issued BG - release, closure, invocation
+  uc: UC1
+  kind: ISSUED_BG
+  bank: AXIS
+  bank_ref: AXIS-BG-27-0079
+  counterparty: Irrigation Projects Authority
+  currency: INR
+  amount: 9000000
+  start_offset_days: -410
+  expiry_offset_days: -50
+  claim_expiry_offset_days: 40
+  status: Active
+  attention_flag: Bank silent 12 days
+  rules: ''
+  docs_correct: Cancellation request sent
+  docs_wrong: ''
+  open_item: Third reminder, then escalate
+  owner: Bank
+  demo_point: 'Case history: request, 2 reminders, no reply'
+  next_status: Released
+- id: S080
+  group: 8
+  group_name: Issued BG - release, closure, invocation
+  uc: UC1
+  kind: ISSUED_BG
+  bank: KOTAK
+  bank_ref: KOTAK-BG-27-0080
+  counterparty: Central Power Distribution Board
+  currency: INR
+  amount: 7000000
+  start_offset_days: -200
+  expiry_offset_days: 160
+  claim_expiry_offset_days: 250
+  status: Active
+  attention_flag: Conditional BG
+  rules: ''
+  docs_correct: BG copy (conditional wording)
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Domain agent flags conditional vs first-demand wording
+  next_status: Released
+- id: S081
+  group: 9
+  group_name: Received BG - verification
+  uc: UC3
+  kind: RECEIVED_BG
+  bank: HDFC
+  bank_ref: HDFC-RBG-27-0081
+  counterparty: Deccan Constructions Pvt Ltd
+  currency: INR
+  amount: 20000000
+  start_offset_days: -2
+  expiry_offset_days: 300
+  claim_expiry_offset_days: 390
+  status: Imported - checking
+  attention_flag: Awaiting bank verification
+  rules: R10
+  docs_correct: BG scan, PO
+  docs_wrong: ''
+  open_item: Send verification request
+  owner: Treasury Ops
+  demo_point: Advance blocked until verified
+  next_status: Active
+- id: S082
+  group: 9
+  group_name: Received BG - verification
+  uc: UC3
+  kind: RECEIVED_BG
+  bank: SBI
+  bank_ref: SBI-RBG-27-0082
+  counterparty: Apex Infra Projects LLP
+  currency: INR
+  amount: 15000000
+  start_offset_days: -10
+  expiry_offset_days: 280
+  claim_expiry_offset_days: 370
+  status: Active
+  attention_flag: ''
+  rules: R10
+  docs_correct: BG scan, SFMS confirmation
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Verified; PO advance released
+  next_status: Released
+- id: S083
+  group: 9
+  group_name: Received BG - verification
+  uc: UC3
+  kind: RECEIVED_BG
+  bank: ICICI
+  bank_ref: ICICI-RBG-27-0083
+  counterparty: Western Piping Systems Ltd
+  currency: INR
+  amount: 10000000
+  start_offset_days: -8
+  expiry_offset_days: 250
+  claim_expiry_offset_days: 340
+  status: Imported - checking
+  attention_flag: Not verified in 5 working days
+  rules: R10
+  docs_correct: BG scan
+  docs_wrong: ''
+  open_item: Chase issuing bank
+  owner: Supplier's bank
+  demo_point: Verification SLA breached
+  next_status: Active
+- id: S084
+  group: 9
+  group_name: Received BG - verification
+  uc: UC3
+  kind: RECEIVED_BG
+  bank: AXIS
+  bank_ref: AXIS-RBG-27-0084
+  counterparty: Meridian Polymers Pvt Ltd
+  currency: INR
+  amount: 12000000
+  start_offset_days: -6
+  expiry_offset_days: 200
+  claim_expiry_offset_days: 290
+  status: On hold
+  attention_flag: Verification failed
+  rules: R10
+  docs_correct: 'BG scan, Bank reply: no such BG'
+  docs_wrong: ''
+  open_item: Reject BG, inform purchase
+  owner: Purchase
+  demo_point: Fake BG caught; advance stays blocked
+  next_status: Closed
+- id: S085
+  group: 9
+  group_name: Received BG - verification
+  uc: UC3
+  kind: RECEIVED_BG
+  bank: KOTAK
+  bank_ref: KOTAK-RBG-27-0085
+  counterparty: Kaveri Projects Pvt Ltd
+  currency: INR
+  amount: 18000000
+  start_offset_days: -5
+  expiry_offset_days: 260
+  claim_expiry_offset_days: 350
+  status: Imported - checking
+  attention_flag: Beneficiary name mismatch
+  rules: R02
+  docs_correct: BG scan, PO
+  docs_wrong: Beneficiary written as our old name
+  open_item: Ask supplier for corrected BG
+  owner: Supplier
+  demo_point: Beneficiary must be our company exactly
+  next_status: Active
+- id: S086
+  group: 9
+  group_name: Received BG - verification
+  uc: UC3
+  kind: RECEIVED_BG
+  bank: HDFC
+  bank_ref: HDFC-RBG-27-0086
+  counterparty: Vindhya Engineering Ltd
+  currency: INR
+  amount: 5000000
+  start_offset_days: -4
+  expiry_offset_days: 240
+  claim_expiry_offset_days: 330
+  status: Imported - checking
+  attention_flag: Amount below required % of PO
+  rules: ''
+  docs_correct: BG scan, PO
+  docs_wrong: BG is 5% of PO, contract needs 10%
+  open_item: Ask supplier for top-up
+  owner: Supplier
+  demo_point: BG vs PO compare panel
+  next_status: Active
+- id: S087
+  group: 9
+  group_name: Received BG - verification
+  uc: UC3
+  kind: RECEIVED_BG
+  bank: SBI
+  bank_ref: SBI-RBG-27-0087
+  counterparty: Narmada Utilities Pvt Ltd
+  currency: INR
+  amount: 10000000
+  start_offset_days: -330
+  expiry_offset_days: 12
+  claim_expiry_offset_days: 102
+  status: Active
+  attention_flag: Expires while PO open
+  rules: ''
+  docs_correct: BG scan, SFMS confirmation
+  docs_wrong: ''
+  open_item: Ask extension or invoke
+  owner: Purchase
+  demo_point: Received BG expiring with contract still running
+  next_status: Extended
+- id: S088
+  group: 9
+  group_name: Received BG - verification
+  uc: UC3
+  kind: RECEIVED_BG
+  bank: ICICI
+  bank_ref: ICICI-RBG-27-0088
+  counterparty: Konkan Valves & Fittings LLP
+  currency: INR
+  amount: 8000000
+  start_offset_days: -380
+  expiry_offset_days: 60
+  claim_expiry_offset_days: 150
+  status: Active
+  attention_flag: Live but contract closed, return due
+  rules: ''
+  docs_correct: BG scan, SFMS confirmation, Completion
+  docs_wrong: ''
+  open_item: Return original to supplier
+  owner: Purchase
+  demo_point: Return due so supplier's limit is freed
+  next_status: Released
+- id: S089
+  group: 9
+  group_name: Received BG - verification
+  uc: UC3
+  kind: RECEIVED_BG
+  bank: AXIS
+  bank_ref: AXIS-RBG-27-0089
+  counterparty: Bharat Valve Systems Ltd
+  currency: INR
+  amount: 6000000
+  start_offset_days: -420
+  expiry_offset_days: -30
+  claim_expiry_offset_days: 60
+  status: Closed
+  attention_flag: ''
+  rules: ''
+  docs_correct: BG scan, Verification, Original returned
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Received BG lifecycle complete
+  next_status: Closed
+- id: S090
+  group: 9
+  group_name: Received BG - verification
+  uc: UC3
+  kind: RECEIVED_BG
+  bank: KOTAK
+  bank_ref: KOTAK-RBG-27-0090
+  counterparty: Godavari Tubes Ltd
+  currency: INR
+  amount: 9000000
+  start_offset_days: -15
+  expiry_offset_days: 220
+  claim_expiry_offset_days: 310
+  status: Active
+  attention_flag: Advance paid before verification
+  rules: R10
+  docs_correct: BG scan, Payment run
+  docs_wrong: ''
+  open_item: Explain breach
+  owner: Purchase
+  demo_point: Control breach exception for audit
+  next_status: Active
+- id: S091
+  group: 10
+  group_name: Closed, linked deals and reconciliation
+  uc: UC5
+  kind: IMPORT_LC
+  bank: HDFC
+  bank_ref: HDFC-LC-27-0091
+  counterparty: Nippon Valve Industries KK
+  currency: USD
+  amount: 300000
+  start_offset_days: -250
+  expiry_offset_days: -60
+  claim_expiry_offset_days: null
+  status: Closed
+  attention_flag: ''
+  rules: R12
+  docs_correct: MT700, docs, Payment advice, BoE, Margin release
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Import LC closed end to end; money freed
+  next_status: Closed
+- id: S092
+  group: 10
+  group_name: Closed, linked deals and reconciliation
+  uc: UC1
+  kind: ISSUED_BG
+  bank: SBI
+  bank_ref: SBI-BG-27-0092
+  counterparty: Public Works Department, Division 4
+  currency: INR
+  amount: 20000000
+  start_offset_days: -500
+  expiry_offset_days: -160
+  claim_expiry_offset_days: -70
+  status: Closed
+  attention_flag: ''
+  rules: R11
+  docs_correct: BG copy, Release letter, Cancellation advice, Margin credit
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Issued BG closed end to end
+  next_status: Closed
+- id: S093
+  group: 10
+  group_name: Closed, linked deals and reconciliation
+  uc: Linked
+  kind: IMPORT_LC
+  bank: ICICI
+  bank_ref: ICICI-LC-27-0093
+  counterparty: Kessler Anlagenbau GmbH
+  currency: EUR
+  amount: 800000
+  start_offset_days: -60
+  expiry_offset_days: 120
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: ''
+  rules: ''
+  docs_correct: MT700, PO 4500012340
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: PO 4500012340 carries LC + advance BG + performance BG (group 1)
+  next_status: Utilised
+- id: S094
+  group: 10
+  group_name: Closed, linked deals and reconciliation
+  uc: Linked
+  kind: RECEIVED_BG
+  bank: ICICI
+  bank_ref: ICICI-RBG-27-0094
+  counterparty: Kessler Anlagenbau GmbH
+  currency: EUR
+  amount: 160000
+  start_offset_days: -60
+  expiry_offset_days: 200
+  claim_expiry_offset_days: 290
+  status: Active
+  attention_flag: ''
+  rules: R10
+  docs_correct: Advance BG scan, Verification, PO 4500012340
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Advance BG linked to the same PO (group 1)
+  next_status: Released
+- id: S095
+  group: 10
+  group_name: Closed, linked deals and reconciliation
+  uc: Linked
+  kind: RECEIVED_BG
+  bank: ICICI
+  bank_ref: ICICI-RBG-27-0095
+  counterparty: Kessler Anlagenbau GmbH
+  currency: EUR
+  amount: 80000
+  start_offset_days: -30
+  expiry_offset_days: 420
+  claim_expiry_offset_days: 510
+  status: Active
+  attention_flag: ''
+  rules: R10
+  docs_correct: Performance BG scan, Verification, PO 4500012340
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: Performance BG on the same PO; total exposure vs PO value (group 1)
+  next_status: Released
+- id: S096
+  group: 10
+  group_name: Closed, linked deals and reconciliation
+  uc: Linked
+  kind: ISSUED_BG
+  bank: HDFC
+  bank_ref: HDFC-BG-27-0096
+  counterparty: Metro Rail Infrastructure Board
+  currency: INR
+  amount: 30000000
+  start_offset_days: -90
+  expiry_offset_days: 300
+  claim_expiry_offset_days: 390
+  status: Active
+  attention_flag: ''
+  rules: ''
+  docs_correct: BG copy, SO 1002000 / contract
+  docs_wrong: ''
+  open_item: None
+  owner: '-'
+  demo_point: SO with export LC + our performance BG (group 2)
+  next_status: Released
+- id: S097
+  group: 10
+  group_name: Closed, linked deals and reconciliation
+  uc: UC7
+  kind: ISSUED_BG
+  bank: AXIS
+  bank_ref: AXIS-BG-27-0097
+  counterparty: Airport Infrastructure Authority
+  currency: INR
+  amount: 10000000
+  start_offset_days: -200
+  expiry_offset_days: 160
+  claim_expiry_offset_days: 250
+  status: Active
+  attention_flag: FI noted item without TRM deal
+  rules: Recon
+  docs_correct: FI noted item
+  docs_wrong: ''
+  open_item: Create TRM deal or reverse noted item
+  owner: Finance
+  demo_point: Reconciliation break for month-end
+  next_status: Active
+- id: S098
+  group: 10
+  group_name: Closed, linked deals and reconciliation
+  uc: UC7
+  kind: IMPORT_LC
+  bank: KOTAK
+  bank_ref: KOTAK-LC-27-0098
+  counterparty: Pacific Resin Sdn Bhd
+  currency: USD
+  amount: 200000
+  start_offset_days: -50
+  expiry_offset_days: 90
+  claim_expiry_offset_days: null
+  status: Active
+  attention_flag: TRM deal without FI noted item
+  rules: Recon
+  docs_correct: TRM deal
+  docs_wrong: ''
+  open_item: Post contingent liability
+  owner: Finance
+  demo_point: Reconciliation break for month-end
+  next_status: Active
+- id: S099
+  group: 10
+  group_name: Closed, linked deals and reconciliation
+  uc: UC7
+  kind: ISSUED_BG
+  bank: SBI
+  bank_ref: SBI-BG-27-0099
+  counterparty: State Gas Pipeline Utility
+  currency: INR
+  amount: 12000000
+  start_offset_days: -150
+  expiry_offset_days: 200
+  claim_expiry_offset_days: 290
+  status: Active
+  attention_flag: Charge differs from tariff
+  rules: R05 Recon
+  docs_correct: Bank statement
+  docs_wrong: Commission debit 0.2% above sanction
+  open_item: Ask bank to explain
+  owner: Bank
+  demo_point: Margin and charges matching against tariff
+  next_status: Active
+- id: S100
+  group: 10
+  group_name: Closed, linked deals and reconciliation
+  uc: Data
+  kind: ISSUED_BG
+  bank: HDFC
+  bank_ref: HDFC-BG-27-0100
+  counterparty: Thermal Power Station Unit 3
+  currency: INR
+  amount: 15000000
+  start_offset_days: -100
+  expiry_offset_days: 200
+  claim_expiry_offset_days: null
+  status: Imported - checking
+  attention_flag: Claim expiry missing
+  rules: R04
+  docs_correct: BG copy
+  docs_wrong: ''
+  open_item: Enter claim expiry
+  owner: Treasury Ops
+  demo_point: 'Flag, never guess: no default claim date assumed'
+  next_status: Active

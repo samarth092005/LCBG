@@ -7,7 +7,7 @@ amount_inr, days_to_deadline, owner, suggested_next_action, and lifecycle_bucket
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Dict, List, Optional, Set
 
@@ -372,4 +372,23 @@ def evaluate_daily_exceptions(
                 "message": f"{exc_type}: {bank_name} {ltype} limit utilisation at {util_pct}% (threshold: {limit_warn_pct}%).",
             })
 
-    return out
+    # STA-06: Deduplicate by (deal_no, bank_ref_no, exception_id, rule_id) so counts stay stable
+    seen = set()
+    deduped: List[Dict[str, Any]] = []
+    for item in out:
+        key = (
+            str(item.get("deal_no") or ""),
+            str(item.get("bank_ref_no") or ""),
+            str(item.get("exception_id") or ""),
+            str(item.get("rule_id") or ""),
+        )
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(item)
+    return deduped
+
+
+def compute_rule_due_date(expiry_date: date, lead_days: int = 30) -> date:
+    """STA-08: Alert/review due date is the rule trigger date (expiry - lead_days), never raw expiry."""
+    return expiry_date - timedelta(days=int(lead_days))

@@ -7,6 +7,59 @@ from decimal import Decimal, ROUND_HALF_UP
 from typing import Any, Dict, List, Optional
 
 
+# STA-01: Brief §10 canonical lifecycle order (status only moves forward on evidence; ON_HOLD allowed anytime)
+STATUS_ORDER: Dict[str, int] = {
+    "REQUESTED": 10,
+    "IN_APPROVAL": 20,
+    "APPROVED_CREATE_IN_SAP": 30,
+    "IMPORTED_CHECKING": 35,
+    "ISSUED_AWAITING_ADVICE": 40,
+    "ACTIVE": 50,
+    "AMENDED": 55,
+    "EXTENDED": 55,
+    "REDUCED": 55,
+    "UTILISED": 60,
+    "INVOKED": 65,
+    "RELEASED": 70,
+    "EXPIRED": 70,
+    "READY_TO_CLOSE": 80,
+    "CLOSED": 90,
+}
+
+_FAILED_DOC_STATUSES = {"MISMATCH", "FAILED", "REJECTED", "NEEDS_REVIEW"}
+
+
+def is_valid_status_transition(current: str, target: str) -> bool:
+    """STA-01: Enforce forward-only lifecycle transitions (ON_HOLD allowed from any non-closed state)."""
+    cur = str(current or "").strip().upper()
+    tgt = str(target or "").strip().upper()
+    if not tgt or cur == tgt:
+        return True
+    if cur == "CLOSED":
+        return False
+    if tgt == "ON_HOLD" or cur == "ON_HOLD":
+        return True
+    cur_rank = STATUS_ORDER.get(cur)
+    tgt_rank = STATUS_ORDER.get(tgt)
+    if cur_rank is None or tgt_rank is None:
+        return True
+    return tgt_rank >= cur_rank
+
+
+def is_evidence_verified(doc: Optional[Dict[str, Any]]) -> bool:
+    """STA-07: Only MATCHED/VERIFIED or person-confirmed NEEDS_REVIEW docs may tick a journey step."""
+    if not doc:
+        return False
+    status = str(doc.get("extraction_status") or doc.get("state") or doc.get("status") or "").strip().upper()
+    if status in {"MISMATCH", "FAILED", "REJECTED"}:
+        return False
+    if doc.get("confirmed_by"):
+        return True
+    if status == "NEEDS_REVIEW":
+        return False
+    return status in {"MATCHED", "VERIFIED", "APPROVED"}
+
+
 def _parse_iso(val: Optional[str]) -> Optional[date]:
     if not val:
         return None
