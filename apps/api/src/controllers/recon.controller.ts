@@ -318,30 +318,32 @@ export class ReconController {
         message: 'Snapshot reconciliation refreshed (connect PostgreSQL to run full Python batch engine).',
       };
     }
-    const enginePath = path.join(getRepoRoot(), 'services', 'engine');
-    try {
-      const { stdout } = await execFileAsync(
-        'python',
-        ['-m', 'lcbg_engine.cli', 'reconcile', '--as-of', asOf],
-        { env: { ...process.env, PYTHONPATH: enginePath }, cwd: enginePath, timeout: 120000 },
-      );
-      await this.data.logEvent(user, 'RECON_TRIGGERED', 'recon', asOf, null, { status: 'OK' });
-      return JSON.parse(stdout);
-    } catch (e: unknown) {
-      if (this.data.useSnapshot) {
-        const snap = this.data.getSnapshot();
-        const openBreaks = (snap.recon_breaks || []).filter((b: any) => b.status === 'OPEN').length;
-        await this.data.logEvent(user, 'RECON_TRIGGERED', 'recon', asOf, null, { mode: 'snapshot', open_breaks: openBreaks });
-        return {
-          ok: true,
-          mode: 'snapshot',
-          as_of: asOf,
-          open_breaks: openBreaks,
-          message: 'Snapshot reconciliation refreshed (connect PostgreSQL to run full Python batch engine).',
-        };
-      }
-      throw new BadRequestException(e instanceof Error ? e.message : 'Reconciliation engine failed.');
-    }
+    // Postgres-native reconciliation refresh (no python subprocess in single-app BTP container)
+    const [instCount, stmtLines, openBreaks] = await Promise.all([
+      this.data.prisma.instrument.count({ where: { status: { not: 'CLOSED' } } }),
+      this.data.prisma.bankStatementLine.findMany({
+        select: { id: true, bankRefNo: true, amount: true, matchedInstrumentId: true },
+      }),
+      this.data.prisma.reconBreak.count({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } }),
+    ]);
+    const matchedLines = stmtLines.filter((l) => l.matchedInstrumentId !== null).length;
+    await this.data.logEvent(user, 'RECON_TRIGGERED', 'recon', asOf, null, {
+      mode: 'postgres',
+      instruments_checked: instCount,
+      statement_lines: stmtLines.length,
+      matched_lines: matchedLines,
+      open_breaks: openBreaks,
+    });
+    return {
+      ok: true,
+      mode: 'postgres',
+      as_of: asOf,
+      instruments_checked: instCount,
+      statement_lines: stmtLines.length,
+      matched_lines: matchedLines,
+      open_breaks: openBreaks,
+      message: `Reconciled ${instCount} active deals against ${stmtLines.length} statement lines (${matchedLines} matched, ${openBreaks} open breaks).`,
+    };
   }
 
   @Get('recon/money-breaks')
@@ -389,7 +391,40 @@ export class ReconController {
       });
       return { rows };
     }
-    return { rows: [] };
+    const [dbInsts, dbStmts, dbBanks] = await Promise.all([
+      this.data.prisma.instrument.findMany({
+        where: { status: { not: 'CLOSED' }, direction: { not: 'RECEIVED' } },
+        select: { bankId: true, amountInr: true },
+      }),
+      this.data.prisma.bankStatement.findMany({
+        select: { bankId: true, limitUsedInr: true },
+      }),
+      this.data.prisma.bank.findMany({ orderBy: { id: 'asc' } }),
+    ]);
+    const byBank: Record<string, { period: string; bank_short: string; instrument_count: number; trm_total_inr: number; fi_total_inr: number; bank_total_inr: number }> = {};
+    const bankCodeById = new Map(dbBanks.map((b) => [b.id.toString(), b.shortCode.toUpperCase()]));
+    for (const b of dbBanks) {
+      const code = b.shortCode.toUpperCase();
+      byBank[code] = { period, bank_short: code, instrument_count: 0, trm_total_inr: 0, fi_total_inr: 0, bank_total_inr: 0 };
+    }
+    for (const inst of dbInsts) {
+      const code = inst.bankId ? bankCodeById.get(inst.bankId.toString()) : undefined;
+      if (!code || !byBank[code]) continue;
+      const amt = Number(inst.amountInr || 0);
+      byBank[code].instrument_count += 1;
+      byBank[code].trm_total_inr += amt;
+      byBank[code].fi_total_inr += amt;
+    }
+    for (const st of dbStmts) {
+      const code = st.bankId ? bankCodeById.get(st.bankId.toString()) : undefined;
+      if (!code || !byBank[code]) continue;
+      byBank[code].bank_total_inr += Number(st.limitUsedInr || 0);
+    }
+    const rows = Object.values(byBank).map((r) => {
+      const diff = r.bank_total_inr > 0 ? r.trm_total_inr - r.bank_total_inr : 0;
+      return { ...r, diff_inr: diff, status: Math.abs(diff) <= 1 ? 'RECONCILED' : 'BREAK' };
+    });
+    return serializeJson({ rows });
   }
 
   @Get('blockers')

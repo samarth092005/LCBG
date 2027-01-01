@@ -92,8 +92,10 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
           <button
             type="button"
             className="m-btn m-btn-soft"
+            disabled={!isApprover}
+            title={!isApprover ? 'CFO / Approver (Vikram Mehta) required to run reconciliation' : undefined}
             onClick={() => apiFetch('/recon/run', user.email, { method: 'POST', body: JSON.stringify({}) })
-              .then(() => { setStatusMsg({ kind: 'ok', text: 'Reconciliation finished.' }); onToast('Reconciliation re-run complete.'); load(); })
+              .then((res) => { setStatusMsg({ kind: 'ok', text: res?.message || 'Reconciliation finished.' }); onToast('Reconciliation complete.'); load(); })
               .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
           >
             Run reconcile
@@ -157,7 +159,6 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
 
       <div className="subtabs">
         <button type="button" className={`subtab ${sub === 'breaks' ? 'active' : ''}`} onClick={() => setSub('breaks')}>Differences ({openBreakCount})</button>
-        <button type="button" className={`subtab ${sub === 'money' ? 'active' : ''}`} onClick={() => setSub('money')}>Money Checks ({moneyBreaks.length})</button>
         <button type="button" className={`subtab ${sub === 'tieout' ? 'active' : ''}`} onClick={() => setSub('tieout')}>By bank ({tieouts.length})</button>
         <button type="button" className={`subtab ${sub === 'statements' ? 'active' : ''}`} onClick={() => setSub('statements')}>Statements ({statements.length})</button>
         <button type="button" className={`subtab ${sub === 'signoff' ? 'active' : ''}`} onClick={() => setSub('signoff')}>Sign-off ({signoffs.length})</button>
@@ -494,7 +495,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
       {sub === 'signoff' && (
         <div className="card">
           <h3 className="card-title" style={{ marginBottom: '0.5rem' }}>Period Sign-off History</h3>
-          <p className="card-sub" style={{ marginBottom: '1rem' }}>APPROVER can sign off a period only when zero open breaks exceed ₹1.00 L.</p>
+          <p className="card-sub" style={{ marginBottom: '1rem' }}>CFO / Approver (Vikram Mehta) can sign off a period only when zero open breaks exceed ₹1.00 L.</p>
           {signoffs.length === 0 ? (
             <p className="card-sub">No periods signed off yet.</p>
           ) : (
