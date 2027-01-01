@@ -1,0 +1,35 @@
+---
+applications:
+  - name: tradedesk
+    path: deploy/single-app
+    memory: 512M
+    disk_quota: 1024M
+    buildpacks:
+      - python_buildpack
+      - nodejs_buildpack
+    command: bash start.sh
+    health-check-type: http
+    health-check-http-endpoint: /api/v1/health
+    routes:
+      - route: tradedesk.cfapps.eu10-005.hana.ondemand.com
+    env:
+      NODE_ENV: production
+      DEMO_AUTO_LOGIN: "true"
+      NPM_CONFIG_PRODUCTION: "true"
+      SOURCE_MODE: dummy
+      S21_ENABLED: "false"
+      S21_READ_ONLY_ACK: "false"
+      S21_DESTINATION: S21_TRADEFIN_READONLY
+      S21_SAP_CLIENT: "200"
+      AI_ALLOW_REAL_DATA: "false"
+      LLM_PROVIDER: gemini
+      GEMINI_MODEL: gemini-2.5-flash
+      ENGINE_URL: http://127.0.0.1:8001
+      COMMIT_SHA: "1d8352f"
+      CORS_ORIGIN: https://tradedesk.cfapps.eu10-005.hana.ondemand.com
+    services:
+      - tradevault-db
+      - tradedesk-secrets
+      - tradevault-xsuaa
+      - tradevault-destination
+      - tradevault-connectivity

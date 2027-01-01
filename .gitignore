@@ -18,3 +18,5 @@ coverage/
 *.log
 .DS_Store
 Thumbs.db
+deploy/single-app/
+services/engine/config/

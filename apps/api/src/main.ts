@@ -1,6 +1,9 @@
 import { ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
+import * as express from 'express';
+import * as fs from 'fs';
+import * as path from 'path';
 import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
 import { StructuredExceptionFilter } from './common/structured-exception.filter';
@@ -65,6 +68,21 @@ async function bootstrap() {
       .build();
     const doc = SwaggerModule.createDocument(app, config);
     SwaggerModule.setup('api/docs', app, doc);
+  }
+
+  // Single-app BTP mode: serve built React UI from ./public (or SERVE_STATIC_DIR)
+  // so Web + API + Engine all run inside one Cloud Foundry application.
+  const staticDir = process.env.SERVE_STATIC_DIR || path.resolve(process.cwd(), 'public');
+  const indexHtml = path.join(staticDir, 'index.html');
+  if (fs.existsSync(indexHtml)) {
+    app.use(express.static(staticDir));
+    app.use((req: Request, res: Response, next: NextFunction) => {
+      if (req.method === 'GET' && !req.path.startsWith('/api/') && !req.path.startsWith('/api/docs')) {
+        return res.sendFile(indexHtml);
+      }
+      next();
+    });
+    console.log(`TradeDesk serving React UI from ${staticDir}`);
   }
 
   const port = Number(process.env.PORT || process.env.API_PORT || 3000);
