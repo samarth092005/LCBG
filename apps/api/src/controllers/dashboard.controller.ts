@@ -287,6 +287,25 @@ export class DashboardController {
       statusMix: Object.entries(statusCounts)
         .map(([status, count]) => ({ status, count }))
         .sort((a, b) => b.count - a.count),
+      expiryLadder: (() => {
+        const base = new Date(asOf).getTime();
+        return Array.from({ length: 10 }, (_, idx) => {
+          const startDay = idx * 7;
+          const endDay = startDay + 7;
+          let bg = 0;
+          let lc = 0;
+          for (const i of open) {
+            if (!i.end_date) continue;
+            const diffDays = Math.floor((new Date(i.end_date).getTime() - base) / 86400000);
+            if (diffDays >= startDay && diffDays < endDay) {
+              const cr = Number(i.amount_inr || 0) / 1e7;
+              if (String(i.kind).includes('LC')) lc += cr;
+              else bg += cr;
+            }
+          }
+          return { w: `W${idx + 1}`, bg: Math.round(bg * 10) / 10, lc: Math.round(lc * 10) / 10 };
+        });
+      })(),
       todaysActions: openAlerts.map((a) => ({
         id: Number(a.id),
         rule_id: a.ruleId,
