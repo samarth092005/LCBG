@@ -367,6 +367,20 @@ export const InstrumentDetailPage: React.FC<{
             </span>
             <span>{subtitle}</span>
           </div>
+          {/* UI-04: One-line summary — what, whose move, by when */}
+          <div
+            style={{
+              marginTop: '0.45rem',
+              fontSize: 12.5,
+              color: 'var(--m-text)',
+              background: 'var(--m-surface-muted)',
+              padding: '0.35rem 0.65rem',
+              borderRadius: 6,
+              display: 'inline-block',
+            }}
+          >
+            {inst.one_line_summary || `${inst.bank_ref_no || inst.deal_no} (${String(inst.status || '').replace(/_/g, ' ')}) — ${inst.open_item || 'Next move: ' + (inst.owner || 'Treasury Ops')}${inst.end_date ? ` · valid until ${inst.end_date}` : ''}.`}
+          </div>
         </div>
         {isOperator && (
           <div style={{ position: 'relative' }}>

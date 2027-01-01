@@ -19,10 +19,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
 
 from lcbg_engine.agents.guardrails import evaluate_guardrails
+from lcbg_engine.agents.uc_orchestrator import advance_case_on_clock_or_event, evaluate_bank_chase, render_blocker_draft
 from lcbg_engine.audit_checks import build_audit_pack
 from lcbg_engine.blockers import derive_blockers
 from lcbg_engine.config_engine import evaluate_config_rules
 from lcbg_engine.deal_state import build_deal_state
+from lcbg_engine.docs.doc_checks import classify_document, parse_mt700_46a_47a, run_cross_document_checks
 from lcbg_engine.draft_package import build_draft_package
 from lcbg_engine.dummy.scenario_generator import generate_curated_scenarios
 from lcbg_engine.exceptions import evaluate_daily_exceptions
@@ -184,6 +186,39 @@ class EngineHandler(BaseHTTPRequestHandler):
                 blockers = (body or {}).get("blockers")
                 default_source = str((body or {}).get("default_source") or "SAP")
                 self._send_json(200, build_deal_state(inst, as_of=as_of, blockers=blockers, default_source=default_source))
+            elif self.path == "/docs/classify":
+                text = str((body or {}).get("text") or "")
+                slot = (body or {}).get("declared_slot")
+                self._send_json(200, classify_document(text, declared_slot=slot))
+            elif self.path == "/docs/check":
+                lc = (body or {}).get("lc") or {}
+                docs = (body or {}).get("docs") or []
+                req = (body or {}).get("required_doc_types")
+                self._send_json(200, run_cross_document_checks(lc, docs, required_doc_types=req))
+            elif self.path == "/docs/parse-46a":
+                self._send_json(200, parse_mt700_46a_47a(str((body or {}).get("text") or "")))
+            elif self.path == "/agents/advance":
+                deal = (body or {}).get("deal") or {}
+                as_of_raw = (body or {}).get("as_of")
+                as_of = date.fromisoformat(str(as_of_raw)[:10]) if as_of_raw else date.today()
+                ev = (body or {}).get("event")
+                self._send_json(200, advance_case_on_clock_or_event(deal, as_of, event=ev))
+            elif self.path == "/agents/chase":
+                sent_raw = (body or {}).get("sent_date")
+                as_of_raw = (body or {}).get("as_of")
+                sent_d = date.fromisoformat(str(sent_raw)[:10]) if sent_raw else date.today()
+                as_of = date.fromisoformat(str(as_of_raw)[:10]) if as_of_raw else date.today()
+                self._send_json(200, evaluate_bank_chase(sent_d, as_of, replied=bool((body or {}).get("replied"))))
+            elif self.path == "/agents/draft-letter":
+                self._send_json(
+                    200,
+                    render_blocker_draft(
+                        str((body or {}).get("blocker_type") or "CHASE"),
+                        (body or {}).get("deal") or {},
+                        new_expiry_date=(body or {}).get("new_expiry_date"),
+                        extend_cost_inr=(body or {}).get("extend_cost_inr"),
+                    ),
+                )
             else:
                 self._send_json(404, {"error": f"Unknown route: {self.path}"})
                 return

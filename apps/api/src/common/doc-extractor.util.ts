@@ -128,9 +128,9 @@ export function extractAndVerifyAdvice(
     return {
       status: 'UNREADABLE',
       extracted: { ref_match: false, has_date: false, has_cancel_wording: false, has_amount_hint: false, matched_ref: null, detected_dates: [] },
-      issues: ['Image/scan unreadable without OCR — running Vision OCR or manual review.'],
+      issues: ['DOC-01: Scanned image could not be read locally — Gemini Vision OCR required (never returning fake MISMATCH).'],
       validation_checks: [
-        { field: 'ocr_required', expected: 'Readable text', extracted: `Image (.${ext})`, status: 'WARN', rule, reason: 'Image/scan requires Vision OCR.' },
+        { field: 'ocr_required', expected: 'Readable text', extracted: `Image (.${ext})`, status: 'WARN', rule, reason: 'Image/scan requires configured Vision OCR provider.' },
       ],
     };
   }
