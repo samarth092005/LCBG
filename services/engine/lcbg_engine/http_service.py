@@ -28,6 +28,11 @@ from lcbg_engine.docs.doc_checks import classify_document, parse_mt700_46a_47a, 
 from lcbg_engine.draft_package import build_draft_package
 from lcbg_engine.dummy.scenario_generator import generate_curated_scenarios
 from lcbg_engine.exceptions import evaluate_daily_exceptions
+from lcbg_engine.p5_finance_and_reports import (
+    build_month_end_tieout_pack,
+    build_statutory_notes,
+    build_usance_maturity_ladder,
+)
 from lcbg_engine.reconcile.engine import reconcile_portal_vs_sap
 
 logging.basicConfig(level=logging.INFO, format="%(message)s")
@@ -219,6 +224,27 @@ class EngineHandler(BaseHTTPRequestHandler):
                         extend_cost_inr=(body or {}).get("extend_cost_inr"),
                     ),
                 )
+            elif self.path == "/reports/month-end-pack":
+                self._send_json(
+                    200,
+                    build_month_end_tieout_pack(
+                        bank_short=str((body or {}).get("bank_short") or ""),
+                        period=str((body or {}).get("period") or ""),
+                        trm_total_inr=(body or {}).get("trm_total_inr") or 0,
+                        fi_total_inr=(body or {}).get("fi_total_inr") or 0,
+                        bank_total_inr=(body or {}).get("bank_total_inr") or 0,
+                        breaks=(body or {}).get("breaks"),
+                        signed_by=(body or {}).get("signed_by"),
+                    ),
+                )
+            elif self.path == "/reports/statutory-notes":
+                as_of_raw = (body or {}).get("as_of")
+                as_of = date.fromisoformat(str(as_of_raw)[:10]) if as_of_raw else date.today()
+                self._send_json(200, build_statutory_notes((body or {}).get("deals") or [], as_of))
+            elif self.path == "/reports/maturity-ladder":
+                as_of_raw = (body or {}).get("as_of")
+                as_of = date.fromisoformat(str(as_of_raw)[:10]) if as_of_raw else date.today()
+                self._send_json(200, {"as_of": as_of.isoformat(), "weeks": build_usance_maturity_ladder((body or {}).get("deals") or [], as_of)})
             else:
                 self._send_json(404, {"error": f"Unknown route: {self.path}"})
                 return
