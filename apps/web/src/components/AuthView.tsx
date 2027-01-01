@@ -18,6 +18,7 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [busyRole, setBusyRole] = useState<string | null>(null);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -32,7 +33,7 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
     }
 
     try {
-      const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1';
+      const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';
       fetch(`${API_BASE}/auth/login`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -65,36 +66,39 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
     }
   };
 
-  const quickLogin = (u: SessionUser) => {
+  const quickLogin = async (u: SessionUser) => {
     setEmail(u.email);
     setError('');
-    const API_BASE = import.meta.env.VITE_API_URL || 'http://localhost:3000/api/v1';
-    fetch(`${API_BASE}/auth/demo-login`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email: u.email }),
-    })
-      .then(async (res) => {
-        if (!res.ok) {
-          // If demo auto-login is disabled on the server, keep email filled for manual password entry
-          return;
-        }
-        const data = await res.json();
-        const user: SessionUser = {
-          email: data.user.email,
-          name: data.user.name,
-          role: data.user.role,
-          companyCode: data.user.companyCode || undefined,
-        };
-        try {
-          localStorage.setItem('lcbg_token', data.token);
-          localStorage.setItem('lcbg_session', JSON.stringify(user));
-        } catch {}
-        onAuth(user, false);
-      })
-      .catch(() => {
-        // Fallback silently to manual password input
+    setBusyRole(u.email);
+    try {
+      const API_BASE = import.meta.env.VITE_API_URL || '/api/v1';
+      const res = await fetch(`${API_BASE}/auth/demo-login`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email: u.email }),
       });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        setError(err.reason || err.message || `Demo login failed (HTTP ${res.status}). Enter password manually.`);
+        return;
+      }
+      const data = await res.json();
+      const user: SessionUser = {
+        email: data.user.email,
+        name: data.user.name,
+        role: data.user.role,
+        companyCode: data.user.companyCode || undefined,
+      };
+      try {
+        localStorage.setItem('lcbg_token', data.token);
+        localStorage.setItem('lcbg_session', JSON.stringify(user));
+      } catch {}
+      onAuth(user, false);
+    } catch (e: unknown) {
+      setError(e instanceof Error ? `Unable to reach auth server: ${e.message}` : 'Unable to reach auth server.');
+    } finally {
+      setBusyRole(null);
+    }
   };
 
   return (
@@ -154,6 +158,28 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
 
           {error && <div className="m-error">{error}</div>}
 
+          <div className="quick-roles" style={{ marginTop: 0, marginBottom: '1.15rem', paddingTop: 0, borderTop: 'none', paddingBottom: '1rem', borderBottom: '1px solid #e5e7eb' }}>
+            <div className="quick-roles-title">1-click demo access (no password needed)</div>
+            <div className="role-pills">
+              {DEMO_USERS.map((u) => {
+                const label = u.role === 'MAKER' ? 'Treasury Ops' : u.role === 'APPROVER' ? 'CFO / Approver' : u.role === 'VIEWER' ? 'Auditor' : u.role.replace('_', ' ');
+                const isBusy = busyRole === u.email;
+                return (
+                  <button
+                    key={u.email}
+                    type="button"
+                    className="role-pill"
+                    disabled={Boolean(busyRole)}
+                    onClick={() => void quickLogin(u)}
+                    style={{ opacity: busyRole && !isBusy ? 0.55 : 1 }}
+                  >
+                    {isBusy ? 'Signing in…' : label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           <form onSubmit={handleSubmit}>
             <div className="m-field">
               <label className="m-label">Work email</label>
@@ -170,17 +196,6 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
               <ArrowRight size={15} />
             </button>
           </form>
-
-          <div className="quick-roles">
-            <div className="quick-roles-title">Quick demo access</div>
-            <div className="role-pills">
-              {DEMO_USERS.map((u) => (
-                <button key={u.email} type="button" className="role-pill" onClick={() => quickLogin(u)}>
-                  {u.role === 'MAKER' ? 'Treasury Ops' : u.role === 'APPROVER' ? 'CFO / Approver' : u.role === 'VIEWER' ? 'Auditor' : u.role.replace('_', ' ')}
-                </button>
-              ))}
-            </div>
-          </div>
         </div>
       </section>
     </div>
