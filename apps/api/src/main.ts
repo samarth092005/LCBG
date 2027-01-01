@@ -3,10 +3,36 @@ import { NestFactory } from '@nestjs/core';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import type { NextFunction, Request, Response } from 'express';
 import { AppModule } from './app.module';
+import { StructuredExceptionFilter } from './common/structured-exception.filter';
+
+/**
+ * FND-03: Load secrets from Cloud Foundry user-provided service (`tradedesk-secrets`)
+ * into process.env when running on BTP so `cf push -f manifest.yml` never wipes secrets.
+ */
+function loadCfSecrets(): void {
+  const raw = process.env.VCAP_SERVICES;
+  if (!raw) return;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, Array<{ name?: string; credentials?: Record<string, unknown> }>>;
+    const ups = parsed['user-provided'] || [];
+    const secretSvc = ups.find((s) => s.name === 'tradedesk-secrets' || s.name === 'tradevault-secrets');
+    if (secretSvc?.credentials) {
+      for (const [k, v] of Object.entries(secretSvc.credentials)) {
+        if (!process.env[k] && typeof v === 'string' && v.trim()) {
+          process.env[k] = v;
+        }
+      }
+    }
+  } catch {
+    // Ignore malformed VCAP_SERVICES
+  }
+}
 
 async function bootstrap() {
+  loadCfSecrets();
   const app = await NestFactory.create(AppModule);
   app.setGlobalPrefix('api/v1');
+  app.useGlobalFilters(new StructuredExceptionFilter());
 
   // SEC-09: Baseline security headers (helmet-equivalent without extra runtime dependency)
   app.use((_req: Request, res: Response, next: NextFunction) => {

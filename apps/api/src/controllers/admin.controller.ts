@@ -101,6 +101,11 @@ export class AdminController {
     return this.data.getSettingsMap();
   }
 
+  @Get('admin/clock')
+  async getClock() {
+    return this.data.getClockInfo();
+  }
+
   @Get('admin/s21-status')
   async getS21Status() {
     const asOf = await this.data.getAsOfDate();
@@ -157,6 +162,7 @@ export class AdminController {
     'alert_expiry_days',
     'alert_claim_days',
     'recon_tolerance_inr',
+    'dataset_modes',
   ]);
 
   @Put('admin/settings/:key')

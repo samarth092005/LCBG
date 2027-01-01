@@ -29,7 +29,7 @@ applications:
     buildpack: nodejs_buildpack
     memory: 512M
     disk_quota: 1024M
-    command: npx prisma generate && node dist/src/main.js
+    command: npx prisma generate && npx prisma db push --skip-generate && node dist/src/main.js
     health-check-type: http
     health-check-http-endpoint: /api/v1/health
     routes:
@@ -38,7 +38,9 @@ applications:
       NODE_ENV: production
       DEMO_AUTO_LOGIN: "true"
       NPM_CONFIG_PRODUCTION: "false"
-      FORCE_DEMO_SNAPSHOT: "true"
+      # FND-01: Postgres is the single persistent store (do NOT set FORCE_DEMO_SNAPSHOT=true)
+      # FND-03: Secrets (GEMINI_API_KEY, AUTH_TOKEN_SECRET, DEMO_USER_PASSWORD, ENGINE_SERVICE_TOKEN)
+      #         are loaded from CF user-provided service `tradedesk-secrets` (no secrets in manifest).
       SOURCE_MODE: dummy
       S21_ENABLED: "false"
       S21_READ_ONLY_ACK: "false"

@@ -144,6 +144,31 @@ export class EngineClientService {
     return runPythonJson<T>(script, state, 10000);
   }
 
+  /** FND-04: Compute unified deal state via ENGINE_URL HTTP (no `spawn python` in CF Node container). */
+  async buildDealState<T = Record<string, unknown>>(payload: {
+    inst: Record<string, unknown>;
+    as_of: string;
+    blockers?: Array<Record<string, unknown>>;
+    default_source?: string;
+  }): Promise<T> {
+    if (this.baseUrl) {
+      const resp = await fetch(`${this.baseUrl}/deal-state`, {
+        method: 'POST',
+        headers: this.headers,
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(10000),
+      });
+      if (!resp.ok) {
+        throw new Error(`Engine HTTP /deal-state failed: ${resp.status}`);
+      }
+      return (await resp.json()) as T;
+    }
+
+    const script =
+      'import json, sys; from datetime import date; from lcbg_engine.deal_state import build_deal_state; p=json.loads(sys.stdin.read()); print(json.dumps(build_deal_state(p["inst"], as_of=date.fromisoformat(p["as_of"]), blockers=p.get("blockers"), default_source=p.get("default_source","SAP"))))';
+    return runPythonJson<T>(script, payload, 10000);
+  }
+
   /** N-09 / AR-3: Portal-vs-SAP closure reconciliation check. */
   async reconcilePortalVsSap<T = { breaks: Array<Record<string, unknown>> }>(
     instruments: Array<Record<string, unknown>>,

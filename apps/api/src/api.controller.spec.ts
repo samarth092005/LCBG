@@ -11,12 +11,12 @@ import { AgentOrchestratorService } from './agent-orchestrator.service';
 import { AgentToolsService, assertSafeToolName } from './agent-tools.service';
 import { AiService, isDealSimulated } from './ai.service';
 import { AuthService } from './auth.service';
+import { EngineClientService } from './engine-client.service';
 import { deriveBlockersForInstrument, syncAutoClosureChecks } from './common/blockers.util';
 import { AgentsController } from './controllers/agents.controller';
 import { InstrumentsController } from './controllers/instruments.controller';
 import { ReconController } from './controllers/recon.controller';
 import { DataService, serializeJson } from './data.service';
-import { EngineClientService } from './engine-client.service';
 import { OidcGuard } from './oidc.guard';
 import { RagService } from './rag.service';
 import { REPORTS_CATALOG, ReportsService, toCsv } from './reports.service';
@@ -43,7 +43,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
       getUser: jest.fn().mockResolvedValue({ email: 'viewer@demo.local', role: 'VIEWER', profit_centers: [] }),
       prisma: { fiPosting: { findMany: jest.fn() } },
     } as unknown as DataService;
-    const ctrl = new InstrumentsController(mockData, {} as ReportsService, new AiService(), new AuthService());
+    const ctrl = new InstrumentsController(mockData, {} as ReportsService, new AiService(), new AuthService(), new EngineClientService());
     await expect(ctrl.getPostings('1', 'viewer@demo.local')).rejects.toThrow(ForbiddenException);
   });
 
@@ -85,7 +85,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
         event_log: [],
       }),
     } as unknown as DataService;
-    const ctrl = new InstrumentsController(mockData, {} as ReportsService, new AiService(), new AuthService());
+    const ctrl = new InstrumentsController(mockData, {} as ReportsService, new AiService(), new AuthService(), new EngineClientService());
     await expect(ctrl.getInstrument('D-1', 'projects@demo.local')).rejects.toThrow(ForbiddenException);
   });
 
@@ -219,7 +219,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
         logEvent: jest.fn(),
       }) as unknown as DataService;
 
-    const ctrl1 = new InstrumentsController(makeData('t1@demo.local', 'TREASURY'), {} as ReportsService, new AiService(), new AuthService());
+    const ctrl1 = new InstrumentsController(makeData('t1@demo.local', 'TREASURY'), {} as ReportsService, new AiService(), new AuthService(), new EngineClientService());
     await expect(
       ctrl1.recordBankEvent('3000001009', { event_type: 'CANCELLATION', doc_ref: 'anything' }, 't1@demo.local'),
     ).rejects.toThrow(ConflictException);
@@ -234,7 +234,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
     ).rejects.toThrow(ForbiddenException);
 
     // Different user confirms -> READY_TO_CLOSE
-    const ctrl2 = new InstrumentsController(makeData('head@demo.local', 'TREASURY_HEAD'), {} as ReportsService, new AiService(), new AuthService());
+    const ctrl2 = new InstrumentsController(makeData('head@demo.local', 'TREASURY_HEAD'), {} as ReportsService, new AiService(), new AuthService(), new EngineClientService());
     const confirmed = await ctrl2.recordBankEvent('3000001009', { event_type: 'CANCELLATION', document_id: 'doc-123', confirm: true }, 'head@demo.local');
     expect(confirmed.status).toBe('READY_TO_CLOSE');
   });
@@ -257,7 +257,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
       }) as unknown as DataService;
 
     // MAKER cannot perform TREASURY_CLOSE (APPROVER only)
-    const ctrlT = new InstrumentsController(makeData('maker@demo.local', 'MAKER'), {} as ReportsService, new AiService(), new AuthService());
+    const ctrlT = new InstrumentsController(makeData('maker@demo.local', 'MAKER'), {} as ReportsService, new AiService(), new AuthService(), new EngineClientService());
     await expect(ctrlT.uc1Signoff('10', { step: 'TREASURY_CLOSE' }, 'maker@demo.local')).rejects.toThrow(ForbiddenException);
     // MAKER cannot mark verify-bank CONFIRMED (APPROVER only)
     await expect(
@@ -265,7 +265,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
     ).rejects.toThrow(ForbiddenException);
 
     // APPROVER cannot close in Postgres without prior Step 1 confirmation
-    const ctrlH = new InstrumentsController(makeData('approver@demo.local', 'APPROVER'), {} as ReportsService, new AiService(), new AuthService());
+    const ctrlH = new InstrumentsController(makeData('approver@demo.local', 'APPROVER'), {} as ReportsService, new AiService(), new AuthService(), new EngineClientService());
     await expect(ctrlH.uc1Signoff('10', { step: 'TREASURY_CLOSE' }, 'approver@demo.local')).rejects.toThrow(ConflictException);
     expect(mockPrisma.instrument.update).not.toHaveBeenCalled();
   });
@@ -282,7 +282,7 @@ describe('LCBG API Unit Tests (Issue #29)', () => {
         ],
       }),
     } as unknown as DataService;
-    const ctrl = new InstrumentsController(mockData, {} as ReportsService, new AiService(), new AuthService());
+    const ctrl = new InstrumentsController(mockData, {} as ReportsService, new AiService(), new AuthService(), new EngineClientService());
     const res = await ctrl.precheckRequest(
       {
         kind: 'ISSUED_BG',

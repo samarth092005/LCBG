@@ -352,6 +352,19 @@ export const InstrumentDetailPage: React.FC<{
           <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.35rem', fontSize: 13, color: 'var(--m-muted)' }}>
             <StatusPill status={inst.status} />
             <BankBadge code={inst.bank_short} />
+            <span
+              className="mono"
+              style={{
+                fontSize: 10.5,
+                padding: '0.15rem 0.5rem',
+                borderRadius: 999,
+                fontWeight: 600,
+                background: String(inst.source_mode || 'MOCK').toUpperCase() === 'S21' ? 'rgba(16,185,129,0.14)' : 'rgba(245,158,11,0.14)',
+                color: String(inst.source_mode || 'MOCK').toUpperCase() === 'S21' ? '#065f46' : '#92400e',
+              }}
+            >
+              {String(inst.source_mode || 'MOCK').toUpperCase() === 'S21' ? 'LIVE · S21' : String(inst.source_mode || 'MOCK').toUpperCase()}
+            </span>
             <span>{subtitle}</span>
           </div>
         </div>

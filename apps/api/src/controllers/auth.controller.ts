@@ -57,11 +57,15 @@ export class AuthController {
 
   @Public()
   @Get('health')
-  getHealth() {
+  async getHealth() {
+    const clock = await this.data.getClockInfo();
     return {
       status: 'ok',
+      commitSha: process.env.COMMIT_SHA || process.env.GIT_COMMIT || 'dev',
       dbConnected: this.data.prisma.isConnected,
       demoSnapshot: this.data.useSnapshot,
+      asOf: clock.as_of,
+      clockMode: clock.mode,
     };
   }
 

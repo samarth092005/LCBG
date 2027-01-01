@@ -328,6 +328,61 @@ export const SettingsPage: React.FC<{
             </div>
           </div>
 
+          <div className="card" style={{ maxWidth: 620 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+              <h3 className="card-title" style={{ margin: 0 }}>Per-Dataset Source Mode (FND-08)</h3>
+              <span style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>MOCK · EXCEL · S21</span>
+            </div>
+            <div style={{ display: 'grid', gap: 8 }}>
+              {[
+                { key: 'lc_deals', label: 'LC Deals' },
+                { key: 'bg_deals', label: 'BG Deals' },
+                { key: 'po', label: 'Purchase Orders (PO)' },
+                { key: 'so', label: 'Sales Orders (SO)' },
+                { key: 'bp', label: 'Business Partners (BP)' },
+                { key: 'statements', label: 'Bank Statements' },
+              ].map((ds) => {
+                const modesObj = (settings.dataset_modes && typeof settings.dataset_modes === 'object') ? settings.dataset_modes : {};
+                const current = String(modesObj[ds.key] || 'MOCK');
+                return (
+                  <div key={ds.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', paddingBottom: 6, borderBottom: '1px solid var(--m-border)' }}>
+                    <span style={{ fontSize: 12.5 }}>{ds.label}</span>
+                    {isApprover ? (
+                      <select
+                        className="m-input mono"
+                        style={{ width: 120 }}
+                        value={current}
+                        disabled={savingKey === 'dataset_modes'}
+                        onChange={async (e) => {
+                          const nextVal = { ...modesObj, [ds.key]: e.target.value };
+                          setSavingKey('dataset_modes');
+                          try {
+                            await apiFetch('/admin/settings/dataset_modes', user.email, {
+                              method: 'PUT',
+                              body: JSON.stringify({ value: nextVal }),
+                            });
+                            setSettings((prev) => ({ ...prev, dataset_modes: nextVal }));
+                            onToast?.(`${ds.label} mode set to ${e.target.value}`);
+                          } catch (err: any) {
+                            onToast?.(err?.message || 'Failed to update dataset mode');
+                          } finally {
+                            setSavingKey(null);
+                          }
+                        }}
+                      >
+                        <option value="MOCK">MOCK</option>
+                        <option value="EXCEL">EXCEL</option>
+                        <option value="S21">S21</option>
+                      </select>
+                    ) : (
+                      <strong className="mono" style={{ fontSize: 12 }}>{current}</strong>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
           <div className="card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
               <h3 className="card-title" style={{ margin: 0 }}>Real S21 Pulled Data (Local Read-Only Snapshot)</h3>

@@ -37,6 +37,7 @@ import {
 import { getRepoRoot, runPythonJson } from '../common/python-runner';
 import { assertFileValid, getDataDir, sha256Buffer } from '../common/upload.util';
 import { DataService, serializeJson } from '../data.service';
+import { EngineClientService } from '../engine-client.service';
 import { renderDraftLetter } from '../mail/templates';
 import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from '../reports.service';
 
@@ -50,6 +51,7 @@ export class InstrumentsController {
     private readonly reports: ReportsService,
     private readonly ai: AiService,
     private readonly auth: AuthService,
+    private readonly engine: EngineClientService,
   ) {}
 
   @Get('instruments/export.csv')
@@ -612,33 +614,28 @@ export class InstrumentsController {
     if (!this.data.useSnapshot) {
       const dbInst = await this.data.prisma.instrument.findUnique({ where: { id: BigInt(id) } }).catch(() => null);
       if (!dbInst) throw new NotFoundException('Instrument not found');
-      return runPythonJson(
-        'import json, sys; from datetime import date; from lcbg_engine.deal_state import build_deal_state; p=json.loads(sys.stdin.read()); print(json.dumps(build_deal_state(p["inst"], as_of=date.fromisoformat(p["as_of"]), default_source="SAP")))',
-        {
-          inst: {
-            deal_no: dbInst.dealNo,
-            bank_ref_no: dbInst.bankRefNo,
-            kind: dbInst.kind,
-            status: dbInst.status,
-            amount_inr: Number(dbInst.amountInr || 0),
-            start_date: dbInst.startDate?.toISOString().slice(0, 10) || null,
-            end_date: dbInst.endDate?.toISOString().slice(0, 10) || null,
-            claim_expiry_date: dbInst.claimExpiryDate?.toISOString().slice(0, 10) || null,
-            maturity_date: dbInst.maturityDate?.toISOString().slice(0, 10) || null,
-            docs: [],
-          },
-          as_of: asOf,
+      return this.engine.buildDealState({
+        inst: {
+          deal_no: dbInst.dealNo,
+          bank_ref_no: dbInst.bankRefNo,
+          kind: dbInst.kind,
+          status: dbInst.status,
+          amount_inr: Number(dbInst.amountInr || 0),
+          start_date: dbInst.startDate?.toISOString().slice(0, 10) || null,
+          end_date: dbInst.endDate?.toISOString().slice(0, 10) || null,
+          claim_expiry_date: dbInst.claimExpiryDate?.toISOString().slice(0, 10) || null,
+          maturity_date: dbInst.maturityDate?.toISOString().slice(0, 10) || null,
+          docs: [],
         },
-      );
+        as_of: asOf,
+        default_source: dbInst.sourceMode || 'SAP',
+      });
     }
     const snap = this.data.getSnapshot();
     const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);
     if (!inst) throw new NotFoundException('Instrument not found');
     const blockers = (snap.blockers || []).filter((b: any) => b.deal_no === inst.deal_no && b.status !== 'RESOLVED');
-    return runPythonJson(
-      'import json, sys; from datetime import date; from lcbg_engine.deal_state import build_deal_state; p=json.loads(sys.stdin.read()); print(json.dumps(build_deal_state(p["inst"], as_of=date.fromisoformat(p["as_of"]), blockers=p["blockers"], default_source="SIMULATED")))',
-      { inst, as_of: asOf, blockers },
-    );
+    return this.engine.buildDealState({ inst, as_of: asOf, blockers, default_source: 'SIMULATED' });
   }
 
   @Post('instruments/:id/rederive')

@@ -1,4 +1,5 @@
 import { Injectable, UnauthorizedException } from '@nestjs/common';
+import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { normalizeRole, type AppRole } from './auth.service';
@@ -184,6 +185,18 @@ export class DataService {
     return new Date().toISOString().slice(0, 10);
   }
 
+  /** FND-06: Single clock service shared by /health, dashboard, register, and case pages. */
+  async getClockInfo(): Promise<{ as_of: string; mode: 'DEMO' | 'LIVE'; label: string }> {
+    const sourceMode = String(process.env.SOURCE_MODE || 'dummy').toLowerCase();
+    const isLive = sourceMode === 's21' && String(process.env.S21_ENABLED || 'false').toLowerCase() === 'true';
+    const asOf = isLive ? new Date().toISOString().slice(0, 10) : await this.getAsOfDate();
+    return {
+      as_of: asOf,
+      mode: isLive ? 'LIVE' : 'DEMO',
+      label: isLive ? `Live date ${asOf}` : `Demo date ${asOf}`,
+    };
+  }
+
   async getSettingsMap(): Promise<Record<string, unknown>> {
     if (this.useSnapshot) {
       return { ...(this.getSnapshot().settings || {}) };
@@ -276,6 +289,7 @@ export class DataService {
       closure_items_total: i.closureItemsTotal,
       data_issue: i.dataIssue,
       source_missing: i.sourceMissing,
+      source_mode: ((i as unknown as { sourceMode?: string | null }).sourceMode) || (String(process.env.SOURCE_MODE || 'dummy').toLowerCase() === 's21' ? 'S21' : 'MOCK'),
       links: (i.links || []).map((l) => l.refNo),
       docs: (i.documents || []).map((d) => d.docType),
     };
@@ -290,6 +304,10 @@ export class DataService {
     after: unknown,
     instrumentId?: bigint | null,
   ) {
+    const inputHash = crypto
+      .createHash('sha256')
+      .update(JSON.stringify({ eventType, entity, entityId, before: serializeJson(before), after: serializeJson(after) }))
+      .digest('hex');
     if (this.useSnapshot) {
       const snap = this.getSnapshot();
       const ev = {
@@ -297,6 +315,8 @@ export class DataService {
         occurred_at: new Date().toISOString(),
         actor_type: 'USER',
         actor_id: actor.email,
+        actor_role: actor.role,
+        input_hash: inputHash,
         entity,
         entity_id: entityId,
         event_type: eventType,
@@ -311,6 +331,8 @@ export class DataService {
       data: {
         actorType: 'USER',
         actorId: actor.email,
+        actorRole: actor.role,
+        inputHash,
         instrumentId: instrumentId ?? null,
         entity,
         entityId,

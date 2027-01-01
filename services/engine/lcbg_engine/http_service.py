@@ -22,6 +22,7 @@ from lcbg_engine.agents.guardrails import evaluate_guardrails
 from lcbg_engine.audit_checks import build_audit_pack
 from lcbg_engine.blockers import derive_blockers
 from lcbg_engine.config_engine import evaluate_config_rules
+from lcbg_engine.deal_state import build_deal_state
 from lcbg_engine.draft_package import build_draft_package
 from lcbg_engine.exceptions import evaluate_daily_exceptions
 from lcbg_engine.reconcile.engine import reconcile_portal_vs_sap
@@ -168,6 +169,13 @@ class EngineHandler(BaseHTTPRequestHandler):
                 self._send_json(200, build_audit_pack(deals, events, period_end, window_days=window_days))
             elif self.path == "/draft/package":
                 self._send_json(200, build_draft_package(_coerce_dates(body if isinstance(body, dict) else {})))
+            elif self.path == "/deal-state":
+                inst = (body or {}).get("inst") or {}
+                as_of_raw = (body or {}).get("as_of")
+                as_of = date.fromisoformat(str(as_of_raw)[:10]) if as_of_raw else date.today()
+                blockers = (body or {}).get("blockers")
+                default_source = str((body or {}).get("default_source") or "SAP")
+                self._send_json(200, build_deal_state(inst, as_of=as_of, blockers=blockers, default_source=default_source))
             else:
                 self._send_json(404, {"error": f"Unknown route: {self.path}"})
                 return

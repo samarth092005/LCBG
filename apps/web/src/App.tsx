@@ -55,7 +55,8 @@ export default function App() {
   const [askOpen, setAskOpen] = useState(false);
   const [askDeal, setAskDeal] = useState<any | null>(null);
   const [activeCase, setActiveCase] = useState<any | null>(null);
-  const [toast, setToast] = useState('');
+  const [toast, setToast] = useState<{ msg: string; isError?: boolean } | null>(null);
+  const [clock, setClock] = useState<{ as_of: string; mode: 'DEMO' | 'LIVE'; label: string } | null>(null);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', 'light');
@@ -86,9 +87,29 @@ export default function App() {
       .catch(() => {});
   }, [user, location.pathname]);
 
+  useEffect(() => {
+    if (!user) return;
+    apiFetch('/admin/clock', user.email)
+      .then((c) => setClock(c))
+      .catch(() => {});
+  }, [user]);
+
+  useEffect(() => {
+    const onApiError = (e: Event) => {
+      const detail = (e as CustomEvent<{ reason?: string; status?: number }>).detail;
+      if (detail?.status === 401) return;
+      if (detail?.reason) {
+        setToast({ msg: detail.reason, isError: true });
+        setTimeout(() => setToast(null), 4500);
+      }
+    };
+    window.addEventListener('td:api-error', onApiError);
+    return () => window.removeEventListener('td:api-error', onApiError);
+  }, []);
+
   const showToast = (msg: string) => {
-    setToast(msg);
-    setTimeout(() => setToast(''), 2800);
+    setToast({ msg, isError: false });
+    setTimeout(() => setToast(null), 2800);
   };
 
   if (!user) {
@@ -188,6 +209,22 @@ export default function App() {
             <span className="cmd-kbd">Ctrl K</span>
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+            {clock && (
+              <span
+                className="mono"
+                title={clock.mode === 'DEMO' ? 'Demo simulation clock (FND-06)' : 'Live SAP date'}
+                style={{
+                  fontSize: 11,
+                  padding: '0.2rem 0.55rem',
+                  borderRadius: 999,
+                  background: clock.mode === 'DEMO' ? 'rgba(245,158,11,0.14)' : 'rgba(16,185,129,0.14)',
+                  color: clock.mode === 'DEMO' ? '#92400e' : '#065f46',
+                  fontWeight: 600,
+                }}
+              >
+                {clock.mode === 'DEMO' ? `Demo date · ${clock.as_of}` : `Live · ${clock.as_of}`}
+              </span>
+            )}
             <button
               type="button"
               className="m-btn m-btn-soft m-btn-sm"
@@ -282,9 +319,12 @@ export default function App() {
       />
 
       {toast && (
-        <div className="toast-float">
-          <CheckmarkOutline size={15} color="#10b981" />
-          <span>{toast}</span>
+        <div
+          className="toast-float"
+          style={toast.isError ? { background: '#7f1d1d', borderColor: '#ef4444', color: '#fef2f2' } : undefined}
+        >
+          <CheckmarkOutline size={15} color={toast.isError ? '#fca5a5' : '#10b981'} />
+          <span>{toast.msg}</span>
         </div>
       )}
     </div>

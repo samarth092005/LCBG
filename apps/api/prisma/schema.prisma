@@ -236,6 +236,10 @@ model Instrument {
   sourceMissing            Boolean   @default(false) @map("source_missing")
   source                   String
   sourceRef                String?   @map("source_ref")
+  sourceMode               String?   @map("source_mode")
+  createdBy                String?   @map("created_by")
+  checkedBy                String?   @map("checked_by")
+  activityStatus           String?   @map("activity_status")
   loadedAt                 DateTime  @default(now()) @map("loaded_at") @db.Timestamptz
   derivedAt                DateTime? @map("derived_at") @db.Timestamptz
 
@@ -359,6 +363,11 @@ model Document {
   uploadedBy   BigInt?   @map("uploaded_by")
   uploadedAt   DateTime  @default(now()) @map("uploaded_at") @db.Timestamptz
   note         String?
+  fieldsJson   Json?     @map("fields_json")
+  state        String?   @default("REQUIRED")
+  verifiedBy   BigInt?   @map("verified_by")
+  verifiedAt   DateTime? @map("verified_at") @db.Timestamptz
+  rejectReason String?   @map("reject_reason")
 
   instrument Instrument @relation(fields: [instrumentId], references: [id])
 
@@ -729,6 +738,8 @@ model EventLog {
   occurredAt   DateTime @default(now()) @map("occurred_at") @db.Timestamptz
   actorType    String   @map("actor_type")
   actorId      String?  @map("actor_id")
+  actorRole    String?  @map("actor_role")
+  inputHash    String?  @map("input_hash")
   instrumentId BigInt?  @map("instrument_id")
   entity       String?
   entityId     String?  @map("entity_id")

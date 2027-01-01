@@ -16,6 +16,22 @@ function authHeaders(userEmail: string): Record<string, string> {
   return hdrs;
 }
 
+function emitApiError(err: { code?: string; rule?: string | null; reason?: string; message?: string }, status: number): Error {
+  const reason = err.reason || err.message || `HTTP ${status}`;
+  const prefix = err.rule ? `[${err.rule}] ` : '';
+  const fullMessage = `${prefix}${reason}`;
+  try {
+    window.dispatchEvent(new CustomEvent('td:api-error', { detail: { code: err.code || `HTTP_${status}`, rule: err.rule || null, reason: fullMessage, status } }));
+  } catch {
+    // Ignore in non-browser contexts
+  }
+  const error = new Error(fullMessage) as Error & { code?: string; rule?: string | null; status?: number };
+  error.code = err.code || `HTTP_${status}`;
+  error.rule = err.rule || null;
+  error.status = status;
+  return error;
+}
+
 export async function apiFetch<T = any>(path: string, userEmail: string, init?: RequestInit): Promise<T> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
@@ -27,7 +43,7 @@ export async function apiFetch<T = any>(path: string, userEmail: string, init?: 
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message || `HTTP ${res.status}`);
+    throw emitApiError(err, res.status);
   }
   return res.json();
 }
@@ -40,7 +56,7 @@ export async function apiUpload<T = any>(path: string, userEmail: string, formDa
   });
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: res.statusText }));
-    throw new Error(err.message || `HTTP ${res.status}`);
+    throw emitApiError(err, res.status);
   }
   return res.json();
 }

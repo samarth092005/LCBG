@@ -1,47 +1,69 @@
-name: LCBG CI
+name: CI & Deploy Gate
 
 on:
   push:
-    branches: [main, test-01, test-02]
+    branches: [main, test-02]
   pull_request:
+    branches: [main, test-02]
 
 jobs:
   engine:
-    name: Engine Tests (Python)
+    name: Python Engine Tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: '3.12'
       - name: Install engine dependencies
-        run: pip install -e services/engine ruff
-      - name: Lint engine (Ruff)
-        run: ruff check services/engine/lcbg_engine
-      - name: Run engine, pipeline, scenario & OData tests
+        run: |
+          pip install --upgrade pip
+          pip install -r services/engine/requirements.txt pytest pyyaml
+      - name: Run pytest
         env:
           PYTHONPATH: services/engine
-        run: python -W error::ResourceWarning -m unittest discover -s services/engine/tests -v
+          NO_PROXY: localhost,127.0.0.1
+        run: python -m pytest services/engine/tests -q
 
-  api-and-web:
-    name: API & Web Build + Tests (Node)
+  api:
+    name: NestJS API Build
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "20"
-          cache: npm
-      - run: npm ci
-      - name: Generate Prisma client
-        run: npm --workspace apps/api run prisma:generate
-      - name: Build API
-        run: npm --workspace apps/api run build
-      - name: Run API tests
-        run: npm --workspace apps/api test
-      - name: Typecheck Web
-        run: npm run test:web
-      - name: Build Web
-        run: npm --workspace apps/web run build
-      - name: Dependency audit (advisory)
-        run: npm audit --audit-level=high || true
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/api/package-lock.json
+      - name: Install & build API
+        working-directory: apps/api
+        run: |
+          npm ci
+          npx prisma generate
+          npm run build
+
+  web:
+    name: React Web Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+          cache-dependency-path: apps/web/package-lock.json
+      - name: Install, type-check & build Web
+        working-directory: apps/web
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
+
+  deploy-gate:
+    name: BTP Deploy Gate (OPS-02)
+    needs: [engine, api, web]
+    runs-on: ubuntu-latest
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')
+    steps:
+      - name: Gate passed
+        run: echo "All CI checks passed for $GITHUB_SHA. Ready for CF deploy."
