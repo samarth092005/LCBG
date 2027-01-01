@@ -270,14 +270,11 @@ export const PortfolioPage: React.FC<{
           <table className="m-table">
             <thead>
               <tr>
-                <th>Status</th>
-                <th>Flag</th>
-                <th style={{ whiteSpace: 'nowrap' }}>{subTab === 'lcs' ? 'LC Number' : subTab === 'deals' ? 'Instrument Ref' : 'BG Number'}</th>
-                <th>Bank</th>
-                <th>{subTab === 'lcs' ? 'Supplier / Buyer' : subTab === 'bgs_received' ? 'Supplier / Applicant' : 'Beneficiary / Supplier'}</th>
+                <th style={{ whiteSpace: 'nowrap' }}>{subTab === 'lcs' ? 'LC No.' : subTab === 'deals' || subTab === 'closed' ? 'Ref No.' : 'BG No.'}</th>
+                <th>{subTab === 'lcs' || subTab === 'bgs_received' ? 'Supplier' : subTab === 'bgs_issued' ? 'Beneficiary' : 'Party'}</th>
                 <th style={{ textAlign: 'right' }}>Amount</th>
-                <th>{subTab === 'lcs' ? 'Expiry / Due' : 'Valid until'}</th>
-                {subTab !== 'lcs' && <th>Claim until</th>}
+                <th>{subTab === 'lcs' ? 'Expiry' : 'Valid until'}</th>
+                <th>Status</th>
                 <th>Next step</th>
               </tr>
             </thead>
@@ -285,44 +282,49 @@ export const PortfolioPage: React.FC<{
               {loading ? (
                 Array.from({ length: 6 }, (_, idx) => (
                   <tr key={`skel-${idx}`}>
-                    <td colSpan={9} style={{ padding: '0.65rem 0.5rem' }}>
+                    <td colSpan={6} style={{ padding: '0.65rem 0.5rem' }}>
                       <div className="skel" style={{ height: 20, width: '100%' }} />
                     </td>
                   </tr>
                 ))
               ) : rows.length === 0 ? (
-                <tr><td colSpan={9} style={{ textAlign: 'center', padding: '2rem', color: 'var(--m-muted)' }}>No deals match the current filter.</td></tr>
+                <tr><td colSpan={6} style={{ textAlign: 'center', padding: '2rem', color: 'var(--m-muted)' }}>No deals match the current filter.</td></tr>
               ) : rows.map((r) => (
                 <tr key={r.id} className="clickable" onClick={() => onInspect(r)}>
-                  <td><StatusPill status={r.status} /></td>
                   <td>
-                    {r.attention_flag ? (
-                      <span
-                        className="pill"
-                        style={{
-                          fontSize: 10.5,
-                          padding: '2px 7px',
-                          borderRadius: 999,
-                          background: 'rgba(245,158,11,0.14)',
-                          color: '#92400e',
-                          whiteSpace: 'nowrap',
-                        }}
-                      >
-                        {r.attention_flag}
-                      </span>
-                    ) : (
-                      <span style={{ fontSize: 11, color: 'var(--m-subtle)' }}>—</span>
+                    <div className="mono" style={{ fontSize: 12.5, fontWeight: 500 }}>{r.bank_ref_no || r.deal_no}</div>
+                    <div style={{ fontSize: 11, color: 'var(--m-subtle)' }}>
+                      {[r.bank_short, r.bg_type || r.business].filter(Boolean).join(' · ')}
+                    </div>
+                  </td>
+                  <td>{r.counterparty_name}</td>
+                  <td className="num" title={formatInrExact(r.amount_inr)}><strong>{formatInrShort(r.amount_inr)}</strong></td>
+                  <td className="mono" style={{ fontSize: 12 }}>
+                    <div>{formatDate(subTab === 'lcs' && r.maturity_date ? r.maturity_date : r.end_date)}</div>
+                    {subTab !== 'lcs' && r.claim_expiry_date && (
+                      <div style={{ fontSize: 10.5, color: 'var(--m-subtle)' }}>Claim: {formatDate(r.claim_expiry_date)}</div>
                     )}
                   </td>
                   <td>
-                    <div className="mono" style={{ fontSize: 12.5, fontWeight: 500 }}>{r.bank_ref_no || r.deal_no}</div>
-                    <div style={{ fontSize: 11, color: 'var(--m-subtle)' }}>{r.bg_type || r.business || ''}</div>
+                    <div><StatusPill status={r.status} /></div>
+                    {r.attention_flag && (
+                      <div style={{ marginTop: 4 }}>
+                        <span
+                          className="pill"
+                          style={{
+                            fontSize: 10,
+                            padding: '1px 6px',
+                            borderRadius: 999,
+                            background: 'rgba(245,158,11,0.14)',
+                            color: '#92400e',
+                            whiteSpace: 'nowrap',
+                          }}
+                        >
+                          {r.attention_flag}
+                        </span>
+                      </div>
+                    )}
                   </td>
-                  <td><BankBadge code={r.bank_short} /></td>
-                  <td>{r.counterparty_name}</td>
-                  <td className="num" title={formatInrExact(r.amount_inr)}><strong>{formatInrShort(r.amount_inr)}</strong></td>
-                  <td className="mono" style={{ fontSize: 12 }}>{formatDate(subTab === 'lcs' && r.maturity_date ? r.maturity_date : r.end_date)}</td>
-                  {subTab !== 'lcs' && <td className="mono" style={{ fontSize: 12 }}>{formatDate(r.claim_expiry_date)}</td>}
                   <td style={{ fontSize: 12, color: r.status === 'OVERDUE_FOR_CLOSURE' || r.status === 'INVOKED' ? 'var(--m-rose)' : 'var(--m-muted)' }}>{plainNextStep(r)}</td>
                 </tr>
               ))}
