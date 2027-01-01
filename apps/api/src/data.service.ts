@@ -280,6 +280,7 @@ export class DataService {
       nesl_ebg_id: i.neslEbgId,
       status: i.status,
       milestone: i.milestone,
+      attention_flag: i.milestone || null,
       version_no: i.versionNo,
       days_to_end: i.daysToEnd,
       days_to_claim_expiry: i.daysToClaimExpiry,

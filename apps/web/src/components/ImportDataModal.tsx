@@ -98,9 +98,10 @@ export const ImportDataModal: React.FC<{
   open: boolean;
   userEmail: string;
   userRole?: string;
+  defaultMode?: 'sap' | 'statement' | 'document';
   onClose: () => void;
   onImported: () => void;
-}> = ({ open, userEmail, userRole, onClose, onImported }) => {
+}> = ({ open, userEmail, userRole, defaultMode, onClose, onImported }) => {
   const todayIso = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -113,7 +114,12 @@ export const ImportDataModal: React.FC<{
   const [lastRun, setLastRun] = useState<PipelineRunSummary | null>(null);
 
   // Manual upload state
-  const [uploadKind, setUploadKind] = useState<'sap' | 'statement' | 'document'>('sap');
+  const [uploadKind, setUploadKind] = useState<'sap' | 'statement' | 'document'>(defaultMode || 'sap');
+  React.useEffect(() => {
+    if (open && defaultMode) {
+      setUploadKind(defaultMode);
+    }
+  }, [open, defaultMode]);
   const [stmtBank, setStmtBank] = useState('HDFC');
   const [stmtDate, setStmtDate] = useState(todayIso);
   const [docInstId, setDocInstId] = useState('');

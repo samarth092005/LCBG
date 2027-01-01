@@ -177,33 +177,127 @@ export class UploadsController {
     const bank = bankShort
       ? await this.data.prisma.bank.findFirst({ where: { shortCode: bankShort.toUpperCase() } })
       : null;
+    if (!bank) {
+      throw new BadRequestException(`Unknown or missing bank '${bankShort || ''}'. Select HDFC, SBI, ICICI, AXIS, or KOTAK.`);
+    }
+
+    // Parse CSV / XLSX bank statement lines directly in Node (no python spawn, no ephemeral disk dependency)
+    const parsedRows: Array<Record<string, unknown>> = [];
+    const ext = path.extname(safeName).toLowerCase();
+    try {
+      if (ext === '.csv') {
+        const text = file.buffer.toString('utf-8');
+        const lines = text.split(/\r?\n/).filter((l: string) => l.trim().length > 0);
+        if (lines.length >= 2) {
+          const headers = lines[0].split(',').map((h: string) => h.trim().replace(/^"|"$/g, '').toLowerCase());
+          for (let i = 1; i < lines.length; i += 1) {
+            const cols = lines[i].split(',').map((c: string) => c.trim().replace(/^"|"$/g, ''));
+            const obj: Record<string, unknown> = {};
+            headers.forEach((h: string, idx: number) => { obj[h] = cols[idx] ?? ''; });
+            parsedRows.push(obj);
+          }
+        }
+      } else {
+        const ExcelJS = await import('exceljs');
+        const wb = new ExcelJS.Workbook();
+        await wb.xlsx.load(file.buffer);
+        const ws = wb.worksheets[0];
+        if (ws) {
+          const headers: string[] = [];
+          ws.getRow(1).eachCell((cell, colNumber) => {
+            headers[colNumber] = String(cell.value ?? '').trim().toLowerCase();
+          });
+          ws.eachRow((row, rowNumber) => {
+            if (rowNumber === 1) return;
+            const obj: Record<string, unknown> = {};
+            let hasAny = false;
+            row.eachCell((cell, colNumber) => {
+              const key = headers[colNumber];
+              if (!key) return;
+              const v = cell.value && typeof cell.value === 'object' && 'result' in cell.value
+                ? (cell.value as { result: unknown }).result
+                : cell.value;
+              if (v !== null && v !== undefined && String(v).trim() !== '') hasAny = true;
+              obj[key] = v ?? '';
+            });
+            if (hasAny) parsedRows.push(obj);
+          });
+        }
+      }
+    } catch {
+      // Keep parsedRows empty if workbook unreadable; report honestly below
+    }
 
     const record = await this.data.prisma.bankStatement.create({
       data: {
-        bankId: bank?.id ?? null,
+        bankId: bank.id,
         statementDate: stmtDate ? new Date(stmtDate) : new Date(),
         fileName: safeName,
         sha256,
         uploadedBy: user.id ? BigInt(user.id) : null,
-        status: 'UPLOADED',
+        status: parsedRows.length > 0 ? 'PARSED' : 'NEEDS_REVIEW',
       },
     });
-    await this.data.logEvent(user, 'STATEMENT_UPLOADED', 'bank_statement', record.id.toString(), null, { fileName: safeName, sha256 });
-    // N4: trigger reconciliation immediately after statement upload so breaks appear right away
-    let reconSummary: any = null;
-    try {
-      const asOf = await this.data.getAsOfDate();
-      const enginePath = path.resolve(process.cwd(), '../../services/engine');
-      const { stdout } = await execFileAsync(
-        'python',
-        ['-m', 'lcbg_engine.cli', 'reconcile', '--as-of', asOf],
-        { env: { ...process.env, PYTHONPATH: enginePath }, timeout: 120000 },
-      );
-      reconSummary = JSON.parse(stdout);
-    } catch {
-      reconSummary = { status: 'QUEUED_FOR_NEXT_RUN' };
+
+    const pick = (r: Record<string, unknown>, keys: string[]): string => {
+      for (const k of keys) {
+        const hit = Object.entries(r).find(([hk]) => hk.replace(/[^a-z0-9]/g, '') === k);
+        if (hit && hit[1] !== null && hit[1] !== undefined && String(hit[1]).trim() !== '') {
+          return String(hit[1]).trim();
+        }
+      }
+      return '';
+    };
+
+    let matchedLines = 0;
+    const allInsts = await this.data.prisma.instrument.findMany({
+      where: { bankId: bank.id },
+      select: { id: true, bankRefNo: true, dealNo: true },
+    });
+    const byRef = new Map<string, bigint>();
+    for (const i of allInsts) {
+      if (i.bankRefNo) byRef.set(i.bankRefNo.toUpperCase(), i.id);
+      if (i.dealNo) byRef.set(i.dealNo.toUpperCase(), i.id);
     }
-    return serializeJson({ id: Number(record.id), fileName: safeName, sha256, status: record.status, reconcile: reconSummary });
+
+    for (const r of parsedRows) {
+      const ref = pick(r, ['bankrefno', 'bgrefno', 'lcrefno', 'refno', 'reference', 'instrumentno', 'guaranteeno', 'lcno']);
+      const amtRaw = pick(r, ['amount', 'value', 'nominalamount', 'bgamount', 'lcamount', 'outstanding']).replace(/[^0-9.-]/g, '');
+      const amt = amtRaw && Number.isFinite(Number(amtRaw)) ? Number(amtRaw) : null;
+      const party = pick(r, ['beneficiary', 'counterparty', 'counterpartyname', 'partyname', 'name']);
+      const statusTxt = pick(r, ['status', 'state']);
+      const matchedId = ref ? byRef.get(ref.toUpperCase()) ?? null : null;
+      if (matchedId) matchedLines += 1;
+
+      await this.data.prisma.bankStatementLine.create({
+        data: {
+          statementId: record.id,
+          bankRefNo: ref || null,
+          counterpartyName: party || null,
+          amount: amt,
+          currency: pick(r, ['currency', 'curr', 'ccy']) || 'INR',
+          status: statusTxt || null,
+          matchedInstrumentId: matchedId,
+          matchMethod: matchedId ? 'BANK_REF' : null,
+        },
+      });
+    }
+
+    await this.data.logEvent(user, 'STATEMENT_UPLOADED', 'bank_statement', record.id.toString(), null, {
+      fileName: safeName,
+      sha256,
+      parsedLines: parsedRows.length,
+      matchedLines,
+    });
+    return serializeJson({
+      id: Number(record.id),
+      fileName: safeName,
+      sha256,
+      status: record.status,
+      parsedLines: parsedRows.length,
+      matchedLines,
+      unmatchedLines: Math.max(0, parsedRows.length - matchedLines),
+    });
   }
 
   @Post('uploads/document')

@@ -324,7 +324,7 @@ export class AdminController {
     return this.engine.getCuratedScenarios();
   }
 
-  /** P1 (DAT-05): Approver-only reset to the clean 100 curated scenarios. */
+  /** P1 (DAT-05): Approver-only reset/load of the clean 100 curated scenarios (S001-S100). */
   @Post('admin/demo/reset')
   async resetDemoScenarios(@Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
@@ -335,16 +335,76 @@ export class AdminController {
       snap.instruments = bundle.instruments as any;
       snap.as_of = bundle.as_of;
       this.data.persistSnapshot();
+    } else {
+      const banks = await this.data.prisma.bank.findMany();
+      const bankByCode = new Map(banks.map((b) => [b.shortCode.toUpperCase(), b.id]));
+      const cps = await this.data.prisma.counterparty.findMany();
+      const cpByName = new Map(cps.map((c) => [c.legalName.toLowerCase(), c.id]));
+
+      for (const sc of bundle.instruments as any[]) {
+        const bankCode = String(sc.bank_short || 'SBI').toUpperCase();
+        const bankId = bankByCode.get(bankCode) ?? banks[0]?.id ?? null;
+        const cpName = String(sc.counterparty_name || 'Unknown Counterparty');
+        let cpId = cpByName.get(cpName.toLowerCase()) ?? null;
+        if (!cpId) {
+          const createdCp = await this.data.prisma.counterparty.create({
+            data: { legalName: cpName, source: 'SCENARIO_YAML' },
+          });
+          cpId = createdCp.id;
+          cpByName.set(cpName.toLowerCase(), cpId);
+        }
+        await this.data.prisma.instrument.upsert({
+          where: { companyCode_dealNo: { companyCode: '1000', dealNo: String(sc.deal_no) } },
+          update: {
+            kind: String(sc.kind),
+            direction: String(sc.direction),
+            bankId,
+            bankRefNo: sc.bank_ref_no ? String(sc.bank_ref_no) : null,
+            counterpartyId: cpId,
+            amount: Number(sc.amount || 0),
+            currency: String(sc.currency || 'INR'),
+            amountInr: Number(sc.amount_inr || 0),
+            startDate: new Date(String(sc.start_date)),
+            endDate: new Date(String(sc.end_date)),
+            claimExpiryDate: sc.claim_expiry_date ? new Date(String(sc.claim_expiry_date)) : null,
+            status: String(sc.status),
+            milestone: sc.attention_flag ? String(sc.attention_flag) : null,
+            source: 'SCENARIO_YAML',
+            sourceMode: 'MOCK',
+          },
+          create: {
+            companyCode: '1000',
+            dealNo: String(sc.deal_no),
+            kind: String(sc.kind),
+            direction: String(sc.direction),
+            bankId,
+            bankRefNo: sc.bank_ref_no ? String(sc.bank_ref_no) : null,
+            counterpartyId: cpId,
+            amount: Number(sc.amount || 0),
+            currency: String(sc.currency || 'INR'),
+            amountInr: Number(sc.amount_inr || 0),
+            startDate: new Date(String(sc.start_date)),
+            endDate: new Date(String(sc.end_date)),
+            claimExpiryDate: sc.claim_expiry_date ? new Date(String(sc.claim_expiry_date)) : null,
+            status: String(sc.status),
+            milestone: sc.attention_flag ? String(sc.attention_flag) : null,
+            source: 'SCENARIO_YAML',
+            sourceMode: 'MOCK',
+          },
+        });
+      }
     }
     await this.data.logEvent(user, 'DEMO_SCENARIOS_RESET', 'dataset', 'curated_100', null, {
       count: bundle.count,
       as_of: bundle.as_of,
+      target: this.data.useSnapshot ? 'snapshot' : 'postgres',
     });
     return {
       ok: true,
       mode: bundle.mode,
       count: bundle.count,
       as_of: bundle.as_of,
+      target: this.data.useSnapshot ? 'snapshot' : 'postgres',
       note: 'Curated 100 scenarios (S001-S100) loaded.',
     };
   }

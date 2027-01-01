@@ -549,9 +549,11 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
       <ImportDataModal
         open={importOpen}
         userEmail={user.email}
+        userRole={user.role}
+        defaultMode="statement"
         onClose={() => setImportOpen(false)}
         onImported={() => {
-          onToast('Bank statement uploaded.');
+          onToast('Bank statement uploaded and parsed.');
           load();
         }}
       />
