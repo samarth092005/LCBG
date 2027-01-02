@@ -441,6 +441,7 @@ export const InstrumentDetailPage: React.FC<{
               )}
               {inst.status !== 'CLOSED' && inst.status !== 'RELEASED' && (
                 (String(inst.milestone || '').toLowerCase().includes('awaiting bank cancellation') ||
+                 String(inst.milestone || '').toLowerCase().includes('cancellation advice arrived') ||
                  (Array.isArray(inst.uploaded_documents) &&
                   inst.uploaded_documents.some((d: any) => d.doc_type === 'RELEASE_LETTER' && ['MATCHED', 'VERIFIED'].includes(String(d.state || d.status || '').toUpperCase())) &&
                   inst.uploaded_documents.some((d: any) => d.doc_type === 'CANCELLATION_ADVICE' && ['MATCHED', 'VERIFIED'].includes(String(d.state || d.status || '').toUpperCase()))))
@@ -462,12 +463,14 @@ export const InstrumentDetailPage: React.FC<{
                       }
                     }}
                   >
-                    Confirm &amp; Close (Proof Verified)
+                    Confirm &amp; Close
                   </button>
                   <span style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>
                     {view.isBg
                       ? 'Requires MATCHED release letter & bank cancellation advice.'
-                      : 'Requires MATCHED Bill of Entry & margin release advice.'}
+                      : String(inst.milestone || '').toLowerCase().includes('cancellation')
+                        ? 'Requires MATCHED bank cancellation advice.'
+                        : 'Requires MATCHED Bill of Entry & margin release advice.'}
                   </span>
                 </div>
               )}

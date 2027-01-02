@@ -55,3 +55,18 @@ def test_dat04_sim_scripts_and_headline_scenarios():
     bundle = generate_curated_scenarios(as_of=date(2027, 3, 24))
     by_id = {i["scenario_id"]: i for i in bundle["instruments"]}
     assert {"S027", "S071", "S081"}.issubset(set(by_id.keys()))
+
+
+def test_s039_lc_lapse_path_reaches_close():
+    """S039: an unused import LC that lapses must never fall back to 'Upload shipping documents'."""
+    from lcbg_engine.deal_state import situation
+
+    start = situation({"kind": "IMPORT_LC", "status": "ACTIVE", "attention_flag": "Expiry in 15 days, unused balance"})
+    assert start["situation"] == "LC_EXPIRING_UNUSED"
+    for flag in ("Awaiting bank cancellation advice", "Cancellation advice arrived (MATCHED) — ready to confirm close"):
+        card = situation({"kind": "IMPORT_LC", "status": "ACTIVE", "attention_flag": flag})
+        assert card["situation"] == "LC_CANCEL_IN_PROGRESS"
+        assert "Upload shipping documents" not in [o["label"] for o in card["options"]]
+    # BGs keep their own release playbook.
+    bg = situation({"kind": "ISSUED_BG", "status": "ACTIVE", "attention_flag": "Awaiting bank cancellation advice"})
+    assert bg["situation"] == "BG_RELEASE_IN_PROGRESS"

@@ -254,6 +254,9 @@ def situation(deal: Dict[str, Any], as_of: Optional[date] = None) -> Dict[str, A
             key = "LC_ISSUED_MT700_MISSING"
         elif is_export_lc and ("edpms" in combined or "realisation" in combined):
             key = "LC_EXPORT_EDPMS_OVERDUE"
+        elif any(k in combined for k in ("awaiting bank cancellation", "cancellation advice arrived", "ready to confirm close")):
+            # Lapse / cancellation chosen: wait for the bank's cancellation advice, then close on proof.
+            key = "LC_CANCEL_IN_PROGRESS"
         elif any(k in combined for k in ("discrepanc", "over tolerance", "waiver", "late presentation", "amendment rejected")):
             key = "LC_DISCREPANCY"
         elif any(k in combined for k in ("bill of entry", "boe", "idpms")):

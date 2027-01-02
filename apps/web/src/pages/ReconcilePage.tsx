@@ -29,7 +29,8 @@ function labelBreak(type?: string): string {
 
 export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string) => void }> = ({ user, onToast }) => {
   const navigate = useNavigate();
-  const isApprover = ['APPROVER', 'TREASURY_HEAD', 'CFO', 'ADMIN'].includes(user.role);
+  // One-user model: the Treasury user runs reconcile, accepts breaks (with a reason) and signs off.
+  const isApprover = user.role !== 'VIEWER';
   const [sub, setSub] = useState<'tieout' | 'breaks' | 'money' | 'statements' | 'signoff'>('breaks');
   const [rows, setRows] = useState<any[]>([]);
   const [moneyBreaks, setMoneyBreaks] = useState<any[]>([]);
@@ -495,7 +496,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
       {sub === 'signoff' && (
         <div className="card">
           <h3 className="card-title" style={{ marginBottom: '0.5rem' }}>Period Sign-off History</h3>
-          <p className="card-sub" style={{ marginBottom: '1rem' }}>Vikram Mehta can sign off a period only when zero open breaks exceed ₹1.00 L.</p>
+          <p className="card-sub" style={{ marginBottom: '1rem' }}>The period can be signed off only when zero open breaks exceed ₹1.00 L.</p>
           {signoffs.length === 0 ? (
             <p className="card-sub">No periods signed off yet.</p>
           ) : (

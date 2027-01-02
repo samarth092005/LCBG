@@ -1811,7 +1811,7 @@ export class InstrumentsController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
-    this.auth.assertApprover(user.role, 'deciding LC discrepancy waiver/refusal');
+    this.auth.assertCanWrite(user.role); // one-user model: Treasury runs this; approvals follow the approval policy
     if (!body?.reason || body.reason.trim().length < 5) {
       throw new BadRequestException('A decision reason (>= 5 chars) is required.');
     }
@@ -2186,7 +2186,14 @@ export class InstrumentsController {
         .map((d) => String(d.docType || '').toUpperCase()),
     );
     const isBg = String(inst.kind || '').toUpperCase().includes('BG') || String(inst.kind || '').toUpperCase() === 'SBLC';
-    const requiredForClose = isBg ? ['RELEASE_LETTER', 'CANCELLATION_ADVICE'] : ['BOE', 'FD_RELEASE_ADVICE'];
+    // An LC that lapses unused (no drawings) closes on the bank's cancellation advice alone.
+    // A drawn LC closes on the Bill of Entry and the margin release advice.
+    const isLcLapse = !isBg && String(inst.milestone || '').toLowerCase().includes('cancellation');
+    const requiredForClose = isBg
+      ? ['RELEASE_LETTER', 'CANCELLATION_ADVICE']
+      : isLcLapse
+        ? ['CANCELLATION_ADVICE']
+        : ['BOE', 'FD_RELEASE_ADVICE'];
     const missing = requiredForClose.filter((dt) => {
       if (dt === 'RELEASE_LETTER') return !(matchedTypes.has('RELEASE_LETTER') || matchedTypes.has('COMPLETION_CERT') || matchedTypes.has('ORIGINAL_BG_RETURNED'));
       if (dt === 'CANCELLATION_ADVICE') return !matchedTypes.has('CANCELLATION_ADVICE');

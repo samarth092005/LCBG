@@ -242,7 +242,7 @@ export class ReconController {
   @Post('recon/signoffs')
   async createSignoff(@Body() body: { period: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
-    this.auth.assertApprover(user.role, 'month-end period sign-off');
+    this.auth.assertCanWrite(user.role); // one-user model: Treasury runs this; approvals follow the approval policy
     if (!body?.period || !String(body.period).trim()) {
       throw new BadRequestException('period is required for sign-off.');
     }
@@ -329,7 +329,7 @@ export class ReconController {
   @Post('recon/run')
   async triggerReconcile(@Body() body: { as_of?: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
-    this.auth.assertApprover(user.role, 'running reconciliation');
+    this.auth.assertCanWrite(user.role); // one-user model: Treasury runs this; approvals follow the approval policy
     const asOf = body.as_of || (await this.data.getAsOfDate());
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();

@@ -127,6 +127,18 @@ playbooks:
     documents_for_step:
       - { doc_type: FD_RELEASE_ADVICE, label: "Margin release advice", checks_shown: "FD number & credited amount" }
 
+  LC_CANCEL_IN_PROGRESS:
+    kinds: [IMPORT_LC, INLAND_LC]
+    headline: "Lapse in progress — close once the bank's cancellation advice matches"
+    why: "You chose to let the unused LC lapse. Once the bank's cancellation advice matches, close the LC to free the limit; the margin FD comes back on the bank statement."
+    next_status: CLOSED
+    options:
+      - { code: UPLOAD_CANCEL, label: "Upload bank cancellation advice", action: upload_doc, what_happens: "Checks the LC ref and the cancellation date.", then: "Ready to close", needs_approval: false }
+      - { code: CHASE_BANK, label: "Chase bank for cancellation", action: draft_letter, what_happens: "Drafts a reminder to the bank RM.", then: "Awaiting bank reply", needs_approval: false }
+    documents_for_step:
+      - { doc_type: CANCELLATION_ADVICE, label: "Bank cancellation advice", checks_shown: "LC ref & cancellation date" }
+      - { doc_type: FD_RELEASE_ADVICE, label: "Margin FD release advice", checks_shown: "FD number & credited amount" }
+
   LC_ACTIVE_NORMAL:
     kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC]
     headline: "LC active — monitor shipment & presentation"

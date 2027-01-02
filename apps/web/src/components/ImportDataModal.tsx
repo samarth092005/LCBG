@@ -141,7 +141,7 @@ export const ImportDataModal: React.FC<{
   const [errorMsg, setErrorMsg] = useState('');
 
   const isBusy = busyAction !== null;
-  const canSync = !userRole || userRole === 'APPROVER';
+  const canSync = userRole !== 'VIEWER'; // one-user model: Treasury runs the S21 sync
 
   // Reset alerts & load latest sync run, S21 status, banks + instrument options when opening
   useEffect(() => {

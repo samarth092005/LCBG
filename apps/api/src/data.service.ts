@@ -140,6 +140,14 @@ export class DataService {
       }
     }
     if (this.prisma.isConnected) {
+      // Demo logins are not rows in app_user. Map them first, so actions are never
+      // attributed to another user (the old fallback picked the first CFO row).
+      const demo: Record<string, DevUser> = {
+        'maker@demo.local': { id: 'treasury-1', email: 'maker@demo.local', name: 'Amit Kulkarni', role: normalizeRole('TREASURY'), is_finance_controller: false, profit_centers: [] },
+        'approver@demo.local': { id: 'approver-1', email: 'approver@demo.local', name: 'Vikram Mehta', role: normalizeRole('APPROVER'), is_finance_controller: true, profit_centers: [] },
+      };
+      const demoUser = email ? demo[email.toLowerCase()] : undefined;
+      if (demoUser) return demoUser;
       if (email) {
         const found = await this.prisma.appUser.findUnique({ where: { email } });
         if (found) {

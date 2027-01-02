@@ -736,7 +736,7 @@ export class UploadsController {
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_BYTES } }))
   async uploadSapExport(@UploadedFile() file: any, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
-    this.auth.assertApprover(user.role, 'uploading SAP export files');
+    this.auth.assertCanWrite(user.role); // one-user model: Treasury runs this; approvals follow the approval policy
     const { sha256 } = assertFileValid(file, SAP_ALLOWED_EXT);
     const dir = path.join(getDataDir(), 'inbox', 'sap');
     fs.mkdirSync(dir, { recursive: true });
