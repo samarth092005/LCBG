@@ -2026,4 +2026,187 @@ export class InstrumentsController {
     await this.data.logEvent(user, 'DRAFT_LETTER_GENERATED', 'instrument', String(inst.id), null, { blocker_type: body?.blocker_type || 'CHASE' });
     return { deal_no: inst.deal_no, ...draft };
   }
+
+  /** Deploy 2 §C + §B5: Execute a card decision respecting approval_policy (OFF / ABOVE_AMOUNT / ALWAYS). */
+  @Post('instruments/:id/decide')
+  async decideCardOption(
+    @Param('id') id: string,
+    @Body() body: { option_code: string; reason?: string; note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const isNum = /^\d+$/.test(id);
+    const inst = await this.data.prisma.instrument.findFirst({
+      where: isNum ? { OR: [{ id: BigInt(id) }, { dealNo: id }] } : { dealNo: id },
+      include: { bank: true, counterparty: true },
+    });
+    if (!inst) throw new NotFoundException('Instrument not found');
+
+    const settings = await this.data.getSettingsMap();
+    const policy = String(settings.approval_policy || 'ABOVE_AMOUNT').toUpperCase();
+    const doaBandInr = Number(settings.approval_doa_inr ?? 25000000); // ₹2.5 cr default band
+    const approverName = String(settings.approver_name || 'Vikram Mehta');
+    const amtInr = Number(inst.amountInr || inst.amount || 0);
+    const optCode = String(body?.option_code || '').toUpperCase();
+    const noteText = String(body?.reason || body?.note || '').trim() || `Decision: ${optCode}`;
+
+    const needsApproval = policy === 'ALWAYS' || (policy === 'ABOVE_AMOUNT' && amtInr > doaBandInr);
+    if (needsApproval) {
+      const token = `apr-${inst.id}-${Date.now()}`;
+      const proposal = await this.data.prisma.agentProposal.create({
+        data: {
+          agent: optCode || 'DECISION',
+          instrumentId: inst.id,
+          proposalType: optCode || 'DECISION',
+          payload: {
+            token,
+            deal_no: inst.dealNo,
+            bank_ref_no: inst.bankRefNo,
+            option_code: optCode,
+            amount_inr: amtInr,
+            summary: `${inst.bankRefNo || inst.dealNo}: ${optCode.replace(/_/g, ' ')} — ${noteText}`,
+            approver_name: approverName,
+            created_by: user.email,
+          },
+          confidence: 1.0,
+          status: 'PENDING',
+        },
+      });
+      await this.data.logEvent(
+        user,
+        'APPROVAL_REQUESTED',
+        'instrument',
+        inst.id.toString(),
+        { status: inst.status },
+        { summary: `Waiting for ${approverName} — ${optCode.replace(/_/g, ' ')} (${noteText})`, token, proposal_id: String(proposal.id), approver: approverName },
+        inst.id,
+      );
+      return {
+        ok: true,
+        mode: 'WAITING_APPROVAL',
+        approver: approverName,
+        approval_token: token,
+        proposal_id: String(proposal.id),
+        policy,
+        doa_band_inr: doaBandInr,
+        amount_inr: amtInr,
+        message: `Waiting for ${approverName}`,
+      };
+    }
+
+    // OFF or within DoA band -> SELF_CONFIRMED
+    const asOfStr = await this.data.getAsOfDate();
+    const isClose = ['RELEASE', 'CLOSE_LC', 'LET_LAPSE', 'RETURN_ORIG', 'SEND_CANCEL_REQ'].includes(optCode);
+    if (isClose) {
+      const freedLimit = amtInr;
+      const freedMargin = Number(inst.requiredMarginInr || 0);
+      const cRate = Number(inst.commissionRate || 0);
+      const cFrac = cRate > 0 && cRate < 1 ? cRate : cRate / 100;
+      const yearlyCommAvoided = Math.round(freedLimit * cFrac);
+      await this.data.prisma.instrument.update({
+        where: { id: inst.id },
+        data: { status: 'CLOSED', releaseDate: new Date(asOfStr), cancellationDate: new Date(asOfStr) },
+      });
+      await this.data.prisma.moneyReleased.upsert({
+        where: { instrumentId: inst.id },
+        update: { closedOn: new Date(asOfStr), limitFreedInr: freedLimit, marginReleasedInr: freedMargin, yearlyCommissionAvoided: yearlyCommAvoided },
+        create: { instrumentId: inst.id, closedOn: new Date(asOfStr), limitFreedInr: freedLimit, marginReleasedInr: freedMargin, yearlyCommissionAvoided: yearlyCommAvoided },
+      });
+      await this.data.prisma.blocker.updateMany({
+        where: { dealNo: inst.dealNo, status: 'OPEN' },
+        data: { status: 'RESOLVED', resolvedBy: user.email, resolvedAt: new Date(), resolvedNote: `SELF_CONFIRMED: ${noteText}` },
+      });
+      await this.data.prisma.closureCheck.updateMany({
+        where: { instrumentId: inst.id },
+        data: { done: true, doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
+      });
+      await this.data.logEvent(
+        user,
+        'SELF_CONFIRMED',
+        'instrument',
+        inst.id.toString(),
+        { status: inst.status },
+        { summary: `SELF_CONFIRMED close by ${user.name} — ${noteText}. Freed ₹${(freedLimit / 1e7).toFixed(2)} cr limit & ₹${(freedMargin / 1e5).toFixed(2)} L margin FD.`, status: 'CLOSED', reason: noteText, option_code: optCode },
+        inst.id,
+      );
+      return { ok: true, mode: 'SELF_CONFIRMED', status: 'CLOSED', limit_freed_inr: freedLimit, margin_released_inr: freedMargin, policy, message: `SELF_CONFIRMED — Closed and freed ₹${(freedLimit / 1e7).toFixed(2)} cr` };
+    }
+
+    await this.data.logEvent(
+      user,
+      'SELF_CONFIRMED',
+      'instrument',
+      inst.id.toString(),
+      null,
+      { summary: `SELF_CONFIRMED ${optCode.replace(/_/g, ' ')} by ${user.name} — ${noteText}`, reason: noteText, option_code: optCode },
+      inst.id,
+    );
+    return { ok: true, mode: 'SELF_CONFIRMED', status: inst.status, policy, message: `SELF_CONFIRMED — ${optCode.replace(/_/g, ' ')}` };
+  }
+
+  /** Deploy 2 §B5: Approver link / side panel detail endpoint (no login required in demo). */
+  @Get('approvals/:token')
+  async getApprovalByToken(@Param('token') token: string) {
+    const proposals = await this.data.prisma.agentProposal.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+    const match = proposals.find((p) => String((p.payload as any)?.token || '') === token || String(p.id) === token);
+    if (!match) throw new NotFoundException('Approval request not found');
+    const pl = (match.payload || {}) as Record<string, unknown>;
+    return serializeJson({
+      id: String(match.id),
+      token: String(pl.token || match.id),
+      status: match.status,
+      instrument_id: match.instrumentId ? Number(match.instrumentId) : null,
+      deal_no: pl.deal_no || null,
+      bank_ref_no: pl.bank_ref_no || null,
+      option_code: pl.option_code || match.proposalType,
+      amount_inr: Number(pl.amount_inr || 0),
+      summary: String(pl.summary || ''),
+      approver_name: String(pl.approver_name || 'Vikram Mehta'),
+      created_by: String(pl.created_by || 'Treasury'),
+      review_note: match.reviewNote || null,
+      created_at: match.createdAt.toISOString(),
+    });
+  }
+
+  /** Deploy 2 §C: Approver decides Approve / Return with note; logs APPROVED_BY / RETURNED_BY. */
+  @Post('approvals/:token/decide')
+  async decideApprovalByToken(
+    @Param('token') token: string,
+    @Body() body: { decision: 'APPROVE' | 'RETURN'; note?: string },
+  ) {
+    const proposals = await this.data.prisma.agentProposal.findMany({ orderBy: { createdAt: 'desc' }, take: 100 });
+    const match = proposals.find((p) => String((p.payload as any)?.token || '') === token || String(p.id) === token);
+    if (!match) throw new NotFoundException('Approval request not found');
+    const pl = (match.payload || {}) as Record<string, unknown>;
+    const approverName = String(pl.approver_name || 'Vikram Mehta');
+    const isApprove = String(body?.decision || '').toUpperCase() === 'APPROVE';
+    const noteText = String(body?.note || '').trim() || (isApprove ? 'Approved' : 'Returned for clarification');
+    await this.data.prisma.agentProposal.update({
+      where: { id: match.id },
+      data: {
+        status: isApprove ? 'APPROVED' : 'RETURNED',
+        reviewNote: noteText,
+        reviewedAt: new Date(),
+      },
+    });
+    const evType = isApprove ? 'APPROVED_BY' : 'RETURNED_BY';
+    const aprActor = { id: 'approver-1', email: approverName, name: approverName, role: 'APPROVER', profit_centers: [] };
+    await this.data.logEvent(
+      aprActor as any,
+      evType,
+      'instrument',
+      match.instrumentId ? match.instrumentId.toString() : String(pl.deal_no || match.id),
+      { approval_status: 'PENDING' },
+      { summary: `${evType} ${approverName} — ${noteText}`, approver: approverName, note: noteText, option_code: pl.option_code },
+      match.instrumentId || undefined,
+    );
+    return {
+      ok: true,
+      status: isApprove ? 'APPROVED' : 'RETURNED',
+      event_type: evType,
+      approver: approverName,
+      note: noteText,
+    };
+  }
 }

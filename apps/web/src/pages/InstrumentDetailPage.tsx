@@ -105,6 +105,8 @@ export const InstrumentDetailPage: React.FC<{
   const [p2Checks, setP2Checks] = useState<any>(null);
   const [p5Extras, setP5Extras] = useState<any>(null);
   const [draftLetter, setDraftLetter] = useState<any>(null);
+  const [approvalPanel, setApprovalPanel] = useState<any>(null);
+  const [approvalNote, setApprovalNote] = useState('');
 
   useEffect(() => {
     load();
@@ -399,15 +401,22 @@ export const InstrumentDetailPage: React.FC<{
                     <button
                       key={opt.code}
                       type="button"
-                      className={`m-btn ${opt.code === 'RELEASE' ? 'm-btn-primary' : 'm-btn-ghost'} m-btn-sm`}
-                      onClick={() => {
-                        if (opt.code === 'RELEASE') {
-                          setTab('docs');
-                          onToast('Upload Release Letter & Cancellation Advice to close this BG.');
-                        } else if (opt.estimated_cost_inr) {
-                          onToast(`Estimated 6m extension cost: ${formatInrExact(opt.estimated_cost_inr)}`);
-                        } else {
-                          onToast(`${opt.label} selected — ${opt.then || 'proceeding'}`);
+                      className={`m-btn ${opt.code === 'RELEASE' || opt.code === 'WAIVE' ? 'm-btn-primary' : 'm-btn-ghost'} m-btn-sm`}
+                      onClick={async () => {
+                        try {
+                          const res = await apiFetch(`/instruments/${id}/decide`, user.email, {
+                            method: 'POST',
+                            body: JSON.stringify({ option_code: opt.code, reason: `Chosen from case card: ${opt.label}` }),
+                          });
+                          if (res.mode === 'WAITING_APPROVAL') {
+                            setApprovalPanel(res);
+                            onToast(`Waiting for ${res.approver}`);
+                          } else {
+                            onToast(res.message || 'SELF_CONFIRMED');
+                            load();
+                          }
+                        } catch (e: unknown) {
+                          onToast(e instanceof Error ? e.message : 'Action failed');
                         }
                       }}
                     >
@@ -504,7 +513,68 @@ export const InstrumentDetailPage: React.FC<{
         </div>
       )}
 
-      {/* 2. Two-sentence story + Next step */}
+          {/* Deploy 2 §B5: Inline Vikram Mehta Approval Side Panel */}
+          {approvalPanel && (
+            <div
+              className="card"
+              style={{
+                marginTop: '0.6rem',
+                padding: '0.85rem 1rem',
+                borderLeft: '3px solid var(--m-accent)',
+                maxWidth: 720,
+              }}
+            >
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong style={{ fontSize: 13.5 }}>Waiting for {approvalPanel.approver}</strong>
+                <span className="m-chip m-chip-warn">Approval link ready</span>
+              </div>
+              <div className="card-sub" style={{ marginTop: 4 }}>
+                Amount {formatInrShort(approvalPanel.amount_inr)} exceeds DoA band ({formatInrShort(approvalPanel.doa_band_inr)}) · policy: {approvalPanel.policy}
+              </div>
+              <input
+                className="m-input"
+                style={{ marginTop: 8, width: '100%' }}
+                placeholder="Approver note (optional)"
+                value={approvalNote}
+                onChange={(e) => setApprovalNote(e.target.value)}
+              />
+              <div style={{ display: 'flex', gap: '0.5rem', marginTop: 8 }}>
+                <button
+                  type="button"
+                  className="m-btn m-btn-primary m-btn-sm"
+                  onClick={async () => {
+                    await apiFetch(`/approvals/${approvalPanel.approval_token}/decide`, user.email, {
+                      method: 'POST',
+                      body: JSON.stringify({ decision: 'APPROVE', note: approvalNote || 'Approved via demo side panel' }),
+                    });
+                    onToast(`APPROVED_BY ${approvalPanel.approver}`);
+                    setApprovalPanel(null);
+                    setApprovalNote('');
+                    load();
+                  }}
+                >
+                  Approve ({approvalPanel.approver})
+                </button>
+                <button
+                  type="button"
+                  className="m-btn m-btn-ghost m-btn-sm"
+                  onClick={async () => {
+                    await apiFetch(`/approvals/${approvalPanel.approval_token}/decide`, user.email, {
+                      method: 'POST',
+                      body: JSON.stringify({ decision: 'RETURN', note: approvalNote || 'Returned for clarification' }),
+                    });
+                    onToast(`RETURNED_BY ${approvalPanel.approver}`);
+                    setApprovalPanel(null);
+                    setApprovalNote('');
+                    load();
+                  }}
+                >
+                  Return with note
+                </button>
+              </div>
+            </div>
+          )}
+          {/* 2. Two-sentence story + Next step (no duplicate headline when card is shown) */}
       <div className={`card story-card ${view.tone}`}>
         <div className="story-text">
           <p><strong>{view.s1}</strong></p>
@@ -512,7 +582,7 @@ export const InstrumentDetailPage: React.FC<{
         </div>
         <div className="story-next">
           <div className="story-next-lbl">Next step</div>
-          <div style={{ fontWeight: 600, fontSize: 14 }}>{view.nextAct}</div>
+          {!inst.card && <div style={{ fontWeight: 600, fontSize: 14 }}>{view.nextAct}</div>}
           <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Owner: {['MAKER', 'CHECKER', 'TREASURY', 'OUR_TEAM'].includes(String(view.nextOwner || '').toUpperCase()) ? 'Treasury' : String(view.nextOwner || '').toUpperCase() === 'APPROVER' ? 'Vikram Mehta' : (view.nextOwner || 'Treasury')} · Due: {view.nextDue}</div>
           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.45rem' }}>
             {view.cta && (

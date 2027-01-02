@@ -93,7 +93,11 @@ export const PortfolioPage: React.FC<{
 
   const plainNextStep = (r: any): string => {
     if (r.status === 'CLOSED') return 'Closed';
-    if (r.status === 'OVERDUE_FOR_CLOSURE') return 'Send cancellation request';
+    if (r.kind === 'RECEIVED_BG') {
+      if (String(r.milestone || '').toLowerCase().includes('verified')) return 'Active — monitor PO validity';
+      return 'Verify BG with issuing bank';
+    }
+    if (r.status === 'OVERDUE_FOR_CLOSURE' || r.status === 'EXPIRED') return 'Send cancellation request';
     if (r.status === 'READY_TO_CLOSE') return r.kind === 'RECEIVED_BG' ? 'Return original BG / close' : 'Collect bank cancellation';
     if (r.status === 'INVOKED') return 'Legal / CFO decision needed';
     if (r.status === 'PAYMENT_DUE') return 'Arrange payment funds';

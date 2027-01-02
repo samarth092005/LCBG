@@ -169,28 +169,29 @@ export class AdminController {
   ]);
 
   @Put('admin/settings/:key')
-  async updateSetting(@Param('key') key: string, @Body() body: UpdateSettingDto, @Headers('x-dev-user') email?: string) {
+  async updateSetting(@Param('key') key: string, @Body() body: Record<string, any>, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
-    this.auth.assertApprover(user.role, 'updating system settings');
+    this.auth.assertCanWrite(user.role);
     if (!AdminController.ALLOWED_SETTING_KEYS.has(key)) {
       throw new BadRequestException(`Setting key '${key}' is not in the allow-list.`);
     }
+    const settingVal: any = (body as any)?.value ?? (body as any);
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
       snap.settings = snap.settings || {};
       const prev = snap.settings[key];
-      snap.settings[key] = body.value;
+      snap.settings[key] = settingVal;
       this.data.persistSnapshot();
-      await this.data.logEvent(user, 'SETTING_UPDATED', 'setting', key, prev, body.value);
-      return { key, value: body.value, updatedBy: user.email, updatedAt: new Date().toISOString() };
+      await this.data.logEvent(user, 'SETTING_UPDATED', 'setting', key, prev, settingVal);
+      return { key, value: settingVal, updatedBy: user.email, updatedAt: new Date().toISOString() };
     }
     const prev = await this.data.prisma.setting.findUnique({ where: { key } });
     const row = await this.data.prisma.setting.upsert({
       where: { key },
-      update: { value: body.value, updatedBy: user.email, updatedAt: new Date() },
-      create: { key, value: body.value, updatedBy: user.email },
+      update: { value: settingVal, updatedBy: user.email, updatedAt: new Date() },
+      create: { key, value: settingVal, updatedBy: user.email },
     });
-    await this.data.logEvent(user, 'SETTING_UPDATED', 'setting', key, prev?.value, body.value);
+    await this.data.logEvent(user, 'SETTING_UPDATED', 'setting', key, prev?.value ?? null, settingVal);
     return row;
   }
 

@@ -187,32 +187,85 @@ export const SettingsPage: React.FC<{
             </div>
 
             <div className="card">
-              <h3 className="card-title">Team Roles ({users.length})</h3>
-              <p className="card-sub" style={{ marginBottom: 12 }}>3-role model: Maker, Approver, Viewer (maker ≠ checker).</p>
+              <h3 className="card-title">Users</h3>
+              <p className="card-sub" style={{ marginBottom: 12 }}>One working login (Treasury) + approver by link (no login).</p>
               <div style={{ display: 'grid', gap: 8 }}>
-                {users.length === 0 ? (
-                  <div style={{ fontSize: 12.5, color: 'var(--m-muted)' }}>No users returned from API.</div>
-                ) : users.map((u) => (
-                  <div key={u.email || u.id} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, paddingBottom: 6, borderBottom: '1px solid var(--m-border)' }}>
-                    <div>
-                      <div style={{ fontWeight: 500 }}>{u.name}</div>
-                      <div style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>{u.email}</div>
-                    </div>
-                    <span className="mono" style={{ fontSize: 11, color: 'var(--m-muted)' }}>{u.role}</span>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, paddingBottom: 6, borderBottom: '1px solid var(--m-border)' }}>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>Amit Kulkarni</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>maker@demo.local</div>
                   </div>
-                ))}
+                  <span className="m-chip m-chip-ok">Treasury</span>
+                </div>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, paddingBottom: 6 }}>
+                  <div>
+                    <div style={{ fontWeight: 500 }}>{settings.approver_name || 'Vikram Mehta'}</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>Approval link / side panel · no login</div>
+                  </div>
+                  <span className="m-chip m-chip-neutral">Approver</span>
+                </div>
               </div>
             </div>
           </div>
 
+          {/* Deploy 2 §C: Approval Policy Card */}
           <div className="card">
-            <h3 className="card-title">System Settings</h3>
+            <h3 className="card-title">Approvals</h3>
             <p className="card-sub" style={{ marginBottom: 12 }}>
-              {isApprover
-                ? 'Approver can update allow-listed thresholds. Every change is logged.'
-                : 'Read-only view. Only APPROVER can change system settings.'}
+              Controls when decisions (including R11 cancellation check) self-confirm vs route to {settings.approver_name || 'Vikram Mehta'}.
             </p>
-            <div style={{ display: 'grid', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '0.75rem', alignItems: 'end' }}>
+              <div>
+                <div className="card-sub" style={{ marginBottom: 4 }}>Approval policy</div>
+                <select
+                  className="m-select"
+                  value={String(settings.approval_policy || 'ABOVE_AMOUNT')}
+                  onChange={async (e) => {
+                    const val = e.target.value;
+                    await apiFetch('/admin/settings/approval_policy', user.email, { method: 'PUT', body: JSON.stringify({ value: val }) });
+                    setSettings((s) => ({ ...s, approval_policy: val }));
+                    onToast?.(`Approval policy set to ${val}`);
+                  }}
+                >
+                  <option value="OFF">Off (self-confirm all)</option>
+                  <option value="ABOVE_AMOUNT">Above amount (default)</option>
+                  <option value="ALWAYS">Always (route all to Vikram Mehta)</option>
+                </select>
+              </div>
+              <div>
+                <div className="card-sub" style={{ marginBottom: 4 }}>DoA band threshold (₹)</div>
+                <input
+                  className="m-input mono"
+                  type="number"
+                  defaultValue={Number(settings.approval_doa_inr ?? 25000000)}
+                  onBlur={async (e) => {
+                    const num = Number(e.target.value || 25000000);
+                    await apiFetch('/admin/settings/approval_doa_inr', user.email, { method: 'PUT', body: JSON.stringify({ value: num }) });
+                    setSettings((s) => ({ ...s, approval_doa_inr: num }));
+                    onToast?.(`DoA band updated to ₹${num.toLocaleString('en-IN')}`);
+                  }}
+                />
+              </div>
+              <div>
+                <div className="card-sub" style={{ marginBottom: 4 }}>Approver name</div>
+                <input
+                  className="m-input"
+                  type="text"
+                  defaultValue={String(settings.approver_name || 'Vikram Mehta')}
+                  onBlur={async (e) => {
+                    const nm = e.target.value.trim() || 'Vikram Mehta';
+                    await apiFetch('/admin/settings/approver_name', user.email, { method: 'PUT', body: JSON.stringify({ value: nm }) });
+                    setSettings((s) => ({ ...s, approver_name: nm }));
+                    onToast?.(`Approver set to ${nm}`);
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <details className="card">
+            <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13.5 }}>Advanced (Thresholds &amp; Rules)</summary>
+            <div style={{ display: 'grid', gap: 8, marginTop: 12 }}>
               {SETTING_META.map((m) => {
                 const currentVal = settings[m.key] !== undefined ? settings[m.key] : m.defaultValue;
                 return (
@@ -270,7 +323,7 @@ export const SettingsPage: React.FC<{
                 );
               })}
             </div>
-          </div>
+          </details>
         </div>
       )}
 

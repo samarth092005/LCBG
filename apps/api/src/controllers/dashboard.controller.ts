@@ -351,6 +351,7 @@ export class DashboardController {
       })(),
       todaysActions: openAlerts.map((a) => ({
         id: Number(a.id),
+        instrument_id: a.instrument ? Number(a.instrument.id) : null,
         rule_id: a.ruleId,
         severity: a.severity,
         title: a.title,
