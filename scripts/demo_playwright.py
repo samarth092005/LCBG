@@ -116,10 +116,11 @@ def main():
     ])
     s062_margin = int(float(s062.get("required_margin_inr") or 2000000))
     sbi_csv = SHOTS / "sbi_stmt_demo.csv"
+    nonce = uuid.uuid4().hex[:6]
     sbi_csv.write_text(
         "date,bank_ref_no,narration,type,amount,currency,status\n"
-        f"2027-03-24,{s062.get('bank_ref_no')},FD Margin Refund released,MARGIN_REFUND,{s062_margin},INR,CREDIT\n"
-        f"2027-03-24,{s062.get('bank_ref_no')},Guarantee cancelled commission stopped,CANCELLED,0,INR,MATCHED\n",
+        f"2027-03-24,{s062.get('bank_ref_no')},FD Margin Refund released #{nonce},MARGIN_REFUND,{s062_margin},INR,CREDIT\n"
+        f"2027-03-24,{s062.get('bank_ref_no')},Guarantee cancelled commission stopped #{nonce},CANCELLED,0,INR,MATCHED\n",
         encoding="utf-8",
     )
 

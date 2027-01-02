@@ -107,11 +107,12 @@ def main():
     print("  [PASS] Row 6 — S062 Release -> awaiting cancellation, confirm-close blocked without proof")
 
     # Row 7: Statement match by ref + amount (±₹1): WRONG amount opens break, EXACT amount ticks Margin refunded!
+    nonce = uuid.uuid4().hex[:6]
     s062_margin = int(float(s062.get("required_margin_inr") or 2000000))
-    bad_csv = f"date,bank_ref_no,narration,type,amount,currency,status\n2027-03-24,SBI-BG-27-0062,FD Margin Refund wrong amount,MARGIN_REFUND,{s062_margin + 5000},INR,CREDIT\n"
+    bad_csv = f"date,bank_ref_no,narration,type,amount,currency,status\n2027-03-24,SBI-BG-27-0062,FD Margin Refund wrong amount #{nonce},MARGIN_REFUND,{s062_margin + 5000},INR,CREDIT\n"
     r_bad = upload_csv("SBI", bad_csv)
     assert r_bad.get("breaksOpened", 0) >= 1 and r_bad.get("checksTicked", 0) == 0, f"Wrong amount should open break, not tick: {r_bad}"
-    ok_csv = f"date,bank_ref_no,narration,type,amount,currency,status\n2027-03-24,SBI-BG-27-0062,FD Margin Refund exact amount,MARGIN_REFUND,{s062_margin},INR,CREDIT\n2027-03-24,SBI-BG-27-0062,Guarantee cancelled commission stopped,CANCELLED,0,INR,MATCHED\n"
+    ok_csv = f"date,bank_ref_no,narration,type,amount,currency,status\n2027-03-24,SBI-BG-27-0062,FD Margin Refund exact amount #{nonce},MARGIN_REFUND,{s062_margin},INR,CREDIT\n2027-03-24,SBI-BG-27-0062,Guarantee cancelled commission stopped #{nonce},CANCELLED,0,INR,MATCHED\n"
     r_ok = upload_csv("SBI", ok_csv)
     assert r_ok.get("checksTicked", 0) >= 1, f"Exact margin amount did not tick check: {r_ok}"
     print(f"  [PASS] Row 7 — Statement match strict ±₹1: wrong amt -> BREAK ({r_bad['breaksOpened']}), exact amt -> TICKED ({r_ok['checksTicked']})")
