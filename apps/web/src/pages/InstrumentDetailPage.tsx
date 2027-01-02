@@ -1398,10 +1398,15 @@ export const InstrumentDetailPage: React.FC<{
               <h4 className="card-title" style={{ margin: '0 0 0.6rem 0' }}>Timeline</h4>
               {(inst.history || []).length === 0 ? <p className="card-sub">No activity recorded yet.</p> : inst.history.map((h: any) => {
                 const rawActor = String(h.actor_id || 'System');
+                const evType = String(h.event_type || '').toUpperCase();
                 const cleanActor =
-                  rawActor.toLowerCase() === 'cfo@demo.local' || rawActor.toLowerCase() === 'maker@demo.local'
-                    ? 'Amit Kulkarni · Treasury'
-                    : rawActor.replace(/\s*\(Approver\)/gi, '').trim();
+                  evType === 'SCRIPTED_BANK_REPLY' && !rawActor.toLowerCase().includes('scripted')
+                    ? `${inst.bank_short || 'AXIS'} Bank (scripted)`
+                    : rawActor.toLowerCase() === 'cfo@demo.local' || rawActor.toLowerCase() === 'maker@demo.local'
+                      ? 'Amit Kulkarni (Treasury)'
+                      : rawActor.toLowerCase().includes('vikram mehta') && !rawActor.includes('(Approver)')
+                        ? 'Vikram Mehta (Approver)'
+                        : rawActor;
                 return (
                   <div key={h.id} style={{ padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>

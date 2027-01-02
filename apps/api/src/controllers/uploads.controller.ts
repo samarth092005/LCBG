@@ -310,6 +310,19 @@ export class UploadsController {
                 checksTicked += 1;
               }
             }
+            // Release margin FD into money_released ONLY when the bank statement credit matches ±₹1!
+            const asOfStr = await this.data.getAsOfDate();
+            await this.data.prisma.moneyReleased.upsert({
+              where: { instrumentId: matchedId },
+              update: { marginReleasedInr: expectedMargin },
+              create: {
+                instrumentId: matchedId,
+                closedOn: new Date(asOfStr),
+                limitFreedInr: 0,
+                marginReleasedInr: expectedMargin,
+                yearlyCommissionAvoided: 0,
+              },
+            });
             await this.data.logEvent(user, 'STATEMENT_MATCHED', 'instrument', matchedId.toString(), null, {
               summary: `Statement matched ${ref} margin refund ₹${amt.toLocaleString('en-IN')} (diff ₹${marginDiff.toFixed(0)} ≤ ₹1) — Margin refunded ✓`,
               fileName: safeName,

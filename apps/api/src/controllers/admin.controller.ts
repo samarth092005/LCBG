@@ -982,8 +982,15 @@ export class AdminController {
                 : `${script.reply_doc.replace(/_/g, ' ')} arrived — needs review`,
             },
           });
+          const bankActor = {
+            id: `bank-${String(inst.bank_short || 'bank').toLowerCase()}`,
+            email: `${String(inst.bank_short || 'Bank')} Bank (scripted)`,
+            name: `${String(inst.bank_short || 'Bank')} Bank (scripted)`,
+            role: 'BANK',
+            profit_centers: [],
+          };
           await this.data.logEvent(
-            user,
+            bankActor as any,
             'SCRIPTED_BANK_REPLY',
             'instrument',
             String(inst.id),

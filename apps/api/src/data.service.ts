@@ -340,9 +340,15 @@ export class DataService {
       this.persistSnapshot();
       return ev;
     }
+    const demoAsOf = await this.getAsOfDate();
+    const realNow = new Date();
+    const occurredAt = demoAsOf && /^\d{4}-\d{2}-\d{2}$/.test(demoAsOf)
+      ? new Date(`${demoAsOf}T${realNow.toISOString().slice(11, 23)}Z`)
+      : realNow;
     return this.prisma.eventLog.create({
       data: {
-        actorType: 'USER',
+        occurredAt,
+        actorType: String(actor.role) === 'BANK' ? 'SYSTEM' : 'USER',
         actorId: actor.email,
         actorRole: actor.role,
         inputHash,

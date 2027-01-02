@@ -2209,16 +2209,32 @@ export class InstrumentsController {
     }
 
     // Tick ONLY the proof-backed checks whose doc is actually MATCHED
-    const proofCheckCodes = isBg ? ['BG_1', 'BG_2', 'BG_3'] : ['LC_1', 'LC_2', 'LC_5'];
     const doneById = user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null;
-    await this.data.prisma.closureCheck.updateMany({
-      where: { instrumentId: inst.id, itemCode: { in: proofCheckCodes } },
-      data: { done: true, doneBy: doneById, doneAt: new Date() },
-    });
+    if (isLcLapse) {
+      // LC lapse closes on cancellation advice alone: NEVER tick Shipping docs or Discrepancy!
+      const checks = await this.data.prisma.closureCheck.findMany({ where: { instrumentId: inst.id } });
+      const lapseIds = checks
+        .filter((c) => {
+          const lbl = String(c.itemLabel || '').toLowerCase();
+          return lbl.includes('unused') || lbl.includes('cancel');
+        })
+        .map((c) => c.id);
+      if (lapseIds.length > 0) {
+        await this.data.prisma.closureCheck.updateMany({
+          where: { id: { in: lapseIds } },
+          data: { done: true, doneBy: doneById, doneAt: new Date() },
+        });
+      }
+    } else {
+      const proofCheckCodes = isBg ? ['BG_1', 'BG_2', 'BG_3'] : ['LC_1', 'LC_2', 'LC_5'];
+      await this.data.prisma.closureCheck.updateMany({
+        where: { instrumentId: inst.id, itemCode: { in: proofCheckCodes } },
+        data: { done: true, doneBy: doneById, doneAt: new Date() },
+      });
+    }
 
     const asOfStr = await this.data.getAsOfDate();
     const amtInr = Number(inst.amountInr || inst.amount || 0);
-    const freedMargin = Number(inst.requiredMarginInr || 0);
     const cRate = Number(inst.commissionRate || 0);
     const cFrac = cRate > 0 && cRate < 1 ? cRate : cRate / 100;
     const yearlyCommAvoided = Math.round(amtInr * cFrac);
@@ -2233,10 +2249,11 @@ export class InstrumentsController {
         cancellationDate: new Date(asOfStr),
       },
     });
+    // Free ONLY the limit at close! Margin FD is added ONLY when the bank statement credit matches.
     await this.data.prisma.moneyReleased.upsert({
       where: { instrumentId: inst.id },
-      update: { closedOn: new Date(asOfStr), limitFreedInr: amtInr, marginReleasedInr: freedMargin, yearlyCommissionAvoided: yearlyCommAvoided },
-      create: { instrumentId: inst.id, closedOn: new Date(asOfStr), limitFreedInr: amtInr, marginReleasedInr: freedMargin, yearlyCommissionAvoided: yearlyCommAvoided },
+      update: { closedOn: new Date(asOfStr), limitFreedInr: amtInr, yearlyCommissionAvoided: yearlyCommAvoided },
+      create: { instrumentId: inst.id, closedOn: new Date(asOfStr), limitFreedInr: amtInr, marginReleasedInr: 0, yearlyCommissionAvoided: yearlyCommAvoided },
     });
     await this.data.prisma.blocker.updateMany({
       where: { dealNo: inst.dealNo, status: 'OPEN' },
@@ -2249,7 +2266,7 @@ export class InstrumentsController {
       inst.id.toString(),
       { status: inst.status },
       {
-        summary: `Closed with MATCHED proof (${Array.from(matchedTypes).join(', ')}) — freed ₹${(amtInr / 1e7).toFixed(2)} cr limit & ₹${(freedMargin / 1e5).toFixed(2)} L margin FD.`,
+        summary: `Closed with MATCHED proof (${Array.from(matchedTypes).join(', ')}) — freed ₹${(amtInr / 1e7).toFixed(2)} cr limit. Margin FD waits for bank statement credit.`,
         status: 'CLOSED',
         matched_docs: Array.from(matchedTypes),
         note: noteText,
@@ -2261,7 +2278,7 @@ export class InstrumentsController {
       ok: true,
       status: 'CLOSED',
       limit_freed_inr: amtInr,
-      margin_released_inr: freedMargin,
+      margin_released_inr: 0,
       yearly_commission_avoided: yearlyCommAvoided,
       matched_docs: Array.from(matchedTypes),
       message: `Closed with verified proof — freed ₹${(amtInr / 1e7).toFixed(2)} cr limit`,
