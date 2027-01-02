@@ -71,6 +71,36 @@ export class ReconController {
     return { asOf, totalBreaks, openBreaks, statements };
   }
 
+  /** Deploy 3 §B.1: Expected bank statement lines per case (from flows: margin FD, commission+GST, payment, margin release). */
+  @Get('recon/expected-lines')
+  async getExpectedLines(@Query('instrument_id') instId?: string) {
+    const where: any = instId ? { instrumentId: BigInt(instId) } : {};
+    const flows = await this.data.prisma.flow.findMany({
+      where: {
+        ...where,
+        category: { in: ['MARGIN', 'COMMISSION', 'GST', 'SETTLEMENT', 'REMAINING_CREDIT'] },
+      },
+      include: { instrument: { include: { bank: true } } },
+      orderBy: [{ dueDate: 'asc' }],
+      take: instId ? 100 : 300,
+    });
+    const rows = flows.map((f) => ({
+      id: Number(f.id),
+      instrument_id: Number(f.instrumentId),
+      deal_no: f.instrument?.dealNo || null,
+      bank_ref_no: f.instrument?.bankRefNo || null,
+      bank: f.instrument?.bank?.shortCode || null,
+      category: f.category,
+      flow_type: f.flowType,
+      due_date: f.dueDate ? f.dueDate.toISOString().slice(0, 10) : null,
+      amount_inr: Number(f.amountInr || f.amount || 0),
+      currency: f.currency || 'INR',
+      narration_key: f.instrument?.bankRefNo || f.instrument?.dealNo || '',
+      posted: Boolean(f.posted),
+    }));
+    return serializeJson({ total: rows.length, rows });
+  }
+
   @Get('recon/breaks')
   async getBreaks() {
     const asOf = await this.data.getAsOfDate();
@@ -254,13 +284,8 @@ export class ReconController {
       this.auth.assertMakerNotChecker(lastThresholdEvent.actorId, user.email, 'period sign-off after threshold change');
     }
     const openBreaks = await this.data.prisma.reconBreak.findMany({ where: { status: { in: ['OPEN', 'IN_PROGRESS'] } } });
-    const highCritDb = openBreaks.filter((b: any) => ['HIGH', 'CRITICAL'].includes(String(b.severity || '').toUpperCase()));
-    if (highCritDb.length > 0) {
-      throw new ConflictException(`Cannot sign off ${body.period}: ${highCritDb.length} open HIGH/CRITICAL break(s) must be resolved first.`);
-    }
-    const blocking = openBreaks.filter((b) => Math.abs(Number(b.diffInr || 0)) > maxInr);
-    if (blocking.length > 0) {
-      throw new ConflictException(`Cannot sign off ${body.period}: ${blocking.length} open break(s) exceed Rs ${maxInr}`);
+    if (openBreaks.length > 0) {
+      throw new ConflictException(`Cannot sign off ${body.period}: ${openBreaks.length} open break(s) must be accepted with a reason or resolved first.`);
     }
     const row = await this.data.prisma.periodSignoff.create({
       data: {

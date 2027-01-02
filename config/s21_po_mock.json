@@ -1,0 +1,17 @@
+[
+  {
+    "po_no": "4500012340",
+    "kind": "IMPORT_LC",
+    "bank": "HDFC",
+    "party": "Vettori Macchine SpA",
+    "amount_inr": 35000000,
+    "currency": "INR",
+    "incoterms": "CIF",
+    "end_date": "2027-06-30",
+    "latest_shipment_date": "2027-05-31",
+    "presentation_days": 21,
+    "goods": "CNC Extrusion Line — Spare Parts & Assembly",
+    "port_load": "Genoa, Italy",
+    "port_disch": "Nhava Sheva, India"
+  }
+]

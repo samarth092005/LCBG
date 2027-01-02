@@ -845,6 +845,8 @@ scenarios:
   kind: IMPORT_LC
   bank: AXIS
   bank_ref: AXIS-LC-27-0039
+  reply_doc: CANCELLATION_ADVICE
+  reply_after_days: 5
   counterparty: Vettori Macchine SpA
   currency: EUR
   amount: 400000
@@ -1351,6 +1353,8 @@ scenarios:
   kind: ISSUED_BG
   bank: SBI
   bank_ref: SBI-BG-27-0062
+  reply_doc: CANCELLATION_ADVICE
+  reply_after_days: 5
   counterparty: State Housing Development Board
   currency: INR
   amount: 20000000

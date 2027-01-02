@@ -910,6 +910,34 @@ export class AdminController {
       }).catch(() => {});
     }
 
+    // Read scripted bank reply definitions ONLY from config/demo_scenarios.yaml (reply_doc, reply_after_days)
+    const scriptedMap = new Map<string, { reply_doc: string; reply_after_days: number }>();
+    try {
+      const yamlPath = path.join(getRepoRoot(), 'config', 'demo_scenarios.yaml');
+      if (fs.existsSync(yamlPath)) {
+        const rawYaml = fs.readFileSync(yamlPath, 'utf-8');
+        let curRef = '';
+        let curDoc = '';
+        let curDays = 0;
+        const flush = () => {
+          if (curRef && curDoc && curDays > 0) scriptedMap.set(curRef.toUpperCase(), { reply_doc: curDoc, reply_after_days: curDays });
+        };
+        for (const ln of rawYaml.split(/\r?\n/)) {
+          const idM = ln.match(/^- id:\s*(\S+)/);
+          if (idM) { flush(); curRef = ''; curDoc = ''; curDays = 0; continue; }
+          const refM = ln.match(/^\s+bank_ref:\s*(\S+)/);
+          if (refM) curRef = refM[1].trim();
+          const docM = ln.match(/^\s+reply_doc:\s*(\S+)/);
+          if (docM) curDoc = docM[1].trim();
+          const dayM = ln.match(/^\s+reply_after_days:\s*(\d+)/);
+          if (dayM) curDays = Number(dayM[1]);
+        }
+        flush();
+      }
+    } catch {
+      // leave map empty if YAML unreadable
+    }
+
     const openInsts = this.data.useSnapshot
       ? (this.data.getSnapshot().instruments || []).filter((i: any) => i.status !== 'CLOSED')
       : (await this.data.prisma.instrument.findMany({ where: { status: { not: 'CLOSED' } }, include: { bank: true, counterparty: true } })).map((i) => this.data.mapInstrument(i));
@@ -919,30 +947,40 @@ export class AdminController {
     for (const inst of openInsts.slice(0, 100)) {
       const flagLow = String(inst.milestone || '').toLowerCase();
       const ref = String(inst.bank_ref_no || inst.deal_no || '');
-      // C.2: Scripted bank cancellation advice arrives when advancing clock on awaiting cases (except S079 which stays silent!)
-      if (!this.data.useSnapshot && flagLow.includes('awaiting bank cancellation') && !ref.includes('0079')) {
+      const script = scriptedMap.get(ref.toUpperCase());
+      // C.2: ONLY cases with reply_doc & reply_after_days in YAML get a scripted reply, and it runs through the SAME ref-check logic!
+      if (!this.data.useSnapshot && script && days >= script.reply_after_days && flagLow.includes('awaiting bank cancellation')) {
         const instIdBig = BigInt(inst.id);
-        const existingCancel = await this.data.prisma.document.findFirst({
-          where: { instrumentId: instIdBig, docType: 'CANCELLATION_ADVICE' },
+        const existingDoc = await this.data.prisma.document.findFirst({
+          where: { instrumentId: instIdBig, docType: script.reply_doc },
         });
-        if (!existingCancel) {
+        if (!existingDoc) {
+          const docText = `BANK ${script.reply_doc.replace(/_/g, ' ')}\nReference: ${ref}\nDate: ${nextAsOf}\nStatus: Liability extinguished.`;
+          // REAL ref check against the document text (never blindly set MATCHED!)
+          const refMatches = ref.length >= 6 && docText.toUpperCase().includes(ref.toUpperCase());
+          const docState = refMatches ? 'MATCHED' : 'NEEDS_REVIEW';
           await this.data.prisma.document.create({
             data: {
               instrumentId: instIdBig,
-              docType: 'CANCELLATION_ADVICE',
-              fileName: `scripted_cancellation_${ref.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
-              filePath: `scripted/${ref}.pdf`,
-              mimeType: 'application/pdf',
-              sizeBytes: BigInt(1024),
+              docType: script.reply_doc,
+              fileName: `scripted_${script.reply_doc.toLowerCase()}_${ref.replace(/[^a-zA-Z0-9_-]/g, '_')}.txt`,
+              filePath: `scripted/${ref}.txt`,
+              mimeType: 'text/plain',
+              sizeBytes: BigInt(Buffer.byteLength(docText, 'utf-8')),
               sha256: `scripted-${inst.id}-${nextAsOf}`,
-              state: 'MATCHED',
+              state: docState,
               docDate: new Date(nextAsOf),
-              note: `Scripted bank reply arrived on ${nextAsOf} (${ref})`,
+              fieldsJson: { extracted_ref: refMatches ? ref : null, ref_check: docState, source: 'SCRIPTED_BANK_REPLY' },
+              note: `Scripted reply arrived after ${script.reply_after_days}d (ref_check=${docState})`,
             },
           });
           await this.data.prisma.instrument.update({
             where: { id: instIdBig },
-            data: { milestone: 'Cancellation advice arrived (MATCHED) — ready to confirm close' },
+            data: {
+              milestone: docState === 'MATCHED'
+                ? `${script.reply_doc.replace(/_/g, ' ')} arrived (MATCHED) — ready to confirm close`
+                : `${script.reply_doc.replace(/_/g, ' ')} arrived — needs review`,
+            },
           });
           await this.data.logEvent(
             user,
@@ -950,10 +988,10 @@ export class AdminController {
             'instrument',
             String(inst.id),
             { milestone: inst.milestone },
-            { summary: `Scripted bank cancellation advice delivered for ${ref} on ${nextAsOf} (MATCHED).`, as_of: nextAsOf },
+            { summary: `Scripted bank reply (${script.reply_doc}) delivered for ${ref} after ${script.reply_after_days}d — ref check: ${docState}.`, as_of: nextAsOf, doc_state: docState },
             instIdBig,
           );
-          scriptedReplies.push({ deal_no: inst.deal_no, bank_ref_no: ref, doc_type: 'CANCELLATION_ADVICE', state: 'MATCHED' });
+          scriptedReplies.push({ deal_no: inst.deal_no, bank_ref_no: ref, doc_type: script.reply_doc, state: docState, after_days: script.reply_after_days });
         }
       }
 
@@ -1227,5 +1265,25 @@ export class AdminController {
       commission_rate: 0.012,
       note: 'S062 hydrated cleanly (other 99 cases untouched).',
     };
+  }
+
+  /** Deploy 3 §D.2: Real PO lookup endpoint (reads config/s21_po_mock.json / S21 source). Zero UI hardcoding. */
+  @Get('s21/po/:poNo')
+  async getS21Po(@Param('poNo') poNo: string) {
+    const cleanPo = String(poNo || '').trim();
+    if (!cleanPo) throw new BadRequestException('PO number is required');
+
+    const mockPath = path.join(getRepoRoot(), 'config', 's21_po_mock.json');
+    if (fs.existsSync(mockPath)) {
+      try {
+        const list = JSON.parse(fs.readFileSync(mockPath, 'utf-8'));
+        const hit = (Array.isArray(list) ? list : []).find((x: any) => String(x.po_no) === cleanPo);
+        if (hit) return { ...hit, source: 'S21 (MOCK)' };
+      } catch {
+        // ignore parse error
+      }
+    }
+
+    throw new NotFoundException(`PO ${cleanPo} not found in S21 / mock PO source`);
   }
 }

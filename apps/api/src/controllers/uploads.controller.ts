@@ -253,20 +253,23 @@ export class UploadsController {
 
     let matchedLines = 0;
     let checksTicked = 0;
+    let breaksOpened = 0;
     const allInsts = await this.data.prisma.instrument.findMany({
       where: { bankId: bank.id },
-      select: { id: true, bankRefNo: true, dealNo: true },
+      select: { id: true, bankRefNo: true, dealNo: true, requiredMarginInr: true, releaseDate: true, cancellationDate: true, amountInr: true },
     });
-    const byRef = new Map<string, bigint>();
+    const byRef = new Map<string, typeof allInsts[number]>();
     for (const i of allInsts) {
-      if (i.bankRefNo) byRef.set(i.bankRefNo.toUpperCase(), i.id);
-      if (i.dealNo) byRef.set(i.dealNo.toUpperCase(), i.id);
+      if (i.bankRefNo) byRef.set(i.bankRefNo.toUpperCase(), i);
+      if (i.dealNo) byRef.set(i.dealNo.toUpperCase(), i);
     }
 
     for (const r of parsedRows) {
       let ref = pick(r, ['bankrefno', 'bgrefno', 'lcrefno', 'refno', 'reference', 'instrumentno', 'guaranteeno', 'lcno']);
       const narration = pick(r, ['narration', 'description', 'particulars', 'remarks', 'details']);
       const lineType = pick(r, ['type', 'category', 'flowtype', 'txn_type', 'txntype']).toLowerCase();
+      const lineDateStr = pick(r, ['date', 'txndate', 'valuedate', 'postingdate']);
+      const lineDate = lineDateStr ? new Date(lineDateStr) : null;
       if (!ref && narration) {
         for (const knownRef of byRef.keys()) {
           if (knownRef.length >= 6 && narration.toUpperCase().includes(knownRef)) {
@@ -279,18 +282,27 @@ export class UploadsController {
       const amt = amtRaw && Number.isFinite(Number(amtRaw)) ? Number(amtRaw) : null;
       const party = pick(r, ['beneficiary', 'counterparty', 'counterpartyname', 'partyname', 'name']);
       const statusTxt = pick(r, ['status', 'state']);
-      const matchedId = ref ? byRef.get(ref.toUpperCase()) ?? null : null;
-      if (matchedId) {
+      const instHit = ref ? byRef.get(ref.toUpperCase()) ?? null : null;
+      const matchedId = instHit ? instHit.id : null;
+      let lineOutcome = 'UNMATCHED';
+
+      if (instHit && matchedId) {
         matchedLines += 1;
         const combined = `${narration} ${lineType} ${statusTxt}`.toLowerCase();
         const isMarginRefund = combined.includes('margin') || combined.includes('fd release') || combined.includes('fd refund') || combined.includes('refund');
-        const isCommStopped = combined.includes('cancel') || combined.includes('closed') || combined.includes('commission stopped') || combined.includes('no further comm');
-        if (isMarginRefund || isCommStopped) {
-          const checks = await this.data.prisma.closureCheck.findMany({ where: { instrumentId: matchedId } });
-          for (const ch of checks) {
-            const lbl = `${ch.itemCode} ${ch.itemLabel}`.toLowerCase();
-            if ((isMarginRefund && lbl.includes('margin')) || (isCommStopped && (lbl.includes('commission') || lbl.includes('cancel')))) {
-              if (!ch.done) {
+        const isCommLine = combined.includes('commission') || combined.includes('comm');
+        const isCancelZero = combined.includes('cancel') || combined.includes('commission stopped') || combined.includes('no further comm');
+        const expectedMargin = Number(instHit.requiredMarginInr || 0);
+        const closeDate = instHit.cancellationDate || instHit.releaseDate || null;
+
+        if (isMarginRefund) {
+          // Strict amount match (tolerance ±₹1) against expected margin FD amount!
+          const marginDiff = amt !== null ? Math.abs(amt - expectedMargin) : expectedMargin;
+          if (amt !== null && expectedMargin > 0 && marginDiff <= 1) {
+            lineOutcome = 'MATCHED';
+            const checks = await this.data.prisma.closureCheck.findMany({ where: { instrumentId: matchedId } });
+            for (const ch of checks) {
+              if (`${ch.itemCode} ${ch.itemLabel}`.toLowerCase().includes('margin') && !ch.done) {
                 await this.data.prisma.closureCheck.update({
                   where: { id: ch.id },
                   data: { done: true, doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
@@ -298,21 +310,66 @@ export class UploadsController {
                 checksTicked += 1;
               }
             }
-          }
-          await this.data.logEvent(
-            user,
-            'STATEMENT_MATCHED',
-            'instrument',
-            matchedId.toString(),
-            null,
-            {
-              summary: `Bank statement matched ${ref}: ${narration || statusTxt || lineType}${isMarginRefund ? ' — Margin refunded ✓' : ''}${isCommStopped ? ' — Commission stopped ✓' : ''}`,
+            await this.data.logEvent(user, 'STATEMENT_MATCHED', 'instrument', matchedId.toString(), null, {
+              summary: `Statement matched ${ref} margin refund ₹${amt.toLocaleString('en-IN')} (diff ₹${marginDiff.toFixed(0)} ≤ ₹1) — Margin refunded ✓`,
               fileName: safeName,
               amount: amt,
-              lineType,
+              expected_margin: expectedMargin,
+            }, matchedId);
+          } else {
+            lineOutcome = 'BREAK';
+            breaksOpened += 1;
+            await this.data.prisma.reconBreak.create({
+              data: {
+                checkId: 'R5',
+                breakType: 'MARGIN_MISMATCH',
+                bankId: bank.id,
+                instrumentId: matchedId,
+                field: 'margin_refund_inr',
+                sapValue: String(expectedMargin),
+                bankValue: amt !== null ? String(amt) : 'MISSING',
+                diffInr: amt !== null ? amt - expectedMargin : -expectedMargin,
+                status: 'OPEN',
+                note: `Statement margin refund for ${ref} differs from expected FD ₹${expectedMargin.toLocaleString('en-IN')} (line: ₹${amt ?? 'N/A'})`,
+              },
+            });
+          }
+        } else if (isCommLine && amt !== null && amt > 1 && closeDate && lineDate && lineDate.getTime() > closeDate.getTime()) {
+          // Commission charged AFTER close date -> open R4 break on case!
+          lineOutcome = 'BREAK';
+          breaksOpened += 1;
+          await this.data.prisma.reconBreak.create({
+            data: {
+              checkId: 'R4',
+              breakType: 'POST_CANCEL_COMMISSION',
+              bankId: bank.id,
+              instrumentId: matchedId,
+              field: 'post_cancel_commission_inr',
+              sapValue: '0',
+              bankValue: String(amt),
+              diffInr: amt,
+              status: 'OPEN',
+              note: `Commission ₹${amt.toLocaleString('en-IN')} charged after close date ${closeDate.toISOString().slice(0, 10)} on ${ref}`,
             },
-            matchedId,
-          );
+          });
+        } else if (isCancelZero && (amt === null || amt === 0)) {
+          lineOutcome = 'MATCHED';
+          const checks = await this.data.prisma.closureCheck.findMany({ where: { instrumentId: matchedId } });
+          for (const ch of checks) {
+            if (`${ch.itemCode} ${ch.itemLabel}`.toLowerCase().includes('commission') && !ch.done) {
+              await this.data.prisma.closureCheck.update({
+                where: { id: ch.id },
+                data: { done: true, doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
+              });
+              checksTicked += 1;
+            }
+          }
+          await this.data.logEvent(user, 'STATEMENT_MATCHED', 'instrument', matchedId.toString(), null, {
+            summary: `Statement confirmed commission stopped on ${ref} (no debit after close) — Commission stopped ✓`,
+            fileName: safeName,
+          }, matchedId);
+        } else {
+          lineOutcome = 'MATCHED';
         }
       }
 
@@ -323,9 +380,9 @@ export class UploadsController {
           counterpartyName: party || null,
           amount: amt,
           currency: pick(r, ['currency', 'curr', 'ccy']) || 'INR',
-          status: matchedId ? (statusTxt || 'MATCHED') : (statusTxt || 'UNMATCHED'),
+          status: lineOutcome,
           matchedInstrumentId: matchedId,
-          matchMethod: matchedId ? 'BANK_REF' : null,
+          matchMethod: matchedId ? 'REF_AMOUNT_DATE' : null,
         },
       });
     }
@@ -336,6 +393,7 @@ export class UploadsController {
       parsedLines: parsedRows.length,
       matchedLines,
       checksTicked,
+      breaksOpened,
     });
     return serializeJson({
       id: Number(record.id),
@@ -345,6 +403,7 @@ export class UploadsController {
       parsedLines: parsedRows.length,
       matchedLines,
       checksTicked,
+      breaksOpened,
       unmatchedLines: Math.max(0, parsedRows.length - matchedLines),
     });
   }

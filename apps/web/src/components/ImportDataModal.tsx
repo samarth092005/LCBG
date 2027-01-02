@@ -537,12 +537,29 @@ export const ImportDataModal: React.FC<{
               <Renew size={15} className={busyAction === 'sync' ? 'import-spin' : ''} />
               {busyAction === 'sync' ? 'Syncing from SAP S21…' : 'Sync from SAP S21'}
             </button>
-            <div style={{ marginTop: '0.55rem', display: 'flex', gap: '0.45rem', flexWrap: 'wrap', fontSize: 11.5 }}>
-              <span className="m-chip m-chip-ok">New: {!errorMsg && !isBusy ? '0' : '0'}</span>
-              <span className="m-chip m-chip-neutral">Changed: 0</span>
-              <span className="m-chip" style={{ background: errorMsg ? 'var(--m-rose-soft)' : 'var(--m-surface-muted)', color: errorMsg ? 'var(--m-rose)' : 'var(--m-muted)' }}>
-                Failed: {errorMsg ? '1' : '0'}
-              </span>
+            <div style={{ marginTop: '0.55rem', display: 'grid', gap: '0.35rem', fontSize: 11.5 }}>
+              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap' }}>
+                <span className="m-chip m-chip-ok">New: {instruments.filter((i: any) => String(i.status || '').toUpperCase() === 'REQUESTED').length}</span>
+                <span className="m-chip m-chip-neutral">Changed: {instruments.filter((i: any) => String(i.status || '').toUpperCase() === 'AMENDED').length}</span>
+                <span className="m-chip" style={{ background: errorMsg ? 'var(--m-rose-soft)' : 'var(--m-surface-muted)', color: errorMsg ? 'var(--m-rose)' : 'var(--m-muted)' }}>
+                  Failed: {errorMsg ? '1' : String(instruments.filter((i: any) => String(i.status || '').toUpperCase() === 'DATA_ISSUE').length)}
+                </span>
+              </div>
+              {errorMsg && (
+                <div style={{ padding: '0.35rem 0.5rem', borderRadius: 4, background: 'var(--m-rose-soft)', color: 'var(--m-rose)' }}>
+                  Failed row: {errorMsg}
+                </div>
+              )}
+              {instruments.slice(0, 3).map((it: any) => (
+                <a
+                  key={it.id}
+                  href={`/instruments/${it.id}`}
+                  style={{ display: 'flex', justifyContent: 'space-between', padding: '0.25rem 0.4rem', borderRadius: 4, background: 'var(--m-surface-muted)', color: 'inherit', textDecoration: 'none' }}
+                >
+                  <span className="mono">{it.bank_ref_no || it.deal_no}</span>
+                  <span>{String(it.status || '').toUpperCase() === 'DATA_ISSUE' ? 'Failed — fix this' : String(it.status || '').toUpperCase() === 'AMENDED' ? 'Changed' : 'New / Loaded'}</span>
+                </a>
+              ))}
             </div>
           </section>
 

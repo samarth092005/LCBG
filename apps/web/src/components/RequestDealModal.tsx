@@ -28,6 +28,7 @@ export const RequestDealModal: React.FC<{
   const [lc46a, setLc46a] = useState('');
   const [lc47a, setLc47a] = useState('');
   const [precheckResult, setPrecheckResult] = useState<any>(null);
+  const [poSource, setPoSource] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -132,28 +133,62 @@ export const RequestDealModal: React.FC<{
               Runs pre-checks (limits, dates, legal name) and saves a draft application. Zero write-back to SAP.
             </p>
           </div>
-          <div style={{ display: 'flex', gap: '0.5rem' }}>
+          <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center', flexWrap: 'wrap' }}>
+            <input
+              className="m-input mono"
+              style={{ width: 135, height: 30, fontSize: 12 }}
+              placeholder="PO no (e.g. 4500012340)"
+              value={reqPo}
+              onChange={(e) => setReqPo(e.target.value)}
+            />
             <button
               type="button"
               className="m-btn m-btn-soft m-btn-sm"
-              onClick={() => {
-                setReqKind('IMPORT_LC');
-                setReqBank('HDFC');
-                setReqPo('4500012340');
-                setReqParty('Vettori Macchine SpA');
-                setReqAmt('35000000');
-                setReqEnd('2027-06-30');
-                setLcShipment('2027-05-31');
-                setLcIncoterms('CIF');
-                setLcPresDays('21');
-                setLcGoods('CNC Extrusion Line — Spare Parts & Assembly');
-                setLcPortLoad('Genoa, Italy');
-                setLcPortDisch('Nhava Sheva, India');
+              disabled={busy}
+              onClick={async () => {
+                const lookupPo = (reqPo || '').trim() || '4500012340';
+                setBusy(true);
                 setErr(null);
+                setPoSource(null);
+                try {
+                  const po = await apiFetch(`/s21/po/${encodeURIComponent(lookupPo)}`, userEmail);
+                  setReqPo(po.po_no || lookupPo);
+                  setReqKind(po.kind === 'ISSUED_BG' ? 'ISSUED_BG' : 'IMPORT_LC');
+                  setReqBank(po.bank || 'HDFC');
+                  setReqParty(po.party || '');
+                  setReqAmt(String(po.amount_inr || ''));
+                  setReqEnd(po.end_date || '');
+                  setLcShipment(po.latest_shipment_date || '');
+                  setLcIncoterms(po.incoterms || 'CIF');
+                  setLcPresDays(String(po.presentation_days || 21));
+                  setLcGoods(po.goods || '');
+                  setLcPortLoad(po.port_load || '');
+                  setLcPortDisch(po.port_disch || '');
+                  setPoSource(po.source || 'S21 (MOCK)');
+                  // Immediately run import pre-checks on the filled fields
+                  const chk = await apiFetch('/requests/precheck', userEmail, {
+                    method: 'POST',
+                    body: JSON.stringify({
+                      kind: po.kind === 'ISSUED_BG' ? 'ISSUED_BG' : 'IMPORT_LC',
+                      bank: po.bank || 'HDFC',
+                      counterparty: po.party || '',
+                      amount_inr: Number(po.amount_inr || 0),
+                      end_date: po.end_date || undefined,
+                      latest_shipment_date: po.latest_shipment_date || undefined,
+                      presentation_days: Number(po.presentation_days || 21),
+                    }),
+                  });
+                  setPrecheckResult(chk);
+                } catch (e: unknown) {
+                  setErr(e instanceof Error ? e.message : `PO ${lookupPo} not found`);
+                } finally {
+                  setBusy(false);
+                }
               }}
             >
               Fill from S21 PO
             </button>
+            {poSource && <span className="m-chip m-chip-neutral" style={{ fontSize: 11 }}>Source: {poSource}</span>}
             <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={onClose}>Close</button>
           </div>
         </div>
