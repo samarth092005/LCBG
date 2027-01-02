@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 
 $Root = Split-Path -Parent $PSScriptRoot
 Set-Location $Root
-$RollbackTag = "demo-ok-deploy2"
+$RollbackTag = "demo-ok-deploy3"
 
 function Invoke-Rollback {
   param([string]$Reason)
@@ -55,7 +55,7 @@ $env:API_URL = "http://127.0.0.1:3000/api/v1"
 $env:WEB_URL = "http://localhost:5173"
 python "$Root\scripts\test_event_table.py"
 if ($LASTEXITCODE -ne 0) { throw "Event-table API tests FAILED on localhost!" }
-python "$Root\artifacts\deploy3_verify.py"
+python "$Root\scripts\demo_playwright.py"
 if ($LASTEXITCODE -ne 0) { throw "Playwright demo FAILED on localhost!" }
 
 # 3. Build web (committed .env.production => VITE_API_URL=/api/v1) & api
@@ -91,7 +91,7 @@ $env:API_URL = "https://tradedesk.cfapps.eu10-005.hana.ondemand.com/api/v1"
 $env:WEB_URL = "https://tradedesk.cfapps.eu10-005.hana.ondemand.com"
 python "$Root\scripts\test_event_table.py"
 if ($LASTEXITCODE -ne 0) { Invoke-Rollback "Live event-table API tests failed" }
-python "$Root\artifacts\deploy3_verify.py"
+python "$Root\scripts\demo_playwright.py"
 if ($LASTEXITCODE -ne 0) { Invoke-Rollback "Live Playwright demo failed" }
 
 # 8. Tag demo-ready & push tag
