@@ -395,10 +395,20 @@ export class AdminController {
         const scKind = String(sc.kind || 'ISSUED_BG').toUpperCase();
         const scStatus = String(sc.status || 'ACTIVE').toUpperCase();
         const scAmtInr = Number(sc.amount_inr || 0);
-        const isIssued = scKind !== 'RECEIVED_BG';
+        const isNotYetIssued = ['REQUESTED', 'IN_APPROVAL', 'APPROVED_CREATE_IN_SAP'].includes(scStatus);
         const isBg = scKind === 'ISSUED_BG' || scKind === 'SBLC';
         const isReceivedBg = scKind === 'RECEIVED_BG';
+        const isExportLc = scKind === 'EXPORT_LC';
         const isLc = scKind.includes('LC') && scKind !== 'SBLC';
+        // Deploy 1 review fix #1 & #2:
+        // Margin FD & issuance commission ONLY for issued instruments that actually exist at the bank
+        // (never RECEIVED_BG, never EXPORT_LC, never REQUESTED / IN_APPROVAL / APPROVED_CREATE_IN_SAP).
+        const existsAtBankAsIssued =
+          String(sc.direction || '').toUpperCase() === 'ISSUED' &&
+          !isReceivedBg &&
+          !isExportLc &&
+          !isNotYetIssued;
+        const isIssued = existsAtBankAsIssued;
         const settingsMap = await this.data.getSettingsMap();
         const defaultBgMarginPct = Number(settingsMap.default_bg_margin_pct ?? 10);
         const defaultLcMarginPct = Number(settingsMap.default_lc_margin_pct ?? 15);

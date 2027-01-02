@@ -211,7 +211,8 @@ export const OverviewPage: React.FC<{
             )}
           </div>
           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.5rem', fontSize: 12.5 }}>
-            <span>Limit tied up: <strong className="mono">{formatInrShort(data.cfoSummary.limitTiedUpInr)}</strong></span>
+            <span>Limit used: <strong className="mono">{formatInrShort(data.cfoSummary.limitUsedInr || openTotal)}</strong></span>
+            <span>Limit stuck in dead BGs: <strong className="mono">{formatInrShort(data.cfoSummary.limitTiedUpInr)}</strong></span>
             <span>Margin blocked: <strong className="mono">{formatInrShort(data.cfoSummary.marginBlockedInr)}</strong></span>
             <span>Dead BG comm.: <strong className="mono" style={{ color: 'var(--m-rose)' }}>{formatInrShort(data.cfoSummary.deadBgCommissionInr)}</strong></span>
             <span>Freed YTD: <strong className="mono">{formatInrShort(data.cfoSummary.freedThisMonthInr)}</strong></span>

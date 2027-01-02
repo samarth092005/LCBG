@@ -80,24 +80,37 @@ export class LimitsController {
     const snaps = latestSnap
       ? await this.data.prisma.limitSnapshot.findMany({ where: { asOf: latestSnap.asOf }, include: { bank: true } })
       : [];
-    // Deploy 1 §B: Compute live utilisation & margin FD held from OPEN issued instruments + flows
-    const openInsts = await this.data.prisma.instrument.findMany({
-      where: { direction: 'ISSUED', status: { notIn: ['CLOSED', 'RELEASED', 'EXPIRED'] } },
+    // Deploy 1 review fix #4: Count ACTIVE, AMENDED, EXTENDED, REDUCED, UTILISED, INVOKED, EXPIRED (still at bank),
+    // ISSUED_AWAITING_ADVICE, IMPORTED_CHECKING. Exclude CLOSED, RELEASED, RECEIVED_BG, EXPORT_LC, and unissued requests.
+    const PENDING_STATUSES = ['REQUESTED', 'IN_APPROVAL', 'APPROVED_CREATE_IN_SAP'];
+    const allIssued = await this.data.prisma.instrument.findMany({
+      where: {
+        direction: 'ISSUED',
+        kind: { in: ['ISSUED_BG', 'SBLC', 'IMPORT_LC', 'INLAND_LC'] },
+        status: { notIn: ['CLOSED', 'RELEASED'] },
+      },
       include: { bank: true, flows: true },
     });
     const usedByBankBucket: Record<string, number> = {};
-    const stats: Record<string, { open_count: number; overdue_count: number; margin_fd_inr: number; charges_paid_inr: number; wasted_commission_inr: number }> = {};
-    for (const inst of openInsts) {
+    const pendingByBankBucket: Record<string, number> = {};
+    const stats: Record<string, { open_count: number; overdue_count: number; margin_fd_inr: number; charges_paid_inr: number; wasted_commission_inr: number; pending_inr: number }> = {};
+    for (const inst of allIssued) {
       const code = String(inst.bank?.shortCode || '').toUpperCase();
       if (!code) continue;
       const amt = Number(inst.amountInr || inst.amount || 0);
       const isLc = String(inst.kind || '').toUpperCase().includes('LC') && String(inst.kind || '').toUpperCase() !== 'SBLC';
       const bucket = isLc ? 'LC' : 'BG';
+      if (!stats[code]) {
+        stats[code] = { open_count: 0, overdue_count: 0, margin_fd_inr: 0, charges_paid_inr: 0, wasted_commission_inr: 0, pending_inr: 0 };
+      }
+      if (PENDING_STATUSES.includes(String(inst.status || '').toUpperCase())) {
+        pendingByBankBucket[`${code}:${bucket}`] = (pendingByBankBucket[`${code}:${bucket}`] || 0) + amt;
+        pendingByBankBucket[`${code}:TOTAL`] = (pendingByBankBucket[`${code}:TOTAL`] || 0) + amt;
+        stats[code].pending_inr += amt;
+        continue;
+      }
       usedByBankBucket[`${code}:${bucket}`] = (usedByBankBucket[`${code}:${bucket}`] || 0) + amt;
       usedByBankBucket[`${code}:TOTAL`] = (usedByBankBucket[`${code}:TOTAL`] || 0) + amt;
-      if (!stats[code]) {
-        stats[code] = { open_count: 0, overdue_count: 0, margin_fd_inr: 0, charges_paid_inr: 0, wasted_commission_inr: 0 };
-      }
       stats[code].open_count += 1;
       const flagLow = String(inst.milestone || '').toLowerCase();
       if (flagLow.includes('overdue') || flagLow.includes('past claim') || String(inst.status).toUpperCase() === 'EXPIRED') {
@@ -120,6 +133,7 @@ export class LimitsController {
         const ltype = String(s.limitType || 'TOTAL').toUpperCase();
         const sanctioned = Number(s.sanctionedInr || 0);
         const liveUsed = usedByBankBucket[`${code}:${ltype}`] ?? 0;
+        const pendingInr = pendingByBankBucket[`${code}:${ltype}`] ?? 0;
         const headroom = sanctioned - liveUsed;
         const utilPct = sanctioned > 0 ? Math.round((liveUsed / sanctioned) * 1000) / 10 : 0;
         return {
@@ -128,6 +142,7 @@ export class LimitsController {
           limit_type: s.limitType,
           sanctioned_inr: sanctioned,
           used_inr: liveUsed,
+          pending_inr: pendingInr,
           headroom_inr: headroom,
           utilisation_pct: utilPct,
         };

@@ -177,7 +177,15 @@ export class DashboardController {
       };
     }
     const insts = (await this.data.getScopedInstruments(user, business)).map((i) => this.data.mapInstrument(i));
-    const open = insts.filter((i) => i.status !== 'CLOSED' && i.status !== 'DATA_ISSUE' && i.direction === 'ISSUED');
+    // Deploy 1 review fix #3 & #4: Exact open-at-bank rule (includes EXPIRED, excludes CLOSED, RELEASED,
+    // unissued requests, RECEIVED_BG, EXPORT_LC).
+    const EXCLUDED_OPEN = new Set(['CLOSED', 'RELEASED', 'REQUESTED', 'IN_APPROVAL', 'APPROVED_CREATE_IN_SAP', 'DATA_ISSUE']);
+    const open = insts.filter(
+      (i) =>
+        !EXCLUDED_OPEN.has(String(i.status || '').toUpperCase()) &&
+        i.direction === 'ISSUED' &&
+        ['ISSUED_BG', 'SBLC', 'IMPORT_LC', 'INLAND_LC'].includes(String(i.kind || '').toUpperCase()),
+    );
     const bgs = open.filter((i) => i.kind === 'ISSUED_BG' || i.kind === 'SBLC');
     const lcs = open.filter((i) => i.kind.includes('LC'));
     const overdue = open.filter((i) => i.status === 'OVERDUE_FOR_CLOSURE');
@@ -351,6 +359,7 @@ export class DashboardController {
           return a + Number(b.commission_wasted_to_date || Math.round(amt * frac * 0.25));
         }, 0);
         return {
+          limitUsedInr: Math.round(sumUsed),
           limitTiedUpInr: Math.round(deadOrExpired.reduce((a, b) => a + Number(b.amount_inr || 0), 0)),
           marginBlockedInr: Math.round(marginBlocked),
           deadBgCommissionInr: Math.round(deadComm),

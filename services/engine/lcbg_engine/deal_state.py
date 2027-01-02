@@ -254,19 +254,19 @@ def situation(deal: Dict[str, Any], as_of: Optional[date] = None) -> Dict[str, A
             key = "LC_ISSUED_MT700_MISSING"
         elif is_export_lc and ("edpms" in combined or "realisation" in combined):
             key = "LC_EXPORT_EDPMS_OVERDUE"
-        elif any(k in combined for k in ("discrepanc", "over tolerance", "waiver")):
+        elif any(k in combined for k in ("discrepanc", "over tolerance", "waiver", "late presentation", "amendment rejected")):
             key = "LC_DISCREPANCY"
         elif any(k in combined for k in ("bill of entry", "boe", "idpms")):
             key = "LC_PAID_BOE_PENDING"
-        elif any(k in combined for k in ("payment due", "accepted")):
+        elif any(k in combined for k in ("payment due", "accepted", "usance due", "no funding")):
             key = "LC_PAYMENT_DUE"
         elif any(k in combined for k in ("unused balance", "nothing shipped", "expir")):
             key = "LC_EXPIRING_UNUSED"
         elif "shipment" in combined:
             key = "LC_SHIPMENT_NEAR"
-        elif "documents arrived" in combined or "46a" in combined:
+        elif any(k in combined for k in ("documents arrived", "46a", "low-confidence", "awaiting beneficiary")):
             key = "LC_DOCS_ARRIVED"
-        elif "ready to close" in combined or status == "RELEASED":
+        elif any(k in combined for k in ("ready to close", "limit and margin still blocked")) or status in ("RELEASED", "EXPIRED"):
             key = "LC_READY_TO_CLOSE"
         else:
             key = "LC_ACTIVE_NORMAL"

@@ -236,25 +236,37 @@ def build_month_end_tieout_pack(
 
 
 def build_statutory_notes(deals: Iterable[Dict[str, Any]], as_of: date) -> Dict[str, Any]:
-    """RPT-03: Schedule III / Ind AS 37, Ind AS 109 & Ind AS 7 notes from deal state."""
+    """RPT-03: Schedule III / Ind AS 37, Ind AS 109 & Ind AS 7 notes from deal state.
+
+    Open rule (Deploy 1 review fix #3):
+    - Ind AS 37 contingent guarantees = open ISSUED BGs / SBLCs only (never RECEIVED_BG).
+    - LC commitments = open IMPORT_LC / INLAND_LC only (never EXPORT_LC, never unissued requests).
+    - Excluded statuses: CLOSED, RELEASED, REQUESTED, IN_APPROVAL, APPROVED_CREATE_IN_SAP.
+    - Same open rule applies to Ind AS 7 restricted margin FD.
+    """
+    excluded = {"CLOSED", "RELEASED", "REQUESTED", "IN_APPROVAL", "APPROVED_CREATE_IN_SAP"}
     ind_as_37_contingent = Decimal("0.00")
     ind_as_109_financial_bg = Decimal("0.00")
     lc_commitments = Decimal("0.00")
     restricted_margin_fd = Decimal("0.00")
     for d in deals or ():
-        if str(d.get("status") or "").upper() == "CLOSED":
+        status = str(d.get("status") or "").upper()
+        if status in excluded:
+            continue
+        kind = str(d.get("kind") or "").upper()
+        direction = str(d.get("direction") or "").upper()
+        if kind in ("RECEIVED_BG", "EXPORT_LC") or direction == "RECEIVED":
             continue
         amt = _q(d.get("amount_inr") or d.get("amount") or 0)
         margin = _q(d.get("required_margin_inr") or d.get("margin_held_inr") or 0)
         restricted_margin_fd += margin
-        kind = str(d.get("kind") or "").upper()
         bg_type = str(d.get("bg_type") or "").upper()
-        if "BG" in kind:
+        if kind in ("ISSUED_BG", "SBLC"):
             if bg_type == "FINANCIAL":
                 ind_as_109_financial_bg += amt
             else:
                 ind_as_37_contingent += amt
-        else:
+        elif kind in ("IMPORT_LC", "INLAND_LC"):
             lc_commitments += amt
     return {
         "as_of": as_of.isoformat(),
