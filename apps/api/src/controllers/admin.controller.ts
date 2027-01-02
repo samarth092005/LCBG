@@ -333,6 +333,9 @@ export class AdminController {
   async resetDemoScenarios(@Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
     this.auth.assertCanWrite(user.role);
+    if (!this.data.useSnapshot) {
+      await this.data.prisma.setting.deleteMany({ where: { key: 'demo_as_of' } }).catch(() => {});
+    }
     const bundle = await this.engine.getCuratedScenarios();
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
@@ -898,12 +901,78 @@ export class AdminController {
     nextDate.setUTCDate(nextDate.getUTCDate() + days);
     const nextAsOf = nextDate.toISOString().slice(0, 10);
 
+    // Persist demo clock date in AppSetting so /health, Overview, and Case pages move together
+    if (!this.data.useSnapshot) {
+      await this.data.prisma.setting.upsert({
+        where: { key: 'demo_as_of' },
+        update: { value: nextAsOf },
+        create: { key: 'demo_as_of', value: nextAsOf, description: 'Active demo clock date (YYYY-MM-DD)' },
+      }).catch(() => {});
+    }
+
     const openInsts = this.data.useSnapshot
       ? (this.data.getSnapshot().instruments || []).filter((i: any) => i.status !== 'CLOSED')
       : (await this.data.prisma.instrument.findMany({ where: { status: { not: 'CLOSED' } }, include: { bank: true, counterparty: true } })).map((i) => this.data.mapInstrument(i));
 
     const moved: Array<Record<string, unknown>> = [];
+    const scriptedReplies: Array<Record<string, unknown>> = [];
     for (const inst of openInsts.slice(0, 100)) {
+      const flagLow = String(inst.milestone || '').toLowerCase();
+      const ref = String(inst.bank_ref_no || inst.deal_no || '');
+      // C.2: Scripted bank cancellation advice arrives when advancing clock on awaiting cases (except S079 which stays silent!)
+      if (!this.data.useSnapshot && flagLow.includes('awaiting bank cancellation') && !ref.includes('0079')) {
+        const instIdBig = BigInt(inst.id);
+        const existingCancel = await this.data.prisma.document.findFirst({
+          where: { instrumentId: instIdBig, docType: 'CANCELLATION_ADVICE' },
+        });
+        if (!existingCancel) {
+          await this.data.prisma.document.create({
+            data: {
+              instrumentId: instIdBig,
+              docType: 'CANCELLATION_ADVICE',
+              fileName: `scripted_cancellation_${ref.replace(/[^a-zA-Z0-9_-]/g, '_')}.pdf`,
+              filePath: `scripted/${ref}.pdf`,
+              mimeType: 'application/pdf',
+              sizeBytes: BigInt(1024),
+              sha256: `scripted-${inst.id}-${nextAsOf}`,
+              state: 'MATCHED',
+              docDate: new Date(nextAsOf),
+              note: `Scripted bank reply arrived on ${nextAsOf} (${ref})`,
+            },
+          });
+          await this.data.prisma.instrument.update({
+            where: { id: instIdBig },
+            data: { milestone: 'Cancellation advice arrived (MATCHED) — ready to confirm close' },
+          });
+          await this.data.logEvent(
+            user,
+            'SCRIPTED_BANK_REPLY',
+            'instrument',
+            String(inst.id),
+            { milestone: inst.milestone },
+            { summary: `Scripted bank cancellation advice delivered for ${ref} on ${nextAsOf} (MATCHED).`, as_of: nextAsOf },
+            instIdBig,
+          );
+          scriptedReplies.push({ deal_no: inst.deal_no, bank_ref_no: ref, doc_type: 'CANCELLATION_ADVICE', state: 'MATCHED' });
+        }
+      }
+
+      // C.3: Keep S079 silent with chase flag so it shows in Bank queue
+      if (!this.data.useSnapshot && ref.includes('0079')) {
+        await this.data.prisma.instrument.update({
+          where: { id: BigInt(inst.id) },
+          data: { milestone: 'Bank silent 12+ days — chase cancellation advice' },
+        }).catch(() => {});
+      }
+
+      // C.1: Mark S039 / expiring-unused past end_date on new date
+      if (!this.data.useSnapshot && inst.end_date && inst.end_date < nextAsOf && String(inst.status).toUpperCase() === 'EXPIRING_SOON') {
+        await this.data.prisma.instrument.update({
+          where: { id: BigInt(inst.id) },
+          data: { status: 'EXPIRED', milestone: flagLow.includes('awaiting bank') ? inst.milestone : 'Expired, unused — close to release limit' },
+        }).catch(() => {});
+      }
+
       try {
         const res = await this.engine.advanceCase(
           {
@@ -921,8 +990,8 @@ export class AdminController {
         // continue gracefully
       }
     }
-    await this.data.logEvent(user, 'DEMO_CLOCK_ADVANCED', 'clock', nextAsOf, { as_of: curAsOf }, { as_of: nextAsOf, days, moved_count: moved.length });
-    return { ok: true, previous_as_of: curAsOf, as_of: nextAsOf, days, evaluated: Math.min(openInsts.length, 100), moved_count: moved.length, moved: moved.slice(0, 30) };
+    await this.data.logEvent(user, 'DEMO_CLOCK_ADVANCED', 'clock', nextAsOf, { as_of: curAsOf }, { as_of: nextAsOf, days, moved_count: moved.length, scripted_replies: scriptedReplies.length });
+    return { ok: true, previous_as_of: curAsOf, as_of: nextAsOf, days, evaluated: Math.min(openInsts.length, 100), moved_count: moved.length, scripted_replies_count: scriptedReplies.length, scripted_replies: scriptedReplies, moved: moved.slice(0, 30) };
   }
 
   /** PW-11: Live P5 reports wired directly to Python engine (statutory notes, 90d maturity ladder, month-end pack). */

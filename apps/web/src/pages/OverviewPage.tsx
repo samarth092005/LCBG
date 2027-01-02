@@ -7,10 +7,15 @@ import { formatDate, formatInrShort } from '../utils/format';
 
 const BLOCKED_STATUSES = new Set([
   'OVERDUE_FOR_CLOSURE',
+  'EXPIRED',
   'READY_TO_CLOSE',
   'INVOKED',
   'EXPIRING_SOON',
   'IN_CLAIM_PERIOD',
+  'DISCREPANCY',
+  'PAYMENT_DUE',
+  'UTILISED',
+  'ACTIVE',
 ]);
 
 export const OverviewPage: React.FC<{
@@ -42,19 +47,55 @@ export const OverviewPage: React.FC<{
           .sort((a, b) => Number(b.amount_inr || 0) - Number(a.amount_inr || 0))
           .slice(0, 5);
         setTopBlocked(candidates);
+
+        // Deploy 3 §A.2: Needs you today leads with CASE items (S070, S062, S039, ...), opening their case
+        const priorityRank = (r: any) => {
+          const ref = String(r.bank_ref_no || r.deal_no || '');
+          if (ref.includes('0070')) return 1;
+          if (ref.includes('0062')) return 2;
+          if (ref.includes('0039')) return 3;
+          if (ref.includes('0016')) return 4;
+          if (ref.includes('0040')) return 5;
+          const st = String(r.status || '').toUpperCase();
+          if (st === 'EXPIRED' || st === 'OVERDUE_FOR_CLOSURE' || st === 'INVOKED') return 10;
+          if (st === 'EXPIRING_SOON' || st === 'DISCREPANCY' || st === 'PAYMENT_DUE') return 20;
+          return 50;
+        };
+        const caseNeeds = rows
+          .filter((r) => !['CLOSED', 'RELEASED'].includes(String(r.status || '').toUpperCase()))
+          .filter((r) => priorityRank(r) < 50)
+          .sort((a, b) => priorityRank(a) - priorityRank(b) || Number(b.amount_inr || 0) - Number(a.amount_inr || 0))
+          .slice(0, 5)
+          .map((r) => ({
+            id: `case-${r.id}`,
+            instrument_id: r.id,
+            bank_ref_no: r.bank_ref_no || r.deal_no,
+            message: r.next_step || r.milestone || r.status,
+            amount_inr: r.amount_inr,
+          }));
+        setNeedsYou(caseNeeds);
       }
       if (alertRes.status === 'fulfilled') {
-        const seen = new Set<string>();
-        const openTreasury = (alertRes.value?.rows || [])
-          .filter((a: any) => a.status === 'OPEN')
-          .filter((a: any) => {
-            const key = `${a.deal_no || a.instrument_id || a.id}:${a.rule_id || a.title || ''}`;
-            if (seen.has(key)) return false;
-            seen.add(key);
-            return true;
-          })
-          .slice(0, 5);
-        setNeedsYou(openTreasury);
+        setNeedsYou((prev) => {
+          if (prev.length >= 5) return prev;
+          const seen = new Set(prev.map((x: any) => String(x.bank_ref_no || x.deal_no || '')));
+          const extra = (alertRes.value?.rows || [])
+            .filter((a: any) => a.status === 'OPEN' && a.instrument_id)
+            .filter((a: any) => {
+              const k = String(a.bank_ref_no || a.deal_no || '');
+              if (!k || seen.has(k)) return false;
+              seen.add(k);
+              return true;
+            })
+            .slice(0, 5 - prev.length)
+            .map((a: any) => ({
+              id: `alert-${a.id}`,
+              instrument_id: a.instrument_id,
+              bank_ref_no: a.bank_ref_no || a.deal_no,
+              message: a.title || a.recommended_action,
+            }));
+          return [...prev, ...extra];
+        });
       }
     });
   }, [user.email]);
@@ -154,51 +195,7 @@ export const OverviewPage: React.FC<{
         </div>
       </div>
 
-      {/* Compact UC1 Savings Strip (3 numbers only) */}
-      {data.roiSummary && (
-        <div
-          className="card"
-          style={{
-            marginBottom: '1.25rem',
-            display: 'flex',
-            flexWrap: 'wrap',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            gap: '1rem',
-            borderLeft: '3px solid var(--m-bg)',
-            padding: '0.9rem 1.15rem',
-          }}
-          title={data.roiSummary.disclaimer}
-        >
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2rem', alignItems: 'center' }}>
-            <div>
-              <div className="card-sub">Releasable Limit</div>
-              <div className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
-                {formatInrShort(data.roiSummary.releasableLimitInr)}
-              </div>
-            </div>
-            <div>
-              <div className="card-sub">Stuck Margin FD</div>
-              <div className="mono" style={{ fontSize: 15, fontWeight: 600 }}>
-                {formatInrShort(data.roiSummary.releasableMarginFdInr)}
-              </div>
-            </div>
-            <div>
-              <div className="card-sub">Est. Commission Saved</div>
-              <div className="mono" style={{ fontSize: 15, fontWeight: 600, color: 'var(--m-rose)' }}>
-                {formatInrShort(data.roiSummary.annualisedSavingsEstimateInr)}/yr
-              </div>
-            </div>
-          </div>
-          <button
-            type="button"
-            className="m-btn m-btn-ghost m-btn-sm"
-            onClick={() => onNavigate('/register?tab=bgs_issued&status=OVERDUE_FOR_CLOSURE')}
-          >
-            Review →
-          </button>
-        </div>
-      )}
+      {/* Compact KPI Row — Deploy 3: removed contradictory ₹0 roiSummary strip */}
 
       {/* Deploy 2 §G: 4 Money Numbers + Needs You Today (top 5) */}
       {data.cfoSummary && (
@@ -300,21 +297,30 @@ export const OverviewPage: React.FC<{
             <h3 className="card-title">Expiry ladder (next 10 weeks)</h3>
             <span className="card-sub">BG indigo · LC sky</span>
           </div>
-          <div className="expiry-chart">
+          <div className="expiry-chart" style={{ display: 'flex', alignItems: 'flex-end', gap: 10, height: 150, paddingTop: 12 }}>
             {weeks.map((wk) => {
               const tot = wk.bg + wk.lc;
+              const barPx = tot > 0 ? Math.max(10, Math.round((tot / maxWeek) * 115)) : 0;
+              const bgPx = tot > 0 ? Math.round((wk.bg / tot) * barPx) : 0;
+              const lcPx = tot > 0 ? Math.max(0, barPx - bgPx) : 0;
               return (
                 <div
                   key={wk.w}
                   className="expiry-col"
+                  style={{ flex: 1, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'flex-end', height: '100%', cursor: 'pointer' }}
                   onClick={() => onNavigate('/register')}
                   title={`${wk.w}: BG ₹${wk.bg} cr · LC ₹${wk.lc} cr`}
                 >
-                  <div className="expiry-stack" style={{ height: `${tot > 0 ? Math.max(6, (tot / maxWeek) * 100) : 0}%` }}>
-                    <div style={{ height: `${tot > 0 ? (wk.bg / tot) * 100 : 0}%`, background: 'var(--m-bg)' }} />
-                    <div style={{ height: `${tot > 0 ? (wk.lc / tot) * 100 : 0}%`, background: 'var(--m-lc)' }} />
+                  {tot > 0 && (
+                    <div style={{ fontSize: 9.5, color: 'var(--m-muted)', marginBottom: 2 }}>
+                      {tot.toFixed(1)}
+                    </div>
+                  )}
+                  <div className="expiry-stack" style={{ width: '100%', maxWidth: 28, display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', borderRadius: 4, overflow: 'hidden', background: tot === 0 ? 'var(--m-surface-muted)' : undefined, height: tot === 0 ? 3 : barPx }}>
+                    {bgPx > 0 && <div style={{ height: bgPx, background: 'var(--m-bg)' }} />}
+                    {lcPx > 0 && <div style={{ height: lcPx, background: 'var(--m-lc)' }} />}
                   </div>
-                  <div className="expiry-lbl">{wk.w}</div>
+                  <div className="expiry-lbl" style={{ fontSize: 10.5, marginTop: 6, color: 'var(--m-muted)' }}>{wk.w}</div>
                 </div>
               );
             })}

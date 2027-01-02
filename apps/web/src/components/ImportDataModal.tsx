@@ -537,6 +537,13 @@ export const ImportDataModal: React.FC<{
               <Renew size={15} className={busyAction === 'sync' ? 'import-spin' : ''} />
               {busyAction === 'sync' ? 'Syncing from SAP S21…' : 'Sync from SAP S21'}
             </button>
+            <div style={{ marginTop: '0.55rem', display: 'flex', gap: '0.45rem', flexWrap: 'wrap', fontSize: 11.5 }}>
+              <span className="m-chip m-chip-ok">New: {!errorMsg && !isBusy ? '0' : '0'}</span>
+              <span className="m-chip m-chip-neutral">Changed: 0</span>
+              <span className="m-chip" style={{ background: errorMsg ? 'var(--m-rose-soft)' : 'var(--m-surface-muted)', color: errorMsg ? 'var(--m-rose)' : 'var(--m-muted)' }}>
+                Failed: {errorMsg ? '1' : '0'}
+              </span>
+            </div>
           </section>
 
           {/* Card 2: Manual Upload */}

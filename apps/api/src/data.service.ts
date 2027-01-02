@@ -175,6 +175,10 @@ export class DataService {
     if (this.useSnapshot) {
       return this.getSnapshot().as_of || new Date().toISOString().slice(0, 10);
     }
+    const demoClock = await this.prisma.setting.findUnique({ where: { key: 'demo_as_of' } }).catch(() => null);
+    if (demoClock?.value && typeof demoClock.value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(demoClock.value)) {
+      return demoClock.value;
+    }
     const latestRun = await this.prisma.pipelineRun.findFirst({
       where: { status: 'SUCCESS' },
       orderBy: { finishedAt: 'desc' },

@@ -107,7 +107,8 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
   };
   useEffect(() => { load(); }, [user.email]);
 
-  const openAlerts = rows.filter((a) => a.status === 'OPEN');
+  const openAlerts = rows.filter((a) => a.status === 'OPEN' && (!a.owner_group || a.owner_group === 'TREASURY'));
+  const bankQueueAlerts = rows.filter((a) => a.status === 'OPEN' && a.owner_group === 'BANK');
   const openBlockers = blockers.filter((b) => b.status !== 'RESOLVED');
   const sapFlaggedBlockers = blockers.filter((b) => b.status === 'SAP_FLAGGED');
   const resolvedBlockers = blockers.filter((b) => b.status === 'RESOLVED');
@@ -332,7 +333,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
           onClick={() => setTab('blockers')}
         >
           <div className="card-sub">Bank</div>
-          <div className="mini-kpi-val" style={{ fontSize: 22 }}>{openBlockers.length}</div>
+          <div className="mini-kpi-val" style={{ fontSize: 22 }}>{bankQueueAlerts.length + openBlockers.length}</div>
           <div className="card-sub">Pending bank items &amp; chases</div>
         </button>
         <button
@@ -512,10 +513,18 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                         </span>
                       </td>
                       <td style={{ fontWeight: 500 }}>
-                        {a.deal_no ? (
+                        {a.instrument_id || a.deal_no ? (
                           <button
                             type="button"
-                            onClick={() => navigate(`/cases/${a.deal_no}`)}
+                            onClick={() => navigate(a.instrument_id ? `/instruments/${a.instrument_id}` : `/cases/${a.deal_no}`)}
+                            style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
+                          >
+                            {a.title}
+                          </button>
+                        ) : a.rule_id === 'LIMIT_NEAR_FULL' ? (
+                          <button
+                            type="button"
+                            onClick={() => navigate('/limits')}
                             style={{ background: 'none', border: 'none', padding: 0, color: 'inherit', font: 'inherit', textAlign: 'left', cursor: 'pointer' }}
                           >
                             {a.title}

@@ -252,6 +252,7 @@ export class UploadsController {
     };
 
     let matchedLines = 0;
+    let checksTicked = 0;
     const allInsts = await this.data.prisma.instrument.findMany({
       where: { bankId: bank.id },
       select: { id: true, bankRefNo: true, dealNo: true },
@@ -263,13 +264,57 @@ export class UploadsController {
     }
 
     for (const r of parsedRows) {
-      const ref = pick(r, ['bankrefno', 'bgrefno', 'lcrefno', 'refno', 'reference', 'instrumentno', 'guaranteeno', 'lcno']);
-      const amtRaw = pick(r, ['amount', 'value', 'nominalamount', 'bgamount', 'lcamount', 'outstanding']).replace(/[^0-9.-]/g, '');
+      let ref = pick(r, ['bankrefno', 'bgrefno', 'lcrefno', 'refno', 'reference', 'instrumentno', 'guaranteeno', 'lcno']);
+      const narration = pick(r, ['narration', 'description', 'particulars', 'remarks', 'details']);
+      const lineType = pick(r, ['type', 'category', 'flowtype', 'txn_type', 'txntype']).toLowerCase();
+      if (!ref && narration) {
+        for (const knownRef of byRef.keys()) {
+          if (knownRef.length >= 6 && narration.toUpperCase().includes(knownRef)) {
+            ref = knownRef;
+            break;
+          }
+        }
+      }
+      const amtRaw = pick(r, ['amount', 'value', 'nominalamount', 'bgamount', 'lcamount', 'outstanding', 'credit']).replace(/[^0-9.-]/g, '');
       const amt = amtRaw && Number.isFinite(Number(amtRaw)) ? Number(amtRaw) : null;
       const party = pick(r, ['beneficiary', 'counterparty', 'counterpartyname', 'partyname', 'name']);
       const statusTxt = pick(r, ['status', 'state']);
       const matchedId = ref ? byRef.get(ref.toUpperCase()) ?? null : null;
-      if (matchedId) matchedLines += 1;
+      if (matchedId) {
+        matchedLines += 1;
+        const combined = `${narration} ${lineType} ${statusTxt}`.toLowerCase();
+        const isMarginRefund = combined.includes('margin') || combined.includes('fd release') || combined.includes('fd refund') || combined.includes('refund');
+        const isCommStopped = combined.includes('cancel') || combined.includes('closed') || combined.includes('commission stopped') || combined.includes('no further comm');
+        if (isMarginRefund || isCommStopped) {
+          const checks = await this.data.prisma.closureCheck.findMany({ where: { instrumentId: matchedId } });
+          for (const ch of checks) {
+            const lbl = `${ch.itemCode} ${ch.itemLabel}`.toLowerCase();
+            if ((isMarginRefund && lbl.includes('margin')) || (isCommStopped && (lbl.includes('commission') || lbl.includes('cancel')))) {
+              if (!ch.done) {
+                await this.data.prisma.closureCheck.update({
+                  where: { id: ch.id },
+                  data: { done: true, doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
+                });
+                checksTicked += 1;
+              }
+            }
+          }
+          await this.data.logEvent(
+            user,
+            'STATEMENT_MATCHED',
+            'instrument',
+            matchedId.toString(),
+            null,
+            {
+              summary: `Bank statement matched ${ref}: ${narration || statusTxt || lineType}${isMarginRefund ? ' — Margin refunded ✓' : ''}${isCommStopped ? ' — Commission stopped ✓' : ''}`,
+              fileName: safeName,
+              amount: amt,
+              lineType,
+            },
+            matchedId,
+          );
+        }
+      }
 
       await this.data.prisma.bankStatementLine.create({
         data: {
@@ -278,7 +323,7 @@ export class UploadsController {
           counterpartyName: party || null,
           amount: amt,
           currency: pick(r, ['currency', 'curr', 'ccy']) || 'INR',
-          status: statusTxt || null,
+          status: matchedId ? (statusTxt || 'MATCHED') : (statusTxt || 'UNMATCHED'),
           matchedInstrumentId: matchedId,
           matchMethod: matchedId ? 'BANK_REF' : null,
         },
@@ -290,6 +335,7 @@ export class UploadsController {
       sha256,
       parsedLines: parsedRows.length,
       matchedLines,
+      checksTicked,
     });
     return serializeJson({
       id: Number(record.id),
@@ -298,6 +344,7 @@ export class UploadsController {
       status: record.status,
       parsedLines: parsedRows.length,
       matchedLines,
+      checksTicked,
       unmatchedLines: Math.max(0, parsedRows.length - matchedLines),
     });
   }

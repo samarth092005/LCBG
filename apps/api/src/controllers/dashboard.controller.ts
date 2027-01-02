@@ -284,10 +284,12 @@ export class DashboardController {
         reconciliation: {
           openBreaks: openBreaks.length,
           valueInr: openBreaks.reduce((a, b) => a + Math.abs(Number(b.diffInr || 0)), 0),
-          oldestDays: openBreaks.reduce(
-            (a, b) => Math.max(a, b.openedAt ? Math.max(0, Math.floor((nowMs - b.openedAt.getTime()) / 86400000)) : 0),
-            0,
-          ),
+          oldestDays: openBreaks.reduce((max, b) => {
+            const dt = b.openedAt ? new Date(b.openedAt).getTime() : NaN;
+            if (Number.isNaN(dt)) return max;
+            const days = Math.max(0, Math.floor((nowMs - dt) / 86400000));
+            return Math.max(max, days);
+          }, 0),
         },
         paymentsDue30d: {
           count: payDue.length,
@@ -295,14 +297,15 @@ export class DashboardController {
         },
       },
       roiSummary: (() => {
-        const eligible = overdue.filter((i: any) => String(i.status || '').toUpperCase() === 'OVERDUE_FOR_CLOSURE' && (i.kind === 'ISSUED_BG' || i.kind === 'SBLC'));
+        const eligible = overdue.filter((i: any) => i.kind === 'ISSUED_BG' || i.kind === 'SBLC');
         const releasableLimitInr = eligible.reduce((a: number, b: any) => a + Number(b.amount_inr || 0), 0);
         const releasableMarginFdInr = eligible.reduce((a: number, b: any) => a + Number(b.required_margin_inr || 0), 0);
         const commissionWastedInr = eligible.reduce((a: number, b: any) => a + Number(b.commission_wasted_to_date || 0), 0);
         const annualisedSavingsEstimateInr = eligible.reduce((a: number, b: any) => {
           const amt = Number(b.amount_inr || 0);
-          const ratePct = Number(b.commission_rate_pct || 0.75);
-          return a + amt * (ratePct / 100);
+          const rate = Number(b.commission_rate || 0.0075);
+          const frac = rate > 0 && rate < 1 ? rate : rate / 100;
+          return a + amt * frac;
         }, 0);
         const monthlyCommissionBleedInr = Math.round(annualisedSavingsEstimateInr / 12);
         return {
@@ -338,11 +341,12 @@ export class DashboardController {
           let bg = 0;
           let lc = 0;
           for (const i of open) {
-            if (!i.end_date) continue;
-            const diffDays = Math.floor((new Date(i.end_date).getTime() - base) / 86400000);
+            const refDate = i.end_date || i.claim_expiry_date;
+            if (!refDate) continue;
+            const diffDays = Math.floor((new Date(refDate).getTime() - base) / 86400000);
             if (diffDays >= startDay && diffDays < endDay) {
               const cr = Number(i.amount_inr || 0) / 1e7;
-              if (String(i.kind).includes('LC')) lc += cr;
+              if (String(i.kind).includes('LC') && String(i.kind) !== 'SBLC') lc += cr;
               else bg += cr;
             }
           }

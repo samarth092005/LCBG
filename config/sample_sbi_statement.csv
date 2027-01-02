@@ -1,0 +1,4 @@
+date,bank_ref_no,narration,type,amount,currency,status
+2027-03-24,SBI-BG-27-0062,FD Margin Refund SBI-BG-27-0062 released on cancellation,MARGIN_REFUND,2000000,INR,MATCHED
+2027-03-24,SBI-BG-27-0062,Guarantee cancelled — commission stopped SBI-BG-27-0062,CANCELLED,0,INR,MATCHED
+2027-03-24,SBI-LC-27-0027,Import LC payment debit SBI-LC-27-0027,SETTLEMENT,20000000,INR,MATCHED

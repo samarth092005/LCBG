@@ -132,7 +132,30 @@ export const RequestDealModal: React.FC<{
               Runs pre-checks (limits, dates, legal name) and saves a draft application. Zero write-back to SAP.
             </p>
           </div>
-          <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={onClose}>Close</button>
+          <div style={{ display: 'flex', gap: '0.5rem' }}>
+            <button
+              type="button"
+              className="m-btn m-btn-soft m-btn-sm"
+              onClick={() => {
+                setReqKind('IMPORT_LC');
+                setReqBank('HDFC');
+                setReqPo('4500012340');
+                setReqParty('Vettori Macchine SpA');
+                setReqAmt('35000000');
+                setReqEnd('2027-06-30');
+                setLcShipment('2027-05-31');
+                setLcIncoterms('CIF');
+                setLcPresDays('21');
+                setLcGoods('CNC Extrusion Line — Spare Parts & Assembly');
+                setLcPortLoad('Genoa, Italy');
+                setLcPortDisch('Nhava Sheva, India');
+                setErr(null);
+              }}
+            >
+              Fill from S21 PO
+            </button>
+            <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={onClose}>Close</button>
+          </div>
         </div>
 
         {err && <div className="m-error" style={{ marginBottom: '0.75rem' }}>{err}</div>}

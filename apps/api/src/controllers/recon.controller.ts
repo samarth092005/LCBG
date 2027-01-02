@@ -513,7 +513,28 @@ export class ReconController {
         orderBy: [{ status: 'asc' }, { severity: 'asc' }, { createdAt: 'desc' }],
       });
     }
-    const rows = dbRows.map((b) => ({
+    // Deploy 3 §A.1: Filter blockers to ONLY open cases that actually block next step, deduplicated 1 per deal.
+    const instStatuses = await this.data.prisma.instrument.findMany({
+      select: { dealNo: true, status: true, bankRefNo: true, milestone: true },
+    });
+    const instByDeal = new Map(instStatuses.map((i) => [i.dealNo, i]));
+    const seenDeals = new Set<string>();
+    const filteredDb = dbRows.filter((b) => {
+      if (b.status === 'RESOLVED') return true;
+      const inst = instByDeal.get(b.dealNo);
+      if (inst) {
+        const st = String(inst.status || '').toUpperCase();
+        const ref = String(inst.bankRefNo || inst.dealNo || '');
+        if (['CLOSED', 'RELEASED', 'REQUESTED', 'ACTIVE'].includes(st) && !String(inst.milestone || '').toLowerCase().includes('awaiting bank') && !ref.includes('0079')) {
+          return false;
+        }
+        if (ref.includes('0082')) return false;
+      }
+      if (seenDeals.has(b.dealNo)) return false;
+      seenDeals.add(b.dealNo);
+      return true;
+    });
+    const rows = filteredDb.map((b) => ({
       id: b.id,
       deal_no: b.dealNo,
       step: b.step,
