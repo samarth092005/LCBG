@@ -203,7 +203,7 @@ export const SettingsPage: React.FC<{
                     <div style={{ fontWeight: 500 }}>{settings.approver_name || 'Vikram Mehta'}</div>
                     <div style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>Approval link / side panel · no login</div>
                   </div>
-                  <span className="m-chip m-chip-neutral">Vikram Mehta</span>
+                  <span className="m-chip m-chip-neutral">Reviewer (link)</span>
                 </div>
               </div>
             </div>
@@ -285,7 +285,6 @@ export const SettingsPage: React.FC<{
                   >
                     <div>
                       <div style={{ fontWeight: 500 }}>{m.label}</div>
-                      <div className="mono" style={{ fontSize: 11, color: 'var(--m-muted)' }}>{m.key}</div>
                     </div>
                     {isApprover ? (
                       <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
@@ -323,6 +322,44 @@ export const SettingsPage: React.FC<{
                   </div>
                 );
               })}
+            </div>
+          </details>
+
+          <details className="card">
+            <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13.5 }}>Demo Tools</summary>
+            <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', marginTop: 12 }}>
+              <button
+                type="button"
+                className="m-btn m-btn-soft m-btn-sm"
+                onClick={async () => {
+                  try {
+                    const r = await apiFetch('/admin/demo/advance-clock', user.email, {
+                      method: 'POST',
+                      body: JSON.stringify({ days: 7 }),
+                    });
+                    onToast?.(`Clock moved to ${r.as_of} (${r.moved_count} case(s) triggered).`);
+                  } catch (e: unknown) {
+                    onToast?.(e instanceof Error ? e.message : 'Clock advance failed');
+                  }
+                }}
+              >
+                Advance clock +7d
+              </button>
+              <button
+                type="button"
+                className="m-btn m-btn-ghost m-btn-sm"
+                onClick={async () => {
+                  try {
+                    await apiFetch('/admin/demo/reset', user.email, { method: 'POST' });
+                    onToast?.('Demo data reset to 100 scenarios.');
+                    window.location.reload();
+                  } catch (e: unknown) {
+                    onToast?.(e instanceof Error ? e.message : 'Reset failed');
+                  }
+                }}
+              >
+                Reset demo (100 scenarios)
+              </button>
             </div>
           </details>
         </div>
@@ -383,7 +420,7 @@ export const SettingsPage: React.FC<{
 
           <div className="card" style={{ maxWidth: 620 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-              <h3 className="card-title" style={{ margin: 0 }}>Per-Dataset Source Mode (FND-08)</h3>
+              <h3 className="card-title" style={{ margin: 0 }}>Per-Dataset Source Mode</h3>
               <span style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>MOCK · EXCEL · S21</span>
             </div>
             <div style={{ display: 'grid', gap: 8 }}>
@@ -436,56 +473,35 @@ export const SettingsPage: React.FC<{
             </div>
           </div>
 
-          <div className="card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
-              <h3 className="card-title" style={{ margin: 0 }}>Real S21 Pulled Data (Local Read-Only Snapshot)</h3>
-              <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>BG/LC mock stays active until TRM deals are settled in S21</span>
+          {s21Samples && s21Samples.summary.some((item) => item.count > 0) && (
+            <div className="card">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 8, flexWrap: 'wrap', gap: 8 }}>
+                <h3 className="card-title" style={{ margin: 0 }}>S21 Pulled Snapshot</h3>
+              </div>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
+                {s21Samples.summary.filter((i) => i.count > 0).map((item) => (
+                  <button
+                    key={item.key}
+                    type="button"
+                    className={`m-btn m-btn-sm ${s21Dataset === item.key ? 'm-btn-primary' : 'm-btn-soft'}`}
+                    onClick={() => setS21Dataset(item.key)}
+                  >
+                    {item.label} <span className="mono" style={{ opacity: 0.85 }}>({item.count})</span>
+                  </button>
+                ))}
+              </div>
+              <div style={{ overflowX: 'auto', maxHeight: 340, overflowY: 'auto' }}>
+                <table className="m-table">
+                  <thead><tr>{s21Samples.cols.map((c) => <th key={c}>{c}</th>)}</tr></thead>
+                  <tbody>
+                    {s21Samples.rows.map((r, i) => (
+                      <tr key={i}>{s21Samples.cols.map((c) => <td key={c} className="mono" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{r[c] !== null && r[c] !== undefined && String(r[c]) !== '' ? String(r[c]) : '—'}</td>)}</tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
             </div>
-            {s21Samples ? (
-              <>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginBottom: 12 }}>
-                  {s21Samples.summary.map((item) => (
-                    <button
-                      key={item.key}
-                      type="button"
-                      className={`m-btn m-btn-sm ${s21Dataset === item.key ? 'm-btn-primary' : 'm-btn-soft'}`}
-                      onClick={() => setS21Dataset(item.key)}
-                    >
-                      {item.label} <span className="mono" style={{ opacity: 0.85 }}>({item.count})</span>
-                    </button>
-                  ))}
-                </div>
-                {s21Samples.rows.length === 0 ? (
-                  <div style={{ fontSize: 12.5, color: 'var(--m-muted)' }}>No local sample rows found for this dataset.</div>
-                ) : (
-                  <div style={{ overflowX: 'auto', maxHeight: 340, overflowY: 'auto' }}>
-                    <table className="m-table">
-                      <thead>
-                        <tr>
-                          {s21Samples.cols.map((c) => (
-                            <th key={c}>{c}</th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {s21Samples.rows.map((r, i) => (
-                          <tr key={i}>
-                            {s21Samples.cols.map((c) => (
-                              <td key={c} className="mono" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                                {r[c] !== null && r[c] !== undefined && String(r[c]) !== '' ? String(r[c]) : '—'}
-                              </td>
-                            ))}
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                )}
-              </>
-            ) : (
-              <div style={{ fontSize: 12.5, color: 'var(--m-muted)' }}>Loading real S21 snapshot…</div>
-            )}
-          </div>
+          )}
         </div>
       )}
     </div>

@@ -60,6 +60,7 @@ export const InstrumentDetailPage: React.FC<{
   const [postingsErr, setPostingsErr] = useState('');
   const [letter, setLetter] = useState<any>(null);
   const [uploadDocType, setUploadDocType] = useState<string | null>(null);
+  const [viewDoc, setViewDoc] = useState<any | null>(null);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [claimEdit, setClaimEdit] = useState('');
   const [bankRefEdit, setBankRefEdit] = useState('');
@@ -1168,9 +1169,14 @@ export const InstrumentDetailPage: React.FC<{
                         </div>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
                           <span className="pill" style={{ background: pillBg, color: pillColor, fontSize: 10.5 }}>{displayState}</span>
+                          {latestUpload && (
+                            <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => setViewDoc({ doc, upload: latestUpload, state: displayState, checks: valChecks, issues })}>
+                              View
+                            </button>
+                          )}
                           {!tpl.readOnly && (
                             <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => setUploadDocType(doc.doc_type)}>
-                              {latestUpload ? 'Replace' : 'Upload'}
+                              {latestUpload ? 'Re-upload' : 'Upload'}
                             </button>
                           )}
                         </div>
@@ -1412,8 +1418,10 @@ export const InstrumentDetailPage: React.FC<{
                     SAP &amp; Technical Details
                   </summary>
                   <div className="grid-2" style={{ marginTop: '0.9rem' }}>
-                    <div>
-                      <h4 className="card-title" style={{ marginBottom: '0.75rem' }}>Portal-entered fields</h4>
+                    <details>
+                      <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13, marginBottom: '0.6rem', userSelect: 'none' }}>
+                        Edit references (Bank ref / Margin FD)
+                      </summary>
                       {view.isBg && (
                         <div className="m-field"><label className="m-label">Claim expiry date</label><input type="date" className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} /></div>
                       )}
@@ -1428,14 +1436,18 @@ export const InstrumentDetailPage: React.FC<{
                       >
                         Save fields
                       </button>
-                    </div>
+                    </details>
                     <div>
                       <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>SAP details &amp; FI postings</h4>
                       <div className="mono" style={{ fontSize: 12, color: 'var(--m-muted)', marginBottom: '0.75rem' }}>
                         Deal no: {inst.deal_no} · Kind: {inst.kind} · v{inst.version_no}
                       </div>
                       {postingsErr ? <p className="card-sub">{postingsErr}</p> : (postings || []).length === 0 ? (
-                        <p className="card-sub">No FI postings recorded for this deal.</p>
+                        <p className="card-sub">
+                          {inst.kind === 'EXPORT_LC' || inst.kind === 'RECEIVED_BG'
+                            ? 'No FI postings expected for this beneficiary deal.'
+                            : 'No FI postings recorded for this deal.'}
+                        </p>
                       ) : (
                         <table className="m-table">
                           <thead><tr><th>FI Doc</th><th>GL</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
@@ -1453,6 +1465,58 @@ export const InstrumentDetailPage: React.FC<{
             </div>
           )}
         </>
+      )}
+
+      {/* Inline Document Check & Details Preview Modal */}
+      {viewDoc && (
+        <div className="modal-center" onClick={() => setViewDoc(null)}>
+          <div className="modal-box" style={{ maxWidth: 640, width: '92vw' }} onClick={(e) => e.stopPropagation()}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.75rem' }}>
+              <div>
+                <h3 style={{ margin: 0 }}>{viewDoc.doc?.label}</h3>
+                <div className="mono" style={{ fontSize: 11.5, color: 'var(--m-muted)', marginTop: 2 }}>
+                  {viewDoc.upload?.file_name} · {viewDoc.upload?.doc_date || '—'}
+                </div>
+              </div>
+              <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => setViewDoc(null)}>Close</button>
+            </div>
+            <div style={{ display: 'flex', gap: 8, marginBottom: '0.75rem', alignItems: 'center' }}>
+              <span className="pill" style={{ background: viewDoc.state === 'MATCHED' || viewDoc.state === 'VERIFIED' ? 'var(--m-emerald-soft)' : 'var(--m-amber-soft, #fffbeb)', color: viewDoc.state === 'MATCHED' || viewDoc.state === 'VERIFIED' ? '#047857' : '#b45309' }}>
+                {viewDoc.state}
+              </span>
+              {viewDoc.upload?.ocr_provider && <span className="card-sub">OCR: {viewDoc.upload.ocr_provider}</span>}
+            </div>
+            {Array.isArray(viewDoc.checks) && viewDoc.checks.length > 0 ? (
+              <table className="m-table" style={{ fontSize: 12 }}>
+                <thead><tr><th>Field</th><th>Extracted</th><th>Expected</th><th>Check</th></tr></thead>
+                <tbody>
+                  {viewDoc.checks.map((vc: any, i: number) => (
+                    <tr key={i}>
+                      <td>{vc.field}</td>
+                      <td className="mono">{vc.extracted}</td>
+                      <td className="mono">{vc.expected}</td>
+                      <td><strong>{vc.status}</strong></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ) : (
+              <p className="card-sub">Reference &amp; verification record stored on file.</p>
+            )}
+            {Array.isArray(viewDoc.issues) && viewDoc.issues.length > 0 && (
+              <div style={{ marginTop: 10, padding: '0.5rem 0.7rem', borderRadius: 6, background: 'var(--m-rose-soft)', color: 'var(--m-rose)', fontSize: 12 }}>
+                {viewDoc.issues.map((iss: string, idx: number) => <div key={idx}>• {iss}</div>)}
+              </div>
+            )}
+            {!tpl.readOnly && (
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: '1rem' }}>
+                <button type="button" className="m-btn m-btn-soft m-btn-sm" onClick={() => { const dt = viewDoc.doc.doc_type; setViewDoc(null); setUploadDocType(dt); }}>
+                  Re-upload
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {/* Release / Close Confirmation Modal — styled consistently with modal-center / modal-box */}

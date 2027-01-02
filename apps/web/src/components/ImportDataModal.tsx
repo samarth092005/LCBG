@@ -523,7 +523,7 @@ export const ImportDataModal: React.FC<{
 
             {!canSync && (
               <div className="import-field-hint" style={{ marginTop: 0, color: 'var(--m-muted)' }}>
-                Only Vikram Mehta can run SAP S21 sync.
+                SAP S21 sync runs when live S21 mode is enabled.
               </div>
             )}
 

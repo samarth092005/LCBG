@@ -93,18 +93,40 @@ export const PortfolioPage: React.FC<{
 
   const plainNextStep = (r: any): string => {
     if (r.status === 'CLOSED') return 'Closed';
+    if (r.status === 'RELEASED') return 'Released';
+    const flag = String(r.attention_flag || r.milestone || '').toLowerCase();
     if (r.kind === 'RECEIVED_BG') {
-      if (String(r.milestone || '').toLowerCase().includes('verified')) return 'Active — monitor PO validity';
+      if (flag.includes('verified')) return 'Active — monitor PO validity';
       return 'Verify BG with issuing bank';
     }
+    if (flag.includes('edpms')) return flag.includes('overdue') ? 'Escalate / upload e-BRC' : 'Track export realisation';
+    if (flag.includes('boe') || flag.includes('bill of entry')) return 'Upload Bill of Entry';
+    if (flag.includes('discrep') || flag.includes('tolerance')) return 'Waive or reject';
+    if (flag.includes('usance') || flag.includes('no funding')) return 'Arrange payment funds';
+    if (flag.includes('missing 46a')) return 'Upload missing 46A doc';
+    if (flag.includes('shipment date passed') || flag.includes('late shipment')) return 'Chase supplier / extend';
+    if (flag.includes('latest shipment')) return 'Confirm shipment';
+    if (flag.includes('name mismatch')) return 'Fix legal name';
+    if (flag.includes('duplicate')) return 'Review duplicate';
+    if (flag.includes('without approval')) return 'Confirm / regularise';
+    if (flag.includes('without fi')) return 'Check FI posting';
+    if (flag.includes('limit short')) return 'Check bank limit';
+    if (flag.includes('mt700 differs')) return 'Check MT700 vs TRM';
+    if (flag.includes('awaiting bank cancellation')) return 'Await cancellation advice';
+    if (flag.includes('awaiting beneficiary')) return 'Await acceptance';
+    if (flag.includes('expir')) return 'Decide extend or release';
+    if (flag.includes('silent') || flag.includes('chase')) return 'Draft chase letter';
     if (r.status === 'OVERDUE_FOR_CLOSURE' || r.status === 'EXPIRED') return 'Send cancellation request';
-    if (r.status === 'READY_TO_CLOSE') return r.kind === 'RECEIVED_BG' ? 'Return original BG / close' : 'Collect bank cancellation';
-    if (r.status === 'INVOKED') return 'Legal / Treasury decision needed';
+    if (r.status === 'READY_TO_CLOSE') return 'Collect bank cancellation';
+    if (r.status === 'INVOKED') return 'Legal / Treasury decision';
     if (r.status === 'PAYMENT_DUE') return 'Arrange payment funds';
     if (r.status === 'IN_CLAIM_PERIOD') return 'Get original / release back';
     if (r.status === 'EXPIRING_SOON') return 'Decide extend or release';
-    if (r.status === 'DATA_ISSUE') return 'Fix missing date / data';
-    if (r.kind === 'RECEIVED_BG' && !(r.docs || []).includes('BANK_VERIFICATION')) return 'Verify with issuing bank';
+    if (r.status === 'REQUESTED') return 'Submit for approval';
+    if (r.status === 'IN_APPROVAL') return 'Waiting for Vikram Mehta';
+    if (r.status === 'APPROVED_CREATE_IN_SAP') return 'Create in SAP TRM';
+    if (r.status === 'ISSUED_AWAITING_ADVICE') return 'Upload MT700 / BG advice';
+    if (r.status === 'DATA_ISSUE') return 'Fix missing data';
     return r.days_to_end != null && r.days_to_end > 0 ? `No action · ${r.days_to_end}d left` : 'Monitor';
   };
 
@@ -321,24 +343,33 @@ export const PortfolioPage: React.FC<{
                     )}
                   </td>
                   <td>
-                    <div><StatusPill status={r.status} /></div>
-                    {r.attention_flag && (
-                      <div style={{ marginTop: 4 }}>
+                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                      <StatusPill status={r.status} />
+                      {r.attention_flag && (
                         <span
-                          className="pill"
+                          title={`${r.attention_flag}${r.deal_no ? ` · ${r.deal_no}` : ''}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onInspect(r);
+                          }}
                           style={{
-                            fontSize: 10,
-                            padding: '1px 6px',
-                            borderRadius: 999,
-                            background: 'rgba(245,158,11,0.14)',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            width: 17,
+                            height: 17,
+                            borderRadius: '50%',
+                            fontSize: 10.5,
+                            fontWeight: 700,
+                            background: 'rgba(245,158,11,0.16)',
                             color: '#92400e',
-                            whiteSpace: 'nowrap',
+                            cursor: 'help',
                           }}
                         >
-                          {r.attention_flag}
+                          i
                         </span>
-                      </div>
-                    )}
+                      )}
+                    </div>
                   </td>
                   <td style={{ fontSize: 12, color: r.status === 'OVERDUE_FOR_CLOSURE' || r.status === 'INVOKED' ? 'var(--m-rose)' : 'var(--m-muted)' }}>{plainNextStep(r)}</td>
                 </tr>

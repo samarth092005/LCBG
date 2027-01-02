@@ -418,11 +418,16 @@ export class ReconController {
     }
     const [dbInsts, dbStmts, dbBanks] = await Promise.all([
       this.data.prisma.instrument.findMany({
-        where: { status: { not: 'CLOSED' }, direction: { not: 'RECEIVED' } },
+        where: {
+          direction: 'ISSUED',
+          kind: { in: ['ISSUED_BG', 'SBLC', 'IMPORT_LC', 'INLAND_LC'] },
+          status: { notIn: ['CLOSED', 'RELEASED', 'REQUESTED', 'IN_APPROVAL', 'APPROVED_CREATE_IN_SAP', 'DATA_ISSUE'] },
+        },
         select: { bankId: true, amountInr: true },
       }),
       this.data.prisma.bankStatement.findMany({
-        select: { bankId: true, limitUsedInr: true },
+        orderBy: [{ statementDate: 'desc' }, { id: 'desc' }],
+        select: { bankId: true, limitUsedInr: true, statementDate: true, id: true },
       }),
       this.data.prisma.bank.findMany({ orderBy: { id: 'asc' } }),
     ]);
@@ -440,10 +445,15 @@ export class ReconController {
       byBank[code].trm_total_inr += amt;
       byBank[code].fi_total_inr += amt;
     }
+    // Use ONLY the latest statement per bank (never sum old/duplicate uploads!)
+    const seenBankStmt = new Set<string>();
     for (const st of dbStmts) {
       const code = st.bankId ? bankCodeById.get(st.bankId.toString()) : undefined;
-      if (!code || !byBank[code]) continue;
-      byBank[code].bank_total_inr += Number(st.limitUsedInr || 0);
+      if (!code || !byBank[code] || seenBankStmt.has(code)) continue;
+      if (Number(st.limitUsedInr || 0) > 0) {
+        seenBankStmt.add(code);
+        byBank[code].bank_total_inr = Number(st.limitUsedInr || 0);
+      }
     }
     const rows = Object.values(byBank).map((r) => {
       const diff = r.bank_total_inr > 0 ? r.trm_total_inr - r.bank_total_inr : 0;

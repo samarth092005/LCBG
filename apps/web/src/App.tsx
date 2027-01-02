@@ -209,62 +209,6 @@ export default function App() {
             <span className="cmd-kbd">Ctrl K</span>
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-            {clock && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
-                <span
-                  className="mono"
-                  title={clock.mode === 'DEMO' ? 'Demo simulation clock' : 'Live SAP date'}
-                  style={{
-                    fontSize: 11,
-                    padding: '0.2rem 0.55rem',
-                    borderRadius: 999,
-                    background: clock.mode === 'DEMO' ? 'rgba(245,158,11,0.14)' : 'rgba(16,185,129,0.14)',
-                    color: clock.mode === 'DEMO' ? '#92400e' : '#065f46',
-                    fontWeight: 600,
-                  }}
-                >
-                  {clock.mode === 'DEMO' ? `Demo date · ${clock.as_of}` : `Live · ${clock.as_of}`}
-                </span>
-                {clock.mode === 'DEMO' && (
-                  <>
-                    <button
-                      type="button"
-                      className="m-btn m-btn-ghost m-btn-sm"
-                      style={{ fontSize: 11, padding: '0.18rem 0.5rem' }}
-                      onClick={async () => {
-                        try {
-                          await apiFetch('/admin/demo/reset', user.email, { method: 'POST' });
-                          showToast('Demo data reset to 100 scenarios.');
-                          window.location.reload();
-                        } catch (e: unknown) {
-                          showToast(e instanceof Error ? e.message : 'Reset failed');
-                        }
-                      }}
-                    >
-                      Reset demo
-                    </button>
-                    <button
-                      type="button"
-                      className="m-btn m-btn-ghost m-btn-sm"
-                      style={{ fontSize: 11, padding: '0.18rem 0.5rem' }}
-                      onClick={async () => {
-                        try {
-                          const r = await apiFetch('/admin/demo/advance-clock', user.email, {
-                            method: 'POST',
-                            body: JSON.stringify({ days: 7 }),
-                          });
-                          showToast(`Clock moved to ${r.as_of} (${r.moved_count} case(s) triggered).`);
-                        } catch (e: unknown) {
-                          showToast(e instanceof Error ? e.message : 'Clock advance failed');
-                        }
-                      }}
-                    >
-                      +7d
-                    </button>
-                  </>
-                )}
-              </div>
-            )}
             <button
               type="button"
               className="m-btn m-btn-soft m-btn-sm"
