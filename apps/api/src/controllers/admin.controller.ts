@@ -350,11 +350,18 @@ export class AdminController {
         const ids = mockInsts.map((i) => i.id);
         const dealNos = mockInsts.map((i) => i.dealNo);
         if (ids.length > 0) {
-          // Clear engine-owned child tables that reference instrument/document (event_log is preserved!)
+          // Clear engine-owned & advanced child tables that reference instrument/document (event_log is preserved!)
           await tx.$executeRawUnsafe(`DELETE FROM required_document WHERE instrument_id = ANY($1::bigint[])`, ids);
           await tx.$executeRawUnsafe(`DELETE FROM flow_step WHERE instrument_id = ANY($1::bigint[])`, ids);
           await tx.$executeRawUnsafe(`DELETE FROM instrument_milestone WHERE instrument_id = ANY($1::bigint[])`, ids);
           await tx.$executeRawUnsafe(`DELETE FROM party_check WHERE instrument_id = ANY($1::bigint[])`, ids);
+          await tx.$executeRawUnsafe(`DELETE FROM bg_reduction_schedule WHERE instrument_id = ANY($1::bigint[])`, ids);
+          await tx.$executeRawUnsafe(`DELETE FROM bg_share WHERE instrument_id = ANY($1::bigint[])`, ids);
+          await tx.$executeRawUnsafe(`DELETE FROM custody_log WHERE instrument_id = ANY($1::bigint[])`, ids);
+          await tx.$executeRawUnsafe(`DELETE FROM lc_discrepancy WHERE instrument_id = ANY($1::bigint[])`, ids);
+          await tx.$executeRawUnsafe(`DELETE FROM lc_drawing WHERE instrument_id = ANY($1::bigint[])`, ids);
+          await tx.$executeRawUnsafe(`DELETE FROM lc_transfer WHERE instrument_id = ANY($1::bigint[])`, ids);
+          await tx.$executeRawUnsafe(`DELETE FROM instrument_relation WHERE from_instrument_id = ANY($1::bigint[]) OR to_instrument_id = ANY($1::bigint[])`, ids);
           await tx.closureCheck.deleteMany({ where: { instrumentId: { in: ids } } });
           await tx.validationResult.deleteMany({ where: { instrumentId: { in: ids } } });
           await tx.alert.deleteMany({ where: { instrumentId: { in: ids } } });
