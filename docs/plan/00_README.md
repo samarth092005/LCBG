@@ -5,7 +5,8 @@ This folder is the single source of the plan. If something here disagrees with a
 ## Order of work
 1. Read `01_FINAL_PLAN.md`: the product, the flow, page by page, and the 3 deploys.
 2. Run `prompts/DEPLOY_1_cases_are_real.md`. Stop and wait for review.
-3. `prompts/DEPLOY_2_simple_for_one_user.md` and `prompts/DEPLOY_3_connected_and_safe.md` will be added after Deploy 1 passes review. Do not start them early.
+3. Deploy 1 passed live on 2 Jan (commit 2fbff82). Run `prompts/DEPLOY_2_simple_for_one_user.md`. Stop and wait for review.
+4. `prompts/DEPLOY_3_connected_and_safe.md` will be added after Deploy 2 passes review. Do not start it early.
 
 `prompts/PX_one_user_guided_cases.md` and `prompts/PY_live_review_fixes.md` hold the detail that the deploy prompts point to. Do not run them on their own.
 
@@ -14,7 +15,8 @@ This folder is the single source of the plan. If something here disagrees with a
 |---|---|
 | 01_FINAL_PLAN.md | Target flow, roles, case card, playbooks, page-by-page changes, connected flow, 3 deploys |
 | 02_LIVE_REVIEW_2JAN.md | What was seen live on 2 Jan (commit 23e9b16), plus issues LR-01 to LR-30 |
-| prompts/DEPLOY_1_cases_are_real.md | The prompt for Deploy 1 (Deploy 2 and 3 are added later) |
+| prompts/DEPLOY_1_cases_are_real.md | Deploy 1 (done, live 2fbff82) |
+| prompts/DEPLOY_2_simple_for_one_user.md | Deploy 2 (Deploy 3 is added later) |
 | prompts/PX, PY | Detail referenced by the deploy prompts |
 | reference/ | Older material: target flow summary, 216 vs 100 scenarios, the 103-issue list |
 | templates/ | Forms for people: rule sign-off, owners and DoA, S21 LC entry, calibration, UAT, demo script, retest log, sample request, S21 decision record |

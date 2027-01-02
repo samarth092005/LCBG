@@ -100,7 +100,9 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
     apiFetch('/alerts', user.email).then((d) => setRows(d.rows || [])).catch(() => {});
     apiFetch('/blockers', user.email).then((d) => setBlockers(d.rows || [])).catch(() => {});
     apiFetch('/agents/proposals', user.email).then((d) => setProposals(d.rows || [])).catch(() => {});
-    apiFetch('/exceptions', user.email).then((d) => setExceptions(d.exceptions || [])).catch(() => {});
+    apiFetch('/exceptions', user.email)
+      .then((d) => setExceptions((d.exceptions || []).filter((ex: any) => String(ex.severity || '').toUpperCase() !== 'INFO')))
+      .catch(() => {});
     apiFetch('/limits', user.email).then((d) => { const m: Record<string, number> = {}; for (const l of d.limits || []) { if (l.commission_rate && l.bank_short) m[String(l.bank_short).toUpperCase()] = Number(l.commission_rate) / 100; } setBankRates(m); }).catch(() => {});
   };
   useEffect(() => { load(); }, [user.email]);

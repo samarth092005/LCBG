@@ -231,16 +231,20 @@ export const PortfolioPage: React.FC<{
             aria-label="Filter by status"
           >
             <option value="">All statuses</option>
-            <option value="ACTIVE">Active</option>
             <option value="REQUESTED">Requested</option>
             <option value="IN_APPROVAL">In approval</option>
-            <option value="EXPIRING_SOON">Expiring soon</option>
-            <option value="IN_CLAIM_PERIOD">In claim period</option>
-            <option value="READY_TO_CLOSE">Ready to close</option>
-            <option value="OVERDUE_FOR_CLOSURE">Overdue for closure</option>
-            <option value="PAYMENT_DUE">Payment due</option>
+            <option value="APPROVED_CREATE_IN_SAP">Approved - create in SAP</option>
+            <option value="IMPORTED_CHECKING">Imported - checking</option>
+            <option value="ISSUED_AWAITING_ADVICE">Issued - awaiting advice</option>
+            <option value="ACTIVE">Active</option>
+            <option value="AMENDED">Amended</option>
+            <option value="EXTENDED">Extended</option>
+            <option value="REDUCED">Reduced</option>
+            <option value="UTILISED">Utilised</option>
             <option value="INVOKED">Invoked</option>
-            <option value="DATA_ISSUE">Data issue</option>
+            <option value="RELEASED">Released</option>
+            <option value="EXPIRED">Expired</option>
+            <option value="ON_HOLD">On hold</option>
           </select>
         )}
 
@@ -292,7 +296,14 @@ export const PortfolioPage: React.FC<{
               ) : rows.map((r) => (
                 <tr key={r.id} className="clickable" onClick={() => onInspect(r)}>
                   <td>
-                    <div className="mono" style={{ fontSize: 12.5, fontWeight: 500 }}>{r.bank_ref_no || r.deal_no}</div>
+                    <div className="mono" style={{ fontSize: 12.5, fontWeight: 500 }}>
+                      {(() => {
+                        const ref = String(r.bank_ref_no || '').trim();
+                        if (ref && !ref.startsWith('SC-')) return ref;
+                        const num = String(r.deal_no || r.id || '').replace(/\D/g, '').padStart(4, '0').slice(-4);
+                        return `REQ-2027-${num}`;
+                      })()}
+                    </div>
                     <div style={{ fontSize: 11, color: 'var(--m-subtle)' }}>
                       {[r.bank_short, r.bg_type || r.business].filter(Boolean).join(' · ')}
                     </div>

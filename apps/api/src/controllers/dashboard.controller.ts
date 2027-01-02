@@ -187,9 +187,21 @@ export class DashboardController {
         ['ISSUED_BG', 'SBLC', 'IMPORT_LC', 'INLAND_LC'].includes(String(i.kind || '').toUpperCase()),
     );
     const bgs = open.filter((i) => i.kind === 'ISSUED_BG' || i.kind === 'SBLC');
-    const lcs = open.filter((i) => i.kind.includes('LC'));
-    const overdue = open.filter((i) => i.status === 'OVERDUE_FOR_CLOSURE');
-    const payDue = open.filter((i) => i.status === 'PAYMENT_DUE');
+    const lcs = open.filter((i) => i.kind === 'IMPORT_LC' || i.kind === 'INLAND_LC');
+    const exportLcs = insts.filter(
+      (i) => i.kind === 'EXPORT_LC' && !['CLOSED', 'RELEASED'].includes(String(i.status || '').toUpperCase()),
+    );
+    // Deploy 2 §A.1: Overdue for closure = issued BG/LC with status EXPIRED, or flag containing past claim / overdue.
+    const overdue = open.filter((i) => {
+      const st = String(i.status || '').toUpperCase();
+      const fl = String(i.milestone || i.attention_flag || '').toLowerCase();
+      return st === 'OVERDUE_FOR_CLOSURE' || st === 'EXPIRED' || fl.includes('past claim') || fl.includes('overdue');
+    });
+    const payDue = open.filter((i) => {
+      const st = String(i.status || '').toUpperCase();
+      const fl = String(i.milestone || i.attention_flag || '').toLowerCase();
+      return st === 'PAYMENT_DUE' || fl.includes('usance due') || fl.includes('payment due');
+    });
 
     const latestRun = await this.data.prisma.pipelineRun.findFirst({
       where: { status: 'SUCCESS' },
@@ -250,6 +262,8 @@ export class DashboardController {
         openExposure: {
           lcCount: lcs.length,
           lcValueInr: lcs.reduce((a, b) => a + Number(b.amount_inr || 0), 0),
+          exportLcCount: exportLcs.length,
+          exportLcValueInr: exportLcs.reduce((a, b) => a + Number(b.amount_inr || 0), 0),
           bgCount: bgs.length,
           bgValueInr: bgs.reduce((a, b) => a + Number(b.amount_inr || 0), 0),
         },

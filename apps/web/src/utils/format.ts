@@ -30,8 +30,7 @@ export function formatDate(iso?: string | null): string {
 
 export function formatRole(role?: string | null): string {
   const r = String(role || '').toUpperCase();
-  if (r === 'MAKER') return 'Treasury Ops';
-  if (r === 'APPROVER') return 'CFO / Approver';
-  if (r === 'VIEWER') return 'Auditor';
-  return role || '—';
+  if (!r) return '—';
+  if (r === 'APPROVER') return 'Vikram Mehta';
+  return 'Treasury';
 }

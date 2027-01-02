@@ -6,9 +6,9 @@ import { SessionUser } from '../components/AuthView';
 type SettingsTab = 'workspace' | 'sources';
 
 const ROLE_SUMMARY: Record<string, string> = {
-  MAKER: 'Daily operations: creates LC/BG requests, uploads bank advices & statements, drafts chase letters, confirms completion, and records cancellation events.',
-  APPROVER: 'Approves all 5 gates, confirms/rejects cancellations & received BG verifications, accepts recon breaks, signs off periods, updates settings, and manages facility limits.',
-  VIEWER: 'Read-only access to dashboards, register, and reports.',
+  TREASURY: 'Handles requests, uploads, bank events, checks, reconciliation, and closures within DoA band.',
+  MAKER: 'Handles requests, uploads, bank events, checks, reconciliation, and closures within DoA band.',
+  APPROVER: 'Vikram Mehta — approves requests above the DoA band via approval link or side panel.',
 };
 
 const SETTING_META: Array<{ key: string; label: string; type: 'number' | 'boolean'; defaultValue: number | boolean }> = [
@@ -19,7 +19,6 @@ const SETTING_META: Array<{ key: string; label: string; type: 'number' | 'boolea
   { key: 'default_lc_margin_pct', label: 'Default LC margin (%)', type: 'number', defaultValue: 15 },
   { key: 'alert_expiry_days', label: 'Expiry alert window (days)', type: 'number', defaultValue: 30 },
   { key: 'alert_claim_days', label: 'Claim alert window (days)', type: 'number', defaultValue: 15 },
-  { key: 'agents_enabled', label: 'AI assistants enabled', type: 'boolean', defaultValue: false },
 ];
 
 export const SettingsPage: React.FC<{
@@ -37,7 +36,7 @@ export const SettingsPage: React.FC<{
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const isApprover = user.role === 'APPROVER';
+  const isApprover = true; // Deploy 2 §B: single Treasury user manages workspace & approval policy
 
   const loadAll = useCallback(async () => {
     setLoading(true);

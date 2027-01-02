@@ -354,7 +354,14 @@ export const InstrumentDetailPage: React.FC<{
       {/* 1. Header line with right-aligned More menu */}
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: '1rem', marginBottom: '1rem', flexWrap: 'wrap' }}>
         <div>
-          <h1 className="page-h1 mono" style={{ fontSize: '1.65rem' }}>{inst.bank_ref_no || inst.deal_no}</h1>
+          <h1 className="page-h1 mono" style={{ fontSize: '1.65rem' }}>
+            {(() => {
+              const ref = String(inst.bank_ref_no || '').trim();
+              if (ref && !ref.startsWith('SC-')) return ref;
+              const num = String(inst.deal_no || inst.id || '').replace(/\D/g, '').padStart(4, '0').slice(-4);
+              return `REQ-2027-${num}`;
+            })()}
+          </h1>
           <div style={{ display: 'flex', gap: '0.6rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.35rem', fontSize: 13, color: 'var(--m-muted)' }}>
             <StatusPill status={inst.status} />
             <BankBadge code={inst.bank_short} />
@@ -373,21 +380,7 @@ export const InstrumentDetailPage: React.FC<{
             </span>
             <span>{subtitle}</span>
           </div>
-          {/* UI-04: One-line summary — what, whose move, by when */}
-          <div
-            style={{
-              marginTop: '0.45rem',
-              fontSize: 12.5,
-              color: 'var(--m-text)',
-              background: 'var(--m-surface-muted)',
-              padding: '0.35rem 0.65rem',
-              borderRadius: 6,
-              display: 'inline-block',
-            }}
-          >
-            {inst.one_line_summary || `${inst.bank_ref_no || inst.deal_no} (${String(inst.status || '').replace(/_/g, ' ')}) — ${inst.open_item || 'Next move: ' + (inst.owner || 'Treasury Ops')}${inst.end_date ? ` · valid until ${inst.end_date}` : ''}.`}
-          </div>
-          {/* Slice 1: Single guided decision card (Extend or Release) */}
+          {/* Deploy 2 §D: Single clean decision card (no duplicate banner, no extend chip, no Draft chase letter) */}
           {inst.card && (
             <div
               className="card"
@@ -402,7 +395,7 @@ export const InstrumentDetailPage: React.FC<{
               <div className="card-sub" style={{ marginTop: 2 }}>{inst.card.why}</div>
               {Array.isArray(inst.card.options) && inst.card.options.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.6rem' }}>
-                  {inst.card.options.map((opt: any) => (
+                  {inst.card.options.slice(0, 3).map((opt: any) => (
                     <button
                       key={opt.code}
                       type="button"
@@ -411,8 +404,10 @@ export const InstrumentDetailPage: React.FC<{
                         if (opt.code === 'RELEASE') {
                           setTab('docs');
                           onToast('Upload Release Letter & Cancellation Advice to close this BG.');
+                        } else if (opt.estimated_cost_inr) {
+                          onToast(`Estimated 6m extension cost: ${formatInrExact(opt.estimated_cost_inr)}`);
                         } else {
-                          onToast(`Estimated 6m extension cost: ${formatInrExact(opt.estimated_cost_inr || 0)}`);
+                          onToast(`${opt.label} selected — ${opt.then || 'proceeding'}`);
                         }
                       }}
                     >
@@ -426,48 +421,6 @@ export const InstrumentDetailPage: React.FC<{
                   ))}
                 </div>
               )}
-            </div>
-          )}
-          {/* PW-7 / PW-9 / PW-12: Compact Trade Controls strip from live engine endpoints */}
-          {(p2Checks || p5Extras) && (
-            <div style={{ marginTop: '0.5rem', display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center', fontSize: 11.5 }}>
-              {p2Checks?.extend_or_release?.options?.[0] && (
-                <span className="m-chip m-chip-neutral">
-                  Extend 6m cost: ₹{Number(p2Checks.extend_or_release.options[0].estimated_cost_inr || 0).toLocaleString('en-IN')} ({p2Checks.extend_or_release.options[0].commission_rate_pct}%)
-                </span>
-              )}
-              {p2Checks?.received_bg_gate && (
-                <span className={`m-chip ${p2Checks.received_bg_gate.verified ? 'm-chip-ok' : 'm-chip-warn'}`}>
-                  Received BG: {p2Checks.received_bg_gate.verified ? 'Verified' : 'Advance blocked · 5d SLA'}
-                </span>
-              )}
-              {p5Extras?.drawings && (
-                <span className="m-chip m-chip-neutral">
-                  LC Balance: ₹{Number(p5Extras.drawings.remaining_balance || 0).toLocaleString('en-IN')}
-                </span>
-              )}
-              {p5Extras?.ageing && (
-                <span className={`m-chip ${p5Extras.ageing.flagged ? 'm-chip-warn' : 'm-chip-neutral'}`}>
-                  {p5Extras.ageing.regime}: {p5Extras.ageing.age_days}d ({p5Extras.ageing.bucket})
-                </span>
-              )}
-              <button
-                type="button"
-                className="m-btn m-btn-ghost m-btn-sm"
-                onClick={async () => {
-                  try {
-                    const res = await apiFetch(`/instruments/${id}/draft-letter`, user.email, {
-                      method: 'POST',
-                      body: JSON.stringify({ blocker_type: 'CHASE' }),
-                    });
-                    setDraftLetter(res);
-                  } catch {
-                    setDraftLetter(null);
-                  }
-                }}
-              >
-                Draft chase letter
-              </button>
             </div>
           )}
           {draftLetter && (
@@ -560,7 +513,7 @@ export const InstrumentDetailPage: React.FC<{
         <div className="story-next">
           <div className="story-next-lbl">Next step</div>
           <div style={{ fontWeight: 600, fontSize: 14 }}>{view.nextAct}</div>
-          <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Owner: {view.nextOwner} · Due: {view.nextDue}</div>
+          <div style={{ fontSize: 12, color: 'var(--m-muted)' }}>Owner: {['MAKER', 'CHECKER', 'TREASURY', 'OUR_TEAM'].includes(String(view.nextOwner || '').toUpperCase()) ? 'Treasury' : String(view.nextOwner || '').toUpperCase() === 'APPROVER' ? 'Vikram Mehta' : (view.nextOwner || 'Treasury')} · Due: {view.nextDue}</div>
           <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center', marginTop: '0.45rem' }}>
             {view.cta && (
               <button type="button" className="m-btn m-btn-primary m-btn-sm" onClick={view.cta.onClick}>
@@ -908,23 +861,17 @@ export const InstrumentDetailPage: React.FC<{
             </div>
           ))}
         </div>
-        <div className={`pstage-note ${view.tone === 'red' ? 'red' : view.tone === 'amber' ? 'amber' : ''}`}>
-          <strong>Status note:</strong> {view.waitNote}
-        </div>
       </div>
 
-      {/* 5. Clean Tabbed Case Workspace */}
+      {/* 5. Clean Tabbed Case Workspace: Now · Documents · Details · History */}
       <div className="ops-divider">Case Workspace · {tpl.label}</div>
       <div className="subtabs">
         {(() => {
-          const postCodes = new Set(['BG_5', 'BG_6', 'BG_7', 'BG_8', 'BG_9']);
-          const preChecksTab = closureChecks.filter((c) => !postCodes.has(String(c.item_code || '').toUpperCase()));
-          const preDoneTab = preChecksTab.filter((c) => c.done).length;
           return ([
-            ['overview', 'Overview'],
+            ['overview', 'Now'],
             ['docs', `Documents (${(inst.docs || []).length}/${(inst.flow?.required_documents || []).length})`],
-            ['checks', `Checks & Close (${preDoneTab}/${preChecksTab.length})`],
-            ['history', `History & Details (${(inst.history || []).length})`],
+            ['checks', `Details`],
+            ['history', `History (${(inst.history || []).length})`],
           ] as const).map(([k, lbl]) => (
             <button key={k} type="button" className={`subtab ${tab === k ? 'active' : ''}`} onClick={() => setTab(k)}>{lbl}</button>
           ));

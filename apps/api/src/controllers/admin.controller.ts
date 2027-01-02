@@ -163,6 +163,9 @@ export class AdminController {
     'alert_claim_days',
     'recon_tolerance_inr',
     'dataset_modes',
+    'approval_policy',
+    'approval_doa_inr',
+    'approver_name',
   ]);
 
   @Put('admin/settings/:key')
@@ -274,7 +277,7 @@ export class AdminController {
   @Post('pipeline/run')
   async triggerPipeline(@Body() body: { as_of?: string; source?: string }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
-    this.auth.assertApprover(user.role, 'running the data pipeline');
+    this.auth.assertCanWrite(user.role);
     const asOf = body.as_of || (await this.data.getAsOfDate());
     const source = body.source === 'odata' ? 'odata' : 'excel';
     const enginePath = path.join(getRepoRoot(), 'services', 'engine');
@@ -328,7 +331,7 @@ export class AdminController {
   @Post('admin/demo/reset')
   async resetDemoScenarios(@Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
-    this.auth.assertApprover(user.role, 'resetting demo scenarios');
+    this.auth.assertCanWrite(user.role);
     const bundle = await this.engine.getCuratedScenarios();
     if (this.data.useSnapshot) {
       const snap = this.data.getSnapshot();
@@ -887,7 +890,7 @@ export class AdminController {
   @Post('admin/demo/advance-clock')
   async advanceDemoClock(@Body() body: { days?: number }, @Headers('x-dev-user') email?: string) {
     const user = await this.data.getUser(email);
-    this.auth.assertApprover(user.role, 'advancing the demo clock');
+    this.auth.assertCanWrite(user.role);
     const days = Math.max(1, Math.min(90, Number(body?.days ?? 1)));
     const curAsOf = await this.data.getAsOfDate();
     const nextDate = new Date(curAsOf);

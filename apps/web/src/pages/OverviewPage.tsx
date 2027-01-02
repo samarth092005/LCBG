@@ -99,8 +99,13 @@ export const OverviewPage: React.FC<{
           <div className="card-sub">Open Exposure</div>
           <div className="mini-kpi-val">{formatInrShort(openTotal)}</div>
           <div className="card-sub">
-            {t.openExposure.bgCount} BGs · {t.openExposure.lcCount} LCs (open)
+            {t.openExposure.bgCount} BGs · {t.openExposure.lcCount} import/inland LCs
           </div>
+          {Number(t.openExposure.exportLcCount || 0) > 0 && (
+            <div className="card-sub" style={{ fontSize: 10.5, marginTop: 2 }}>
+              Export LCs (beneficiary): {t.openExposure.exportLcCount} · {formatInrShort(t.openExposure.exportLcValueInr || 0)}
+            </div>
+          )}
         </div>
 
         <div

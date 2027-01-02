@@ -9,9 +9,7 @@ export interface SessionUser {
 }
 
 export const DEMO_USERS: SessionUser[] = [
-  { email: 'maker@demo.local', name: 'Amit Kulkarni', role: 'MAKER', companyCode: '1000' },
-  { email: 'approver@demo.local', name: 'Vikram Mehta', role: 'APPROVER', companyCode: '1000' },
-  { email: 'viewer@demo.local', name: 'Kavita Shah', role: 'VIEWER', companyCode: '1000' },
+  { email: 'maker@demo.local', name: 'Amit Kulkarni', role: 'TREASURY', companyCode: '1000' },
 ];
 
 export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => void }> = ({ onAuth }) => {
@@ -159,24 +157,17 @@ export const AuthView: React.FC<{ onAuth: (u: SessionUser, isNew?: boolean) => v
           {error && <div className="m-error">{error}</div>}
 
           <div className="quick-roles" style={{ marginTop: 0, marginBottom: '1.15rem', paddingTop: 0, borderTop: 'none', paddingBottom: '1rem', borderBottom: '1px solid #e5e7eb' }}>
-            <div className="quick-roles-title">1-click demo access (no password needed)</div>
+            <div className="quick-roles-title">Demo workspace</div>
             <div className="role-pills">
-              {DEMO_USERS.map((u) => {
-                const label = u.role === 'MAKER' ? 'Treasury Ops' : u.role === 'APPROVER' ? 'CFO / Approver' : u.role === 'VIEWER' ? 'Auditor' : u.role.replace('_', ' ');
-                const isBusy = busyRole === u.email;
-                return (
-                  <button
-                    key={u.email}
-                    type="button"
-                    className="role-pill"
-                    disabled={Boolean(busyRole)}
-                    onClick={() => void quickLogin(u)}
-                    style={{ opacity: busyRole && !isBusy ? 0.55 : 1 }}
-                  >
-                    {isBusy ? 'Signing in…' : label}
-                  </button>
-                );
-              })}
+              <button
+                type="button"
+                className="m-btn m-btn-primary"
+                style={{ width: '100%', justifyContent: 'center' }}
+                disabled={Boolean(busyRole)}
+                onClick={() => void quickLogin(DEMO_USERS[0])}
+              >
+                {busyRole ? 'Signing in…' : 'Treasury (demo)'}
+              </button>
             </div>
           </div>
 

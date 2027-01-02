@@ -118,8 +118,8 @@ export default function App() {
       <AuthView
         onAuth={(u, isNew) => {
           setUser(u);
-          navigate(returnTo && returnTo !== '/' ? returnTo : (u.role === 'VIEWER' ? '/overview' : '/alerts'));
-          showToast(isNew ? `Account created. Welcome, ${u.name}.` : `Signed in as ${u.name} (${u.role}).`);
+          navigate(returnTo && returnTo !== '/' && returnTo !== '/alerts' ? returnTo : '/overview');
+          showToast(isNew ? `Account created. Welcome, ${u.name}.` : `Signed in as ${u.name} (Treasury).`);
         }}
       />
     );
@@ -210,20 +210,60 @@ export default function App() {
           </button>
           <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
             {clock && (
-              <span
-                className="mono"
-                title={clock.mode === 'DEMO' ? 'Demo simulation clock (FND-06)' : 'Live SAP date'}
-                style={{
-                  fontSize: 11,
-                  padding: '0.2rem 0.55rem',
-                  borderRadius: 999,
-                  background: clock.mode === 'DEMO' ? 'rgba(245,158,11,0.14)' : 'rgba(16,185,129,0.14)',
-                  color: clock.mode === 'DEMO' ? '#92400e' : '#065f46',
-                  fontWeight: 600,
-                }}
-              >
-                {clock.mode === 'DEMO' ? `Demo date · ${clock.as_of}` : `Live · ${clock.as_of}`}
-              </span>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.35rem' }}>
+                <span
+                  className="mono"
+                  title={clock.mode === 'DEMO' ? 'Demo simulation clock' : 'Live SAP date'}
+                  style={{
+                    fontSize: 11,
+                    padding: '0.2rem 0.55rem',
+                    borderRadius: 999,
+                    background: clock.mode === 'DEMO' ? 'rgba(245,158,11,0.14)' : 'rgba(16,185,129,0.14)',
+                    color: clock.mode === 'DEMO' ? '#92400e' : '#065f46',
+                    fontWeight: 600,
+                  }}
+                >
+                  {clock.mode === 'DEMO' ? `Demo date · ${clock.as_of}` : `Live · ${clock.as_of}`}
+                </span>
+                {clock.mode === 'DEMO' && (
+                  <>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-ghost m-btn-sm"
+                      style={{ fontSize: 11, padding: '0.18rem 0.5rem' }}
+                      onClick={async () => {
+                        try {
+                          await apiFetch('/admin/demo/reset', user.email, { method: 'POST' });
+                          showToast('Demo data reset to 100 scenarios.');
+                          window.location.reload();
+                        } catch (e: unknown) {
+                          showToast(e instanceof Error ? e.message : 'Reset failed');
+                        }
+                      }}
+                    >
+                      Reset demo
+                    </button>
+                    <button
+                      type="button"
+                      className="m-btn m-btn-ghost m-btn-sm"
+                      style={{ fontSize: 11, padding: '0.18rem 0.5rem' }}
+                      onClick={async () => {
+                        try {
+                          const r = await apiFetch('/admin/demo/advance-clock', user.email, {
+                            method: 'POST',
+                            body: JSON.stringify({ days: 7 }),
+                          });
+                          showToast(`Clock moved to ${r.as_of} (${r.moved_count} case(s) triggered).`);
+                        } catch (e: unknown) {
+                          showToast(e instanceof Error ? e.message : 'Clock advance failed');
+                        }
+                      }}
+                    >
+                      +7d
+                    </button>
+                  </>
+                )}
+              </div>
             )}
             <button
               type="button"
@@ -234,7 +274,7 @@ export default function App() {
                 setAskOpen(true);
               }}
             >
-              Ask AI{activeCase && (location.pathname.startsWith('/cases/') || location.pathname.startsWith('/instruments/')) ? ` · ${activeCase.deal_no || activeCase.bank_ref_no || ''}` : ''}
+              Ask AI{activeCase && (location.pathname.startsWith('/cases/') || location.pathname.startsWith('/instruments/')) ? ` · ${(String(activeCase.bank_ref_no || '').startsWith('SC-') || !activeCase.bank_ref_no) ? `REQ-2027-${String(activeCase.deal_no || activeCase.id || '').replace(/\D/g, '').padStart(4, '0').slice(-4)}` : activeCase.bank_ref_no}` : ''}
             </button>
             <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => navigate('/alerts')}>
               <Notification size={15} /> {openAlerts} alerts
@@ -244,14 +284,7 @@ export default function App() {
 
         <main className="workspace">
           <Routes>
-            <Route
-              path="/"
-              element={
-                user.role === 'VIEWER'
-                  ? <OverviewPage user={user} onNavigate={navigate} onToast={showToast} />
-                  : <Navigate to="/alerts" replace />
-              }
-            />
+            <Route path="/" element={<OverviewPage user={user} onNavigate={navigate} onToast={showToast} />} />
             <Route path="/overview" element={<OverviewPage user={user} onNavigate={navigate} onToast={showToast} />} />
             <Route path="/tasks" element={<Navigate to="/alerts" replace />} />
             <Route path="/register" element={<PortfolioPage user={user} onInspect={setInspect} onToast={showToast} />} />
@@ -293,7 +326,7 @@ export default function App() {
             <Route path="/reports" element={<ReportsSetupPage user={user} onSwitchUser={setUser} onToast={showToast} />} />
             <Route path="/setup" element={<Navigate to="/reports" replace />} />
             <Route path="/settings" element={<SettingsPage user={user} onToast={showToast} />} />
-            <Route path="*" element={<Navigate to={user.role === 'VIEWER' ? '/overview' : '/alerts'} replace />} />
+            <Route path="*" element={<Navigate to="/overview" replace />} />
           </Routes>
         </main>
       </div>
