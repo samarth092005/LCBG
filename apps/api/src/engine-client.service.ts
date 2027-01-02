@@ -320,4 +320,9 @@ export class EngineClientService {
   async getP5CaseExtras<T = Record<string, unknown>>(payload: Record<string, unknown>): Promise<T> {
     return this.postJson<T>('/p5/case-extras', payload);
   }
+
+  /** Deploy 1 §C: Canonical playbook card from config/playbooks.yaml. */
+  async getSituation<T = Record<string, unknown>>(deal: Record<string, unknown>, asOf: string): Promise<T> {
+    return this.postJson<T>('/situation', { deal, as_of: asOf });
+  }
 }

@@ -80,18 +80,59 @@ export class LimitsController {
     const snaps = latestSnap
       ? await this.data.prisma.limitSnapshot.findMany({ where: { asOf: latestSnap.asOf }, include: { bank: true } })
       : [];
+    // Deploy 1 §B: Compute live utilisation & margin FD held from OPEN issued instruments + flows
+    const openInsts = await this.data.prisma.instrument.findMany({
+      where: { direction: 'ISSUED', status: { notIn: ['CLOSED', 'RELEASED', 'EXPIRED'] } },
+      include: { bank: true, flows: true },
+    });
+    const usedByBankBucket: Record<string, number> = {};
+    const stats: Record<string, { open_count: number; overdue_count: number; margin_fd_inr: number; charges_paid_inr: number; wasted_commission_inr: number }> = {};
+    for (const inst of openInsts) {
+      const code = String(inst.bank?.shortCode || '').toUpperCase();
+      if (!code) continue;
+      const amt = Number(inst.amountInr || inst.amount || 0);
+      const isLc = String(inst.kind || '').toUpperCase().includes('LC') && String(inst.kind || '').toUpperCase() !== 'SBLC';
+      const bucket = isLc ? 'LC' : 'BG';
+      usedByBankBucket[`${code}:${bucket}`] = (usedByBankBucket[`${code}:${bucket}`] || 0) + amt;
+      usedByBankBucket[`${code}:TOTAL`] = (usedByBankBucket[`${code}:TOTAL`] || 0) + amt;
+      if (!stats[code]) {
+        stats[code] = { open_count: 0, overdue_count: 0, margin_fd_inr: 0, charges_paid_inr: 0, wasted_commission_inr: 0 };
+      }
+      stats[code].open_count += 1;
+      const flagLow = String(inst.milestone || '').toLowerCase();
+      if (flagLow.includes('overdue') || flagLow.includes('past claim') || String(inst.status).toUpperCase() === 'EXPIRED') {
+        stats[code].overdue_count += 1;
+      }
+      const marginNet = (inst.flows || [])
+        .filter((f) => String(f.category || '').toUpperCase().startsWith('MARGIN'))
+        .reduce((a, f) => a + Number(f.amountInr || f.amount || 0), 0);
+      const commPaid = (inst.flows || [])
+        .filter((f) => String(f.category || '').toUpperCase() === 'COMMISSION')
+        .reduce((a, f) => a + Number(f.amountInr || f.amount || 0), 0);
+      stats[code].margin_fd_inr += Math.max(0, Math.round(marginNet || Number(inst.requiredMarginInr || 0)));
+      stats[code].charges_paid_inr += Math.round(commPaid);
+    }
     return serializeJson({
       asOf,
       banks: banks.map((b) => ({ id: Number(b.id), short_code: b.shortCode, name: b.name })),
-      limits: snaps.map((s) => ({
-        bank_id: Number(s.bankId),
-        bank_short: s.bank?.shortCode,
-        limit_type: s.limitType,
-        sanctioned_inr: Number(s.sanctionedInr || 0),
-        used_inr: Number(s.usedInr || 0),
-        headroom_inr: Number(s.headroomInr || 0),
-        utilisation_pct: Number(s.utilisationPct || 0),
-      })),
+      limits: snaps.map((s) => {
+        const code = String(s.bank?.shortCode || '').toUpperCase();
+        const ltype = String(s.limitType || 'TOTAL').toUpperCase();
+        const sanctioned = Number(s.sanctionedInr || 0);
+        const liveUsed = usedByBankBucket[`${code}:${ltype}`] ?? 0;
+        const headroom = sanctioned - liveUsed;
+        const utilPct = sanctioned > 0 ? Math.round((liveUsed / sanctioned) * 1000) / 10 : 0;
+        return {
+          bank_id: Number(s.bankId),
+          bank_short: s.bank?.shortCode,
+          limit_type: s.limitType,
+          sanctioned_inr: sanctioned,
+          used_inr: liveUsed,
+          headroom_inr: headroom,
+          utilisation_pct: utilPct,
+        };
+      }),
+      bank_stats: stats,
     });
   }
 

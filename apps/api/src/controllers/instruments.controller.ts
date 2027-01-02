@@ -232,37 +232,56 @@ export class InstrumentsController {
       };
     });
     const asOf = await this.data.getAsOfDate();
-    const daysLeft = inst.endDate ? Math.round((inst.endDate.getTime() - new Date(asOf).getTime()) / 86400000) : null;
-    const isExpiring = Boolean(daysLeft !== null && daysLeft >= 0 && daysLeft <= 45) || String(inst.milestone || '').toLowerCase().includes('expire');
-    const cardAmt = Number(inst.amountInr || inst.amount || 0);
-    const cardRate = Number(inst.commissionRate || 0);
-    const rateFrac = cardRate > 0 && cardRate < 1 ? cardRate : cardRate / 100;
-    const extendCost6m = Math.round(cardAmt * rateFrac * 0.5);
-    const marginInr = Number(inst.requiredMarginInr || 0);
-    const card = isExpiring && String(inst.status).toUpperCase() !== 'CLOSED'
-      ? {
-          situation: 'EXPIRING_SOON',
-          headline: `Expires in ${daysLeft ?? 30} days — decide Extend or Release`,
-          why: `If not released before ${inst.endDate ? inst.endDate.toISOString().slice(0, 10) : 'expiry'}, ₹${(cardAmt / 1e7).toFixed(2)} cr limit and ₹${(marginInr / 1e5).toFixed(2)} L margin FD remain locked.`,
-          options: [
-            { code: 'RELEASE', label: 'Release & Close', frees_limit_inr: cardAmt, frees_margin_inr: marginInr, estimated_cost_inr: 0 },
-            { code: 'EXTEND_6M', label: 'Extend 6 months', estimated_cost_inr: extendCost6m, commission_rate_pct: Math.round(rateFrac * 10000) / 100 },
-          ],
-        }
-      : String(inst.status).toUpperCase() === 'CLOSED'
-        ? {
-            situation: 'CLOSED',
-            headline: 'Case closed — limit & margin released',
-            why: `Released ₹${(cardAmt / 1e7).toFixed(2)} cr limit and ₹${(marginInr / 1e5).toFixed(2)} L margin FD.`,
-            options: [],
-          }
-        : null;
+    const flows = await this.data.prisma.flow.findMany({ where: { instrumentId: inst.id } });
+    const commissionPaidInr = flows
+      .filter((f) => String(f.category || '').toUpperCase() === 'COMMISSION')
+      .reduce((acc, f) => acc + Number(f.amountInr || f.amount || 0), 0);
+    const marginFlowNetInr = flows
+      .filter((f) => String(f.category || '').toUpperCase().startsWith('MARGIN'))
+      .reduce((acc, f) => acc + Number(f.amountInr || f.amount || 0), 0);
+    let card: any = null;
+    try {
+      card = await this.engine.getSituation(
+        {
+          deal_no: mappedInst.deal_no,
+          kind: mappedInst.kind,
+          status: mappedInst.status,
+          attention_flag: mappedInst.milestone || mappedInst.attention_flag || '',
+          open_item: (inst.breaks || []).length > 0 ? 'Reconciliation break' : '',
+          amount_inr: Number(inst.amountInr || inst.amount || 0),
+          required_margin_inr: Math.max(0, marginFlowNetInr || Number(inst.requiredMarginInr || 0)),
+          commission_rate: Number(inst.commissionRate || 0),
+          end_date: mappedInst.end_date,
+        },
+        asOf,
+      );
+    } catch {
+      card = null;
+    }
+    const commWastedRaw = Number(mappedInst.commission_wasted_to_date || 0);
+    const commWastedCapped = commissionPaidInr > 0 ? Math.min(commWastedRaw, commissionPaidInr) : 0;
     return serializeJson({
       ...mappedInst,
+      commission_paid_inr: Math.round(commissionPaidInr),
+      commission_wasted_to_date: Math.round(commWastedCapped),
+      margin_held_inr: Math.max(0, Math.round(marginFlowNetInr)),
+      attention_flag: mappedInst.milestone || null,
+      next_step: card?.headline || mappedInst.next_step || 'Review case',
       as_of: asOf,
       card,
       docs: mappedDocs.map((d) => d.doc_type),
       uploaded_documents: mappedDocs,
+      flows: flows.map((f) => ({
+        id: Number(f.id),
+        sap_flow_id: f.sapFlowId,
+        flow_type: f.flowType,
+        category: f.category,
+        amount: Number(f.amount),
+        amount_inr: Number(f.amountInr || f.amount),
+        currency: f.currency,
+        due_date: f.dueDate ? f.dueDate.toISOString().slice(0, 10) : null,
+        posted: Boolean(f.posted),
+      })),
       flow: {
         lanes: [],
         steps: [],

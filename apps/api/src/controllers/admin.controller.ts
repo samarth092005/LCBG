@@ -391,77 +391,455 @@ export class AdminController {
           cpId = createdCp.id;
           cpByName.set(cpName.toLowerCase(), cpId);
         }
+        const scId = String(sc.scenario_id || sc.deal_no || '').replace(/^SC-/, '');
+        const scKind = String(sc.kind || 'ISSUED_BG').toUpperCase();
+        const scStatus = String(sc.status || 'ACTIVE').toUpperCase();
+        const scAmtInr = Number(sc.amount_inr || 0);
+        const isIssued = scKind !== 'RECEIVED_BG';
+        const isBg = scKind === 'ISSUED_BG' || scKind === 'SBLC';
+        const isReceivedBg = scKind === 'RECEIVED_BG';
+        const isLc = scKind.includes('LC') && scKind !== 'SBLC';
+        const settingsMap = await this.data.getSettingsMap();
+        const defaultBgMarginPct = Number(settingsMap.default_bg_margin_pct ?? 10);
+        const defaultLcMarginPct = Number(settingsMap.default_lc_margin_pct ?? 15);
+        const marginPct = isIssued ? (isBg ? defaultBgMarginPct : defaultLcMarginPct) : 0;
+        const requiredMarginInr = isIssued ? Math.round((scAmtInr * marginPct) / 100) : 0;
+        const commRate = isIssued ? (scId === 'S099' ? 0.014 : 0.012) : 0; // S099: +0.2% above 1.2% tariff
+        const startIso = String(sc.start_date || bundle.as_of || '2027-03-24');
+        const endIso = String(sc.end_date || bundle.as_of || '2027-03-24');
+        const yr = startIso.slice(0, 4);
+        const fdNo = isIssued ? `FD-${bankCode}-${yr}-${scId.replace(/\D/g, '').padStart(4, '0')}` : null;
+        const flagStr = String(sc.attention_flag || '').trim();
+        const openItemStr = String(sc.open_item || '').trim();
+
         const createdInst = await this.data.prisma.instrument.upsert({
           where: { companyCode_dealNo: { companyCode: '1000', dealNo: String(sc.deal_no) } },
           update: {
-            kind: String(sc.kind),
+            kind: scKind,
             direction: String(sc.direction),
             bankId,
             bankRefNo: sc.bank_ref_no ? String(sc.bank_ref_no) : null,
             counterpartyId: cpId,
             amount: Number(sc.amount || 0),
             currency: String(sc.currency || 'INR'),
-            amountInr: Number(sc.amount_inr || 0),
-            startDate: new Date(String(sc.start_date)),
-            endDate: new Date(String(sc.end_date)),
+            amountInr: scAmtInr,
+            startDate: new Date(startIso),
+            endDate: new Date(endIso),
             claimExpiryDate: sc.claim_expiry_date ? new Date(String(sc.claim_expiry_date)) : null,
-            status: String(sc.status),
-            milestone: sc.attention_flag ? String(sc.attention_flag) : null,
+            status: scStatus,
+            milestone: flagStr || null,
+            marginPct: marginPct || null,
+            requiredMarginInr,
+            marginFdNo: fdNo,
+            commissionRate: commRate || null,
+            bgType: isBg || isReceivedBg ? 'PERFORMANCE' : null,
+            releaseDate: scStatus === 'CLOSED' || scStatus === 'RELEASED' ? new Date(endIso) : null,
+            cancellationDate: scStatus === 'CLOSED' || scStatus === 'RELEASED' ? new Date(endIso) : null,
             source: 'SCENARIO_YAML',
             sourceMode: 'MOCK',
           },
           create: {
             companyCode: '1000',
             dealNo: String(sc.deal_no),
-            kind: String(sc.kind),
+            kind: scKind,
             direction: String(sc.direction),
             bankId,
             bankRefNo: sc.bank_ref_no ? String(sc.bank_ref_no) : null,
             counterpartyId: cpId,
             amount: Number(sc.amount || 0),
             currency: String(sc.currency || 'INR'),
-            amountInr: Number(sc.amount_inr || 0),
-            startDate: new Date(String(sc.start_date)),
-            endDate: new Date(String(sc.end_date)),
+            amountInr: scAmtInr,
+            startDate: new Date(startIso),
+            endDate: new Date(endIso),
             claimExpiryDate: sc.claim_expiry_date ? new Date(String(sc.claim_expiry_date)) : null,
-            status: String(sc.status),
-            milestone: sc.attention_flag ? String(sc.attention_flag) : null,
+            status: scStatus,
+            milestone: flagStr || null,
+            marginPct: marginPct || null,
+            requiredMarginInr,
+            marginFdNo: fdNo,
+            commissionRate: commRate || null,
+            bgType: isBg || isReceivedBg ? 'PERFORMANCE' : null,
+            releaseDate: scStatus === 'CLOSED' || scStatus === 'RELEASED' ? new Date(endIso) : null,
+            cancellationDate: scStatus === 'CLOSED' || scStatus === 'RELEASED' ? new Date(endIso) : null,
             source: 'SCENARIO_YAML',
             sourceMode: 'MOCK',
           },
         });
 
-        // PW-2: Register sample document pack metadata rows (correct & wrong) from scenario YAML
+        // --- Deploy 1 §A: Flows + FI Postings + Bank Statement Lines ---
+        const asOfMs = new Date(String(bundle.as_of || '2027-03-24')).getTime();
+        const startMs = new Date(startIso).getTime();
+        const stopMs = (scStatus === 'CLOSED' || scStatus === 'RELEASED')
+          ? Math.min(asOfMs, new Date(endIso).getTime())
+          : asOfMs;
+        if (isIssued && requiredMarginInr > 0) {
+          const mFlow = await this.data.prisma.flow.create({
+            data: {
+              instrumentId: createdInst.id,
+              sapFlowId: `${scId}-MARGIN-01`,
+              flowType: 'MARGIN_FD',
+              category: 'MARGIN',
+              amount: requiredMarginInr,
+              currency: 'INR',
+              amountInr: requiredMarginInr,
+              dueDate: new Date(startIso),
+              posted: true,
+              source: 'MOCK',
+            },
+          });
+          // S098 deliberately has NO FI noted item
+          if (scId !== 'S098') {
+            await this.data.prisma.fiPosting.create({
+              data: {
+                instrumentId: createdInst.id,
+                flowId: mFlow.id,
+                fiDocNo: `19${scId.replace(/\D/g, '').padStart(8, '0')}`,
+                fiscalYear: Number(yr),
+                lineNo: 1,
+                glAccount: '110200',
+                amount: requiredMarginInr,
+                currency: 'INR',
+                postingDate: new Date(startIso),
+                referenceKey: fdNo || scId,
+                source: 'MOCK',
+              },
+            });
+          }
+        }
+
+        // Quarterly commission + 18% GST from start date to stop date (S077 adds 1 charge AFTER cancellation!)
+        if (isIssued && scAmtInr > 0) {
+          const qAmt = Math.round((scAmtInr * commRate) / 4);
+          let cursorMs = startMs;
+          let qIdx = 1;
+          while (cursorMs <= stopMs && qIdx <= 8) {
+            const qDate = new Date(cursorMs);
+            const cFlow = await this.data.prisma.flow.create({
+              data: {
+                instrumentId: createdInst.id,
+                sapFlowId: `${scId}-COMM-Q${qIdx}`,
+                flowType: isBg ? 'BG_COMMISSION' : 'LC_COMMISSION',
+                category: 'COMMISSION',
+                amount: qAmt,
+                currency: 'INR',
+                amountInr: qAmt,
+                dueDate: qDate,
+                posted: true,
+                source: 'MOCK',
+              },
+            });
+            if (scId !== 'S098') {
+              await this.data.prisma.fiPosting.create({
+                data: {
+                  instrumentId: createdInst.id,
+                  flowId: cFlow.id,
+                  fiDocNo: `18${scId.replace(/\D/g, '').padStart(6, '0')}${qIdx}`,
+                  fiscalYear: qDate.getUTCFullYear(),
+                  lineNo: 1,
+                  glAccount: '520410',
+                  amount: Math.round(qAmt * 1.18), // incl. 18% GST
+                  currency: 'INR',
+                  taxCode: 'G1',
+                  postingDate: qDate,
+                  referenceKey: `${sc.bank_ref_no || scId}-Q${qIdx}`,
+                  source: 'MOCK',
+                },
+              });
+            }
+            cursorMs += 90 * 86400000;
+            qIdx += 1;
+          }
+          // Planted break S077: commission charged AFTER cancellation
+          if (scId === 'S077') {
+            await this.data.prisma.flow.create({
+              data: {
+                instrumentId: createdInst.id,
+                sapFlowId: 'S077-COMM-POST-CANCEL',
+                flowType: 'BG_COMMISSION',
+                category: 'COMMISSION',
+                amount: qAmt,
+                currency: 'INR',
+                amountInr: qAmt,
+                dueDate: new Date(String(bundle.as_of || '2027-03-24')),
+                posted: true,
+                source: 'MOCK',
+              },
+            });
+          }
+        }
+
+        // Payment flows for Utilised / paid LCs (S024-S030, S091, partial drawings S019, S035)
+        if (isLc && (scStatus === 'UTILISED' || scId === 'S019' || scId === 'S035' || scId === 'S091')) {
+          const payAmt = scId === 'S019' || scId === 'S035' ? Math.round(scAmtInr * 0.5) : scAmtInr;
+          const pFlow = await this.data.prisma.flow.create({
+            data: {
+              instrumentId: createdInst.id,
+              sapFlowId: `${scId}-PAY-01`,
+              flowType: 'LC_PAYMENT',
+              category: 'SETTLEMENT',
+              amount: payAmt,
+              currency: 'INR',
+              amountInr: payAmt,
+              dueDate: new Date(endIso),
+              posted: true,
+              source: 'MOCK',
+            },
+          });
+          if (scId !== 'S098') {
+            await this.data.prisma.fiPosting.create({
+              data: {
+                instrumentId: createdInst.id,
+                flowId: pFlow.id,
+                fiDocNo: `17${scId.replace(/\D/g, '').padStart(8, '0')}`,
+                fiscalYear: Number(endIso.slice(0, 4)),
+                lineNo: 1,
+                glAccount: '210100',
+                amount: payAmt,
+                currency: 'INR',
+                postingDate: new Date(endIso),
+                referenceKey: sc.bank_ref_no || scId,
+                source: 'MOCK',
+              },
+            });
+          }
+        }
+
+        // Margin release flow for Closed & Released (S078 deliberately has NONE!)
+        if (isIssued && requiredMarginInr > 0 && (scStatus === 'CLOSED' || scStatus === 'RELEASED') && scId !== 'S078') {
+          await this.data.prisma.flow.create({
+            data: {
+              instrumentId: createdInst.id,
+              sapFlowId: `${scId}-MARGIN-REL`,
+              flowType: 'MARGIN_RELEASE',
+              category: 'MARGIN',
+              amount: -requiredMarginInr,
+              currency: 'INR',
+              amountInr: -requiredMarginInr,
+              dueDate: new Date(endIso),
+              posted: true,
+              source: 'MOCK',
+            },
+          });
+        }
+
+        // MoneyReleased for CLOSED scenarios so Overview "Freed this month" ties out
+        if (scStatus === 'CLOSED' && isIssued) {
+          await this.data.prisma.moneyReleased.upsert({
+            where: { instrumentId: createdInst.id },
+            update: {
+              closedOn: new Date(endIso),
+              limitFreedInr: scAmtInr,
+              marginReleasedInr: scId === 'S078' ? 0 : requiredMarginInr,
+              yearlyCommissionAvoided: Math.round(scAmtInr * commRate),
+            },
+            create: {
+              instrumentId: createdInst.id,
+              closedOn: new Date(endIso),
+              limitFreedInr: scAmtInr,
+              marginReleasedInr: scId === 'S078' ? 0 : requiredMarginInr,
+              yearlyCommissionAvoided: Math.round(scAmtInr * commRate),
+            },
+          });
+        }
+
+        // Planted recon breaks (S077, S078, S097, S098, S099)
+        const breakMap: Record<string, { checkId: string; type: string; sapVal: string; bankVal: string; diff: number }> = {
+          S077: { checkId: 'R4', type: 'POST_CANCEL_COMMISSION', sapVal: '₹0 (cancelled)', bankVal: `₹${Math.round((scAmtInr * commRate) / 4)} debited`, diff: -Math.round((scAmtInr * commRate) / 4) },
+          S078: { checkId: 'R5', type: 'MARGIN_NOT_REFUNDED', sapVal: `₹${requiredMarginInr} due`, bankVal: '₹0 credited', diff: requiredMarginInr },
+          S097: { checkId: 'R2', type: 'FI_WITHOUT_TRM', sapVal: 'No TRM deal', bankVal: `FI noted item ₹${scAmtInr}`, diff: scAmtInr },
+          S098: { checkId: 'R3', type: 'TRM_WITHOUT_FI', sapVal: `TRM ₹${scAmtInr}`, bankVal: 'No FI noted item', diff: scAmtInr },
+          S099: { checkId: 'R6', type: 'TARIFF_MISMATCH', sapVal: '1.20% tariff', bankVal: '1.40% debited', diff: -Math.round(scAmtInr * 0.002) },
+        };
+        if (breakMap[scId]) {
+          const bm = breakMap[scId];
+          await this.data.prisma.reconBreak.create({
+            data: {
+              checkId: bm.checkId,
+              breakType: bm.type,
+              instrumentId: createdInst.id,
+              bankId,
+              sapValue: bm.sapVal,
+              bankValue: bm.bankVal,
+              diffInr: bm.diff,
+              status: 'OPEN',
+              openedAt: new Date(String(bundle.as_of || '2027-03-24')),
+            },
+          });
+        }
+
+        // Links: S093, S094, S095 -> PO 4500012340; S096 -> SO 1002000
+        if (['S093', 'S094', 'S095'].includes(scId)) {
+          await this.data.prisma.link.create({
+            data: { instrumentId: createdInst.id, linkType: 'PO', refNo: '4500012340', refValueInr: 120000000, refParty: cpName },
+          });
+        } else if (scId === 'S096') {
+          await this.data.prisma.link.create({
+            data: { instrumentId: createdInst.id, linkType: 'SO', refNo: '1002000', refValueInr: 80000000, refParty: cpName },
+          });
+        }
+
+        // --- Deploy 1 §D: Required-document slots per kind ---
+        const reqSlots = isReceivedBg
+          ? [
+              { docType: 'BG_SCAN', label: 'Received BG scan', state: 'REQUIRED' },
+              { docType: 'PO', label: 'Purchase Order', state: 'REQUIRED' },
+              { docType: 'BANK_CONFIRMATION', label: 'Issuing bank confirmation (SFMS)', state: scId === 'S082' ? 'VERIFIED' : 'REQUIRED' },
+              { docType: 'RETURN_ACK', label: 'Return acknowledgement', state: scStatus === 'CLOSED' ? 'VERIFIED' : 'DUE' },
+            ]
+          : isLc
+            ? [
+                { docType: 'MT700', label: 'MT700 LC Opening Advice', state: scStatus === 'REQUESTED' ? 'DUE' : 'VERIFIED' },
+                { docType: 'INVOICE', label: 'Commercial Invoice', state: scStatus === 'UTILISED' ? 'VERIFIED' : 'REQUIRED' },
+                { docType: 'BILL_OF_LADING', label: 'Bill of Lading', state: scStatus === 'UTILISED' ? 'VERIFIED' : 'REQUIRED' },
+                { docType: 'PAYMENT_ADVICE', label: 'Payment advice', state: scStatus === 'UTILISED' || scStatus === 'CLOSED' ? 'VERIFIED' : 'DUE' },
+                { docType: 'BOE', label: isLc && scKind === 'EXPORT_LC' ? 'Shipping bill (EDPMS)' : 'Bill of Entry (IDPMS)', state: scStatus === 'CLOSED' ? 'VERIFIED' : 'REQUIRED' },
+                { docType: 'FD_RELEASE_ADVICE', label: 'Margin release advice', state: scStatus === 'CLOSED' ? 'VERIFIED' : 'DUE' },
+              ]
+            : [
+                { docType: 'BG_COPY', label: `Signed BG copy (${sc.bank_ref_no || scId})`, state: scStatus === 'REQUESTED' ? 'DUE' : 'VERIFIED' },
+                { docType: 'COMPLETION_CERT', label: 'Completion / work-done certificate', state: 'REQUIRED' },
+                { docType: 'RELEASE_LETTER', label: 'Beneficiary release / discharge letter', state: scStatus === 'CLOSED' || scStatus === 'RELEASED' ? 'VERIFIED' : 'REQUIRED' },
+                { docType: 'CANCELLATION_ADVICE', label: `${bankCode} bank cancellation advice`, state: scStatus === 'CLOSED' || scStatus === 'RELEASED' ? 'VERIFIED' : 'REQUIRED' },
+                { docType: 'FD_RELEASE_ADVICE', label: `Margin FD release advice (${fdNo || 'FD'})`, state: scStatus === 'CLOSED' && scId !== 'S078' ? 'VERIFIED' : 'DUE' },
+              ];
+        for (const s of reqSlots) {
+          await this.data.prisma.$executeRawUnsafe(
+            `INSERT INTO required_document (instrument_id, doc_type, label, copies, state, updated_at)
+             VALUES ($1, $2, $3, 1, $4, NOW())
+             ON CONFLICT (instrument_id, doc_type) DO NOTHING`,
+            createdInst.id,
+            s.docType,
+            s.label,
+            s.state,
+          );
+        }
+
+        // --- Deploy 1 §D: Named closure checks per kind ---
+        const checks = isReceivedBg
+          ? [
+              { code: 'RBG_1', label: 'BG terms match Purchase Order', auto: false, done: scId === 'S082' || scStatus === 'CLOSED' },
+              { code: 'RBG_2', label: 'Issuing bank verified (SFMS / letter)', auto: false, done: scId === 'S082' || scStatus === 'CLOSED' },
+              { code: 'RBG_3', label: 'Advance released only after verification', auto: true, done: scId === 'S082' || scStatus === 'CLOSED' },
+              { code: 'RBG_4', label: 'Original BG returned & acknowledged', auto: false, done: scStatus === 'CLOSED' },
+            ]
+          : isLc
+            ? [
+                { code: 'LC_1', label: 'Shipping documents matched (46A)', auto: false, done: scStatus === 'UTILISED' || scStatus === 'CLOSED' },
+                { code: 'LC_2', label: 'Discrepancy decided (waived/rejected)', auto: false, done: scStatus === 'CLOSED' },
+                { code: 'LC_3', label: 'Payment made & advice matched', auto: true, done: scStatus === 'UTILISED' || scStatus === 'CLOSED' },
+                { code: 'LC_4', label: scKind === 'EXPORT_LC' ? 'Shipping bill / e-BRC recorded (EDPMS)' : 'Bill of Entry recorded (IDPMS)', auto: false, done: scStatus === 'CLOSED' },
+                { code: 'LC_5', label: 'Unused LC balance cancelled', auto: true, done: scStatus === 'CLOSED' },
+                { code: 'LC_6', label: 'Margin FD credited on bank statement', auto: true, done: scStatus === 'CLOSED' },
+                { code: 'LC_7', label: 'Bank charges & commission settled', auto: true, done: scStatus === 'CLOSED' },
+              ]
+            : [
+                { code: 'BG_1', label: 'Beneficiary release letter received & matched', auto: false, done: scStatus === 'CLOSED' || scStatus === 'RELEASED' },
+                { code: 'BG_2', label: `${bankCode} bank cancellation advice received & matched`, auto: false, done: scStatus === 'CLOSED' || scStatus === 'RELEASED' },
+                { code: 'BG_3', label: 'Bank cancellation confirmed (second user)', auto: false, done: scStatus === 'CLOSED' },
+                { code: 'BG_4', label: 'Claim expiry passed or bank cancelled earlier', auto: true, done: scStatus === 'CLOSED' || scStatus === 'RELEASED' },
+                { code: 'BG_5', label: `Margin FD ${fdNo || ''} released & credited`, auto: true, done: scStatus === 'CLOSED' && scId !== 'S078' },
+              ];
+        for (const c of checks) {
+          await this.data.prisma.closureCheck.create({
+            data: { instrumentId: createdInst.id, itemCode: c.code, itemLabel: c.label, done: c.done, auto: c.auto },
+          });
+        }
+
+        // --- Deploy 1 §A: Clean blocker per open_item (S082 verified gets NO DB-02 blocker!) ---
+        if (openItemStr && openItemStr.toLowerCase() !== 'none' && scStatus !== 'CLOSED' && scId !== 'S082') {
+          await this.data.prisma.blocker.create({
+            data: {
+              id: `BLK-${scId}`,
+              dealNo: String(sc.deal_no),
+              step: scStatus,
+              ruleId: String(sc.rules || (isLc ? 'R06' : 'R09')).split(',')[0].trim() || 'R09',
+              why: flagStr ? `${flagStr} — ${openItemStr}` : openItemStr,
+              whoseMove: flagStr.toLowerCase().includes('bank') ? 'BANK' : 'TREASURY',
+              reasonCode: scId,
+              daysWaiting: scId === 'S079' ? 12 : 0,
+              normalDays: 5,
+              severity: breakMap[scId] || flagStr.toLowerCase().includes('overdue') || flagStr.toLowerCase().includes('over tolerance') ? 'HIGH' : 'MEDIUM',
+              fixTypes: [],
+              status: 'OPEN',
+            },
+          });
+        }
+
+        // --- Deploy 1 §A: Readable pack docs (comma-split, NEVER char-by-char!) ---
         const splitLabels = (val: unknown): string[] => {
           if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
           if (typeof val === 'string') return val.split(',').map((x) => x.trim()).filter(Boolean);
           return [];
         };
+        const mapDocLabelToType = (lbl: string): string => {
+          const u = lbl.toUpperCase();
+          if (u.includes('MT700')) return 'MT700';
+          if (u.includes('INVOICE')) return 'INVOICE';
+          if (u.includes('B/L') || u.includes('LADING')) return 'BILL_OF_LADING';
+          if (u.includes('PACKING')) return 'PACKING_LIST';
+          if (u.includes('COO') || u.includes('ORIGIN')) return 'COO';
+          if (u.includes('INSURANCE')) return 'INSURANCE';
+          if (u.includes('BOE') || u.includes('ENTRY')) return 'BOE';
+          if (u.includes('PAYMENT')) return 'PAYMENT_ADVICE';
+          if (u.includes('CANCEL')) return 'CANCELLATION_ADVICE';
+          if (u.includes('RELEASE')) return 'RELEASE_LETTER';
+          if (u.includes('COMPLETION')) return 'COMPLETION_CERT';
+          if (u.includes('SHIPPING BILL')) return 'SHIPPING_BILL';
+          if (u.includes('PO')) return 'PO';
+          if (u.includes('BG SCAN')) return 'BG_SCAN';
+          if (u.includes('BG COPY')) return 'BG_COPY';
+          return 'OTHER';
+        };
         const packDocs: Array<{ label: string; state: string; docType: string }> = [];
         for (const d of splitLabels(sc.docs_correct)) {
-          packDocs.push({ label: d, state: 'VERIFIED', docType: 'OTHER' });
+          packDocs.push({ label: d, state: 'MATCHED', docType: mapDocLabelToType(d) });
         }
         for (const d of splitLabels(sc.docs_wrong)) {
-          packDocs.push({ label: d, state: 'NEEDS_REVIEW', docType: 'VERIFICATION_FAILED' });
+          packDocs.push({ label: d, state: 'NEEDS_REVIEW', docType: mapDocLabelToType(d) });
         }
         for (const pd of packDocs) {
           const sha = crypto.createHash('sha256').update(`${createdInst.dealNo}:${pd.label}:${pd.state}`).digest('hex');
-          await this.data.prisma.document.create({
+          const docRow = await this.data.prisma.document.create({
             data: {
               instrumentId: createdInst.id,
               docType: pd.docType,
-              docDate: new Date(String(bundle.as_of || '2027-03-24')),
+              docDate: new Date(startIso),
               fileName: `${createdInst.dealNo}_${pd.label.replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf`,
               filePath: `scenario_pack/${createdInst.dealNo}/${pd.label}`,
               sha256: sha,
               mimeType: 'application/pdf',
               sizeBytes: BigInt(1024),
-              note: pd.state === 'VERIFIED' ? `Scenario pack (correct): ${pd.label}` : `Scenario pack (wrong/flagged): ${pd.label}`,
+              note: pd.state === 'MATCHED' ? `Scenario pack (correct): ${pd.label}` : `Scenario pack (flagged): ${pd.label}`,
               state: pd.state,
               fieldsJson: { scenario_pack: true, expected_state: pd.state, label: pd.label },
             },
           });
+          await this.data.prisma.$executeRawUnsafe(
+            `UPDATE required_document SET document_id = $1, state = $2, updated_at = NOW()
+             WHERE instrument_id = $3 AND UPPER(doc_type) = UPPER($4)`,
+            docRow.id,
+            pd.state === 'MATCHED' ? 'VERIFIED' : 'RECEIVED',
+            createdInst.id,
+            pd.docType,
+          );
           docsCreated += 1;
+        }
+
+        // --- Deploy 1 §A: Readable history events with own dates & proper actors ---
+        const existingHist = await this.data.prisma.eventLog.count({ where: { instrumentId: createdInst.id } });
+        if (existingHist === 0) {
+          const sysUser = { id: 'system', email: 'System', name: 'System', role: 'SYSTEM', profit_centers: [] };
+          const aprUser = { id: 'approver-1', email: 'Vikram Mehta (Approver)', name: 'Vikram Mehta (Approver)', role: 'APPROVER', profit_centers: [] };
+          await this.data.logEvent(sysUser as any, `${isLc ? 'LC' : 'BG'}_ISSUED`, 'instrument', createdInst.id.toString(), null, {
+            summary: `${bankCode} ${scKind.replace(/_/g, ' ')} ${sc.bank_ref_no || scId} (₹${(scAmtInr / 1e7).toFixed(2)} cr) — ${cpName}`,
+            date: startIso,
+          }, createdInst.id);
+          if (scStatus !== 'REQUESTED') {
+            await this.data.logEvent(aprUser as any, 'APPROVAL_GRANTED', 'instrument', createdInst.id.toString(), null, {
+              summary: 'Gate 1 Creation approved by Vikram Mehta (Approver)',
+              date: startIso,
+            }, createdInst.id);
+          }
         }
       }
       await this.data.logEvent(user, 'DEMO_RESET', 'dataset', 'curated_100', null, {

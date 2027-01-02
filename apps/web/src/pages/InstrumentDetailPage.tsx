@@ -264,14 +264,12 @@ export const InstrumentDetailPage: React.FC<{
     } else {
       tone = 'green';
       s1 = `This ${amtShort} ${isBg ? (BG_TYPE_WORDS[inst.bg_type] || '').toLowerCase() + ' guarantee' : 'letter of credit'} is active at ${bankName} until ${formatDate(inst.end_date)}${dEnd > 0 ? ` (${dEnd} days left)` : ''}.`;
-      s2 = `${isBg ? `${marginShort} margin is held in FD${inst.claim_expiry_date ? ` and claims are allowed until ${formatDate(inst.claim_expiry_date)}` : ''}. ` : ''}Nothing is overdue today.`;
-      nextAct = dEnd > 30 ? `Review 30 days before expiry` : 'Monitor validity';
+      s2 = `${isBg ? `${marginShort} margin is held in FD${inst.claim_expiry_date ? ` and claims are allowed until ${formatDate(inst.claim_expiry_date)}` : ''}.` : ''}`;
+      nextAct = inst.card?.headline || (dEnd > 30 ? 'Review 30 days before expiry' : 'Review expiry decision');
       nextOwner = 'MAKER';
       nextDue = formatDate(inst.end_date);
-      if (isBg && !isReceivedBg) {
-        cta = { label: 'Draft extension letter', onClick: () => openLetter('EXTENSION') };
-      }
-      waitNote = 'Nothing overdue — active and within validity.';
+      cta = null;
+      waitNote = inst.card?.why || '';
     }
 
     // 6 Plain Stages — PROOF ONLY (Phase 0: zero guessed ticks! MISMATCH/REJECTED never count as verified proof)
@@ -300,7 +298,7 @@ export const InstrumentDetailPage: React.FC<{
         { n: 2, t: 'Issued', d: hasBankRef ? `${formatDate(inst.start_date)} · ref on file` : 'No proof yet', cls: hasBankRef ? 'done' : 'pending' },
         { n: 3, t: 'In force', d: pastValid ? `till ${formatDate(inst.end_date)}` : hasBankRef ? `until ${formatDate(inst.end_date)}` : 'No proof yet', cls: pastValid ? 'done' : hasBankRef ? (tone === 'amber' ? 'now amber' : 'now') : 'pending' },
         { n: 4, t: 'Claim period', d: pastClaim ? 'ended' : inst.claim_expiry_date ? `until ${formatDate(inst.claim_expiry_date)}` : 'Missing claim date', cls: pastClaim ? 'done' : pastValid ? 'now amber' : 'pending' },
-        { n: 5, t: 'Pay out', d: invoked ? 'claim raised' : 'not needed', cls: invoked ? 'now red' : 'na' },
+        { n: 5, t: invoked ? 'Claim / Pay out' : 'Decision', d: invoked ? 'claim raised' : (inst.card?.situation === 'BG_EXPIRING' ? 'extend or release' : 'in force'), cls: invoked ? 'now red' : (inst.card?.situation === 'BG_EXPIRING' ? 'now' : 'wait') },
         { n: 6, t: 'Close', d: closed ? formatDate(inst.cancellation_date) : inst.status === 'OVERDUE_FOR_CLOSURE' ? `overdue ${Math.abs(dClaim || 0)}d` : released ? 'awaiting bank' : 'after claim end', cls: closed ? 'done' : (inst.status === 'OVERDUE_FOR_CLOSURE' || released) ? (inst.status === 'OVERDUE_FOR_CLOSURE' ? 'now red' : 'now amber') : 'pending' },
       ];
     } else {

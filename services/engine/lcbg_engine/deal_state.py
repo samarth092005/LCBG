@@ -189,3 +189,147 @@ def build_deal_state(
             else None,
         },
     }
+
+
+def _load_playbooks() -> Dict[str, Any]:
+    """Load canonical playbooks from config/playbooks.yaml (cached per process)."""
+    import pathlib
+    import yaml
+
+    cache = getattr(_load_playbooks, "_cache", None)
+    if cache is not None:
+        return cache
+    candidates = [
+        pathlib.Path(__file__).resolve().parents[3] / "config" / "playbooks.yaml",
+        pathlib.Path.cwd() / "config" / "playbooks.yaml",
+    ]
+    for p in candidates:
+        if p.exists():
+            data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
+            pbs = data.get("playbooks") or {}
+            _load_playbooks._cache = pbs  # type: ignore[attr-defined]
+            return pbs
+    _load_playbooks._cache = {}  # type: ignore[attr-defined]
+    return {}
+
+
+def situation(deal: Dict[str, Any], as_of: Optional[date] = None) -> Dict[str, Any]:
+    """Deploy 1 §C: Select canonical playbook card from kind + status + attention_flag + facts.
+
+    Returns {situation, headline, why, options, documents_for_step, next_status}.
+    Falls back to NO_PLAYBOOK (never guesses BG wording on an LC or received BG).
+    """
+    pbs = _load_playbooks()
+    kind = str(deal.get("kind") or "ISSUED_BG").upper()
+    status = str(deal.get("status") or "").upper()
+    flag = str(deal.get("attention_flag") or "").lower()
+    open_item = str(deal.get("open_item") or "").lower()
+    combined = f"{flag} {open_item}"
+    is_received_bg = kind == "RECEIVED_BG"
+    is_lc = "LC" in kind and kind != "SBLC"
+    is_export_lc = kind == "EXPORT_LC"
+
+    key = "NO_PLAYBOOK"
+    if status == "CLOSED":
+        key = "CLOSED"
+    elif any(k in combined for k in ("fi noted item without trm", "trm deal without fi", "charge differs from tariff", "tariff")):
+        key = "RECON_BREAK"
+    elif any(k in combined for k in ("duplicate", "name mismatch", "missing date", "no approval", "data issue")):
+        key = "DATA_ISSUE"
+    elif is_received_bg:
+        if any(k in combined for k in ("reply", "verified", "confirm")):
+            key = "RBG_VERIFIED_REPLY"
+        elif any(k in combined for k in ("expir", "extend")):
+            key = "RBG_EXPIRING"
+        elif status in ("RELEASED", "EXPIRED") or "return" in combined:
+            key = "RBG_DONE"
+        else:
+            key = "RBG_RECEIVED"
+    elif is_lc:
+        if status == "REQUESTED":
+            key = "LC_NEW_REQUEST"
+        elif status == "APPROVED_CREATE_IN_SAP":
+            key = "LC_APPROVED_NOT_IN_SAP"
+        elif status in ("ISSUED_AWAITING_ADVICE", "IMPORTED_CHECKING") or "mt700 missing" in combined:
+            key = "LC_ISSUED_MT700_MISSING"
+        elif is_export_lc and ("edpms" in combined or "realisation" in combined):
+            key = "LC_EXPORT_EDPMS_OVERDUE"
+        elif any(k in combined for k in ("discrepanc", "over tolerance", "waiver")):
+            key = "LC_DISCREPANCY"
+        elif any(k in combined for k in ("bill of entry", "boe", "idpms")):
+            key = "LC_PAID_BOE_PENDING"
+        elif any(k in combined for k in ("payment due", "accepted")):
+            key = "LC_PAYMENT_DUE"
+        elif any(k in combined for k in ("unused balance", "nothing shipped", "expir")):
+            key = "LC_EXPIRING_UNUSED"
+        elif "shipment" in combined:
+            key = "LC_SHIPMENT_NEAR"
+        elif "documents arrived" in combined or "46a" in combined:
+            key = "LC_DOCS_ARRIVED"
+        elif "ready to close" in combined or status == "RELEASED":
+            key = "LC_READY_TO_CLOSE"
+        else:
+            key = "LC_ACTIVE_NORMAL"
+    else:
+        # Issued BG / SBLC
+        if status == "REQUESTED":
+            key = "BG_NEW_REQUEST"
+        elif status == "INVOKED" or any(k in combined for k in ("demand", "invok", "extend-or-pay")):
+            key = "BG_DEMAND_INVOKED"
+        elif "original lost" in combined or "lost original" in combined:
+            key = "BG_ORIGINAL_LOST"
+        elif any(k in combined for k in ("past claim", "treat as cancelled")) or (status == "EXPIRED" and "claim" in combined):
+            key = "BG_PAST_CLAIM_OPEN"
+        elif any(k in combined for k in ("margin fd not refunded", "cancellation", "bank silent", "release")) or status == "RELEASED":
+            key = "BG_RELEASE_IN_PROGRESS"
+        elif any(k in combined for k in ("claim period", "in claim")):
+            key = "BG_IN_CLAIM_PERIOD"
+        elif any(k in combined for k in ("expir", "extend or release")):
+            key = "BG_EXPIRING"
+        else:
+            key = "BG_ACTIVE_NORMAL"
+
+    pb = pbs.get(key) or pbs.get("NO_PLAYBOOK") or {}
+    amt_inr = float(deal.get("amount_inr") or deal.get("amount") or 0)
+    margin_inr = float(deal.get("required_margin_inr") or 0)
+    raw_rate = float(deal.get("commission_rate") or 0)
+    rate_frac = raw_rate if 0 < raw_rate < 1 else raw_rate / 100.0
+    extend_cost_6m = round(amt_inr * rate_frac * 0.5, 2) if rate_frac > 0 else 0
+
+    end_str = deal.get("end_date")
+    days_left = None
+    if end_str and as_of:
+        try:
+            days_left = (date.fromisoformat(str(end_str)[:10]) - as_of).days
+        except ValueError:
+            days_left = None
+
+    headline = str(pb.get("headline") or "Review case")
+    if key == "BG_EXPIRING" and days_left is not None and days_left >= 0:
+        headline = f"Expires in {days_left} days — decide Extend or Release"
+
+    why = str(pb.get("why") or "")
+    if key == "BG_EXPIRING" and amt_inr > 0:
+        why = f"If not released before {end_str or 'expiry'}, ₹{amt_inr/1e7:.2f} cr limit and ₹{margin_inr/1e5:.2f} L margin FD remain locked."
+    elif amt_inr > 0 and why:
+        why = f"{why} Exposure: ₹{amt_inr/1e7:.2f} cr."
+
+    options = []
+    for opt in pb.get("options") or []:
+        o = dict(opt)
+        if o.get("code") in ("EXTEND_6M", "EXTEND_DEMAND") and extend_cost_6m > 0:
+            o["estimated_cost_inr"] = extend_cost_6m
+            o["commission_rate_pct"] = round(rate_frac * 100, 2)
+        if o.get("code") == "RELEASE":
+            o["frees_limit_inr"] = amt_inr
+            o["frees_margin_inr"] = margin_inr
+        options.append(o)
+
+    return {
+        "situation": key,
+        "headline": headline,
+        "why": why,
+        "options": options,
+        "documents_for_step": list(pb.get("documents_for_step") or []),
+        "next_status": pb.get("next_status") or status,
+    }

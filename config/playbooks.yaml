@@ -1,0 +1,306 @@
+# Canonical TradeDesk playbooks (Deploy 1 §C)
+# Single source of truth for case card headline, options, documents for step, and next status.
+# Each situation uses instrument-appropriate wording (never BG wording on LC or received BG).
+
+playbooks:
+  # --- IMPORT / INLAND / EXPORT LC ---
+  LC_NEW_REQUEST:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC]
+    headline: "New LC request — submit for Gate 1"
+    why: "Complete PO and pro forma invoice details before submitting for approval."
+    next_status: IN_APPROVAL
+    options:
+      - { code: FILL_FROM_PO, label: "Fill from PO & submit", action: submit_gate1, what_happens: "Pre-fills terms from PO and opens Gate 1.", then: "Awaiting approval", needs_approval: true }
+    documents_for_step:
+      - { doc_type: PO, label: "Purchase Order / Contract", checks_shown: "Amount, currency, legal counterparty" }
+      - { doc_type: PRO_FORMA, label: "Pro forma invoice", checks_shown: "Matches PO terms & Incoterm" }
+
+  LC_APPROVED_NOT_IN_SAP:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC]
+    headline: "Approved — create LC in SAP TRM"
+    why: "Gate 1 is approved. Create the deal in SAP TRM (311) to link bank tracking."
+    next_status: ISSUED_AWAITING_ADVICE
+    options:
+      - { code: MARK_CREATED_TRM, label: "I have created it in TRM", action: link_trm, what_happens: "Shows TRM entry steps and moves to awaiting MT700.", then: "Upload MT700", needs_approval: false }
+    documents_for_step: []
+
+  LC_ISSUED_MT700_MISSING:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC]
+    headline: "Issued — MT700 missing or differs from TRM"
+    why: "Bank advice MT700 must match TRM terms before shipment monitoring begins."
+    next_status: ACTIVE
+    options:
+      - { code: UPLOAD_MT700, label: "Upload MT700", action: upload_doc, what_happens: "Extracts MT700 fields 31D/39A/42C/44C/48.", then: "Active", needs_approval: false }
+      - { code: FIX_TRM, label: "Fix TRM", action: flag_trm, what_happens: "Logs TRM correction note.", then: "Re-sync TRM", needs_approval: false }
+      - { code: ASK_MT707, label: "Ask bank for MT707", action: draft_letter, what_happens: "Prepares amendment request draft.", then: "Awaiting MT707", needs_approval: false }
+    documents_for_step:
+      - { doc_type: MT700, label: "MT700 LC Opening Advice", checks_shown: "Ref :20:, amount, expiry, tolerance, 46A" }
+
+  LC_EXPIRING_UNUSED:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC]
+    headline: "Expiring soon — unused balance, nothing shipped"
+    why: "Decide whether the supplier will ship (extend LC) or will not ship (let it lapse / cancel)."
+    next_status: EXTENDED
+    options:
+      - { code: EXTEND_LC, label: "Extend LC (supplier will ship)", action: draft_extension, what_happens: "Opens amendment request for new expiry & shipment date.", then: "MT707 issued", needs_approval: true }
+      - { code: LET_LAPSE, label: "Let it lapse / release unused balance", action: draft_cancel, what_happens: "Requests bank to release unused LC limit & margin.", then: "Released", needs_approval: false }
+    documents_for_step:
+      - { doc_type: MT700, label: "MT700 LC Opening Advice", checks_shown: "Expiry date, tolerance, unutilised balance" }
+
+  LC_SHIPMENT_NEAR:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC]
+    headline: "Shipment date near or passed"
+    why: "Latest shipment date is approaching/passed without full presentation."
+    next_status: ACTIVE
+    options:
+      - { code: CHASE_SUPPLIER, label: "Chase supplier", action: draft_letter, what_happens: "Prepares shipment status follow-up.", then: "Awaiting B/L", needs_approval: false }
+      - { code: EXTEND_SHIPMENT, label: "Extend shipment date", action: amend_gate, what_happens: "Opens MT707 amendment request.", then: "Amended", needs_approval: true }
+    documents_for_step: []
+
+  LC_DOCS_ARRIVED:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC]
+    headline: "Documents arrived — check 46A set"
+    why: "Verify invoice, B/L, packing list, CoO and insurance against MT700 before acceptance."
+    next_status: UTILISED
+    options:
+      - { code: UPLOAD_SET, label: "Upload document set", action: upload_doc, what_happens: "Runs cross-document checks against LC amount & tolerance.", then: "Accepted or Discrepancy", needs_approval: false }
+    documents_for_step:
+      - { doc_type: INVOICE, label: "Commercial Invoice", checks_shown: "Amount vs LC ± tolerance" }
+      - { doc_type: BILL_OF_LADING, label: "Bill of Lading", checks_shown: "Ship date ≤ latest shipment, LC ref" }
+      - { doc_type: PACKING_LIST, label: "Packing List", checks_shown: "Quantities & gross weight" }
+      - { doc_type: COO, label: "Certificate of Origin", checks_shown: "Origin & LC ref" }
+      - { doc_type: INSURANCE, label: "Marine Insurance", checks_shown: "110% CIF value" }
+
+  LC_DISCREPANCY:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC]
+    headline: "Discrepancy — invoice over tolerance / mismatch"
+    why: "Bank flagged a discrepancy under UCP 600. Decide Waive or Reject within the 5-banking-day clock."
+    next_status: UTILISED
+    options:
+      - { code: WAIVE, label: "Waive discrepancy", action: approve_waiver, what_happens: "Opens Gate 3 waiver approval to accept documents.", then: "Accepted for payment", needs_approval: true }
+      - { code: REJECT, label: "Reject presentation", action: reject_docs, what_happens: "Refuses documents and restores available LC balance.", then: "Returned to bank", needs_approval: true }
+    documents_for_step:
+      - { doc_type: INVOICE, label: "Discrepant Commercial Invoice", checks_shown: "Amount vs LC tolerance (R06)" }
+      - { doc_type: MT734, label: "Bank Discrepancy Notice (MT734)", checks_shown: "List of discrepancies & 5-bd deadline" }
+
+  LC_PAYMENT_DUE:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC]
+    headline: "Accepted — payment due"
+    why: "Confirm funds availability and record bank payment debit before maturity."
+    next_status: UTILISED
+    options:
+      - { code: CONFIRM_FUNDS, label: "Confirm funds", action: confirm_funds, what_happens: "Marks funding ready for value date.", then: "Awaiting debit", needs_approval: false }
+      - { code: RECORD_PAYMENT, label: "Record payment", action: record_payment, what_happens: "Reduces LC balance and creates expected bank line.", then: "BoE pending", needs_approval: false }
+    documents_for_step:
+      - { doc_type: ACCEPTANCE_ADVICE, label: "Acceptance advice", checks_shown: "Maturity date & amount" }
+      - { doc_type: PAYMENT_ADVICE, label: "Payment advice", checks_shown: "Value date & paid amount" }
+
+  LC_PAID_BOE_PENDING:
+    kinds: [IMPORT_LC, INLAND_LC]
+    headline: "Paid, Bill of Entry pending (IDPMS)"
+    why: "Import LC payment is completed; upload the Bill of Entry to close the IDPMS entry."
+    next_status: CLOSED
+    options:
+      - { code: UPLOAD_BOE, label: "Upload Bill of Entry", action: upload_doc, what_happens: "Links BoE to payment and clears IDPMS compliance check.", then: "Ready to close", needs_approval: false }
+    documents_for_step:
+      - { doc_type: BOE, label: "Bill of Entry (IDPMS)", checks_shown: "BoE no, date, value & invoice match" }
+      - { doc_type: PAYMENT_ADVICE, label: "Payment advice", checks_shown: "Bank debit & value date" }
+
+  LC_EXPORT_EDPMS_OVERDUE:
+    kinds: [EXPORT_LC]
+    headline: "Export LC — EDPMS realisation overdue"
+    why: "Export proceeds realisation is overdue. Escalate with AD bank and buyer immediately."
+    next_status: CLOSED
+    options:
+      - { code: ESCALATE_EDPMS, label: "Escalate realisation", action: draft_letter, what_happens: "Prepares buyer/AD bank follow-up for export proceeds.", then: "Proceeds realised", needs_approval: false }
+      - { code: UPLOAD_BRC, label: "Record realisation / e-BRC", action: upload_doc, what_happens: "Clears EDPMS open entry.", then: "Ready to close", needs_approval: false }
+    documents_for_step:
+      - { doc_type: SHIPPING_BILL, label: "Shipping bill", checks_shown: "EDPMS date & export value" }
+
+  LC_READY_TO_CLOSE:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC]
+    headline: "Ready to close — release margin & unused balance"
+    why: "All bills settled and compliance documents received. Close to release margin FD."
+    next_status: CLOSED
+    options:
+      - { code: CLOSE_LC, label: "Close LC", action: close_case, what_happens: "Releases margin FD and remaining LC limit.", then: "Closed", needs_approval: true }
+    documents_for_step:
+      - { doc_type: FD_RELEASE_ADVICE, label: "Margin release advice", checks_shown: "FD number & credited amount" }
+
+  LC_ACTIVE_NORMAL:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC]
+    headline: "LC active — monitor shipment & presentation"
+    why: "All terms and opening advice are in order."
+    next_status: UTILISED
+    options:
+      - { code: UPLOAD_DOCS, label: "Upload shipping documents", action: upload_doc, what_happens: "Attaches invoice/B/L set when shipped.", then: "Documents arrived", needs_approval: false }
+    documents_for_step:
+      - { doc_type: MT700, label: "MT700 LC Opening Advice", checks_shown: "Ref :20:, amount, expiry" }
+
+  # --- ISSUED BG / SBLC ---
+  BG_NEW_REQUEST:
+    kinds: [ISSUED_BG, SBLC]
+    headline: "New BG request — submit for Gate 1"
+    why: "Attach tender/contract and draft BG wording before approval."
+    next_status: IN_APPROVAL
+    options:
+      - { code: FILL_TENDER, label: "Fill from tender & submit", action: submit_gate1, what_happens: "Validates bank headroom & DLP then opens Gate 1.", then: "Awaiting approval", needs_approval: true }
+    documents_for_step:
+      - { doc_type: TENDER_CONTRACT, label: "Tender / Contract", checks_shown: "Value, DLP, claim period" }
+
+  BG_EXPIRING:
+    kinds: [ISSUED_BG, SBLC]
+    headline: "BG expiring soon — decide Extend or Release"
+    why: "If not released before expiry, bank limit and margin FD remain locked."
+    next_status: RELEASED
+    options:
+      - { code: RELEASE, label: "Contract finished: Release & Close", action: release_close, what_happens: "Collect release letter & bank cancellation advice to free limit and margin.", then: "Closed", needs_approval: false }
+      - { code: EXTEND_6M, label: "Still needed: Extend 6 months", action: extend_gate, what_happens: "Estimates 6m commission cost and opens amendment request.", then: "Extended", needs_approval: true }
+    documents_for_step:
+      - { doc_type: COMPLETION_CERT, label: "Completion certificate", checks_shown: "Signed confirmation of contract completion" }
+      - { doc_type: RELEASE_LETTER, label: "Beneficiary release letter", checks_shown: "BG ref, discharge wording, signature" }
+      - { doc_type: CANCELLATION_ADVICE, label: "Bank cancellation advice", checks_shown: "BG ref, cancelled date & wording" }
+
+  BG_IN_CLAIM_PERIOD:
+    kinds: [ISSUED_BG, SBLC]
+    headline: "Past validity — in claim period"
+    why: "Validity ended; ask beneficiary for release letter/original BG to cancel early."
+    next_status: RELEASED
+    options:
+      - { code: ASK_RELEASE, label: "Ask beneficiary for release letter", action: draft_letter, what_happens: "Drafts discharge request letter to beneficiary.", then: "Release in progress", needs_approval: false }
+    documents_for_step:
+      - { doc_type: RELEASE_LETTER, label: "Beneficiary release letter", checks_shown: "BG ref, discharge wording" }
+
+  BG_RELEASE_IN_PROGRESS:
+    kinds: [ISSUED_BG, SBLC]
+    headline: "Release in progress — obtain bank cancellation"
+    why: "Beneficiary release received. Ask issuing bank to cancel BG and refund margin FD."
+    next_status: CLOSED
+    options:
+      - { code: UPLOAD_CANCEL, label: "Upload cancellation advice", action: upload_doc, what_happens: "Matches bank cancellation and checks margin refund.", then: "Closed", needs_approval: false }
+      - { code: CHASE_BANK, label: "Chase bank for cancellation / margin", action: draft_letter, what_happens: "Drafts follow-up reminder to bank RM.", then: "Awaiting bank reply", needs_approval: false }
+    documents_for_step:
+      - { doc_type: CANCELLATION_ADVICE, label: "Bank cancellation advice", checks_shown: "BG ref & cancellation date" }
+      - { doc_type: FD_RELEASE_ADVICE, label: "Margin FD release advice", checks_shown: "FD number & credit amount" }
+
+  BG_PAST_CLAIM_OPEN:
+    kinds: [ISSUED_BG, SBLC]
+    headline: "Past claim expiry, still open — send cancellation request"
+    why: "Claim window has expired yet bank limit & commission continue bleeding."
+    next_status: CLOSED
+    options:
+      - { code: SEND_CANCEL_REQ, label: "Send cancellation request to bank", action: draft_letter, what_happens: "Drafts urgent cancellation + commission stop notice.", then: "Awaiting bank cancellation", needs_approval: false }
+    documents_for_step:
+      - { doc_type: CANCELLATION_ADVICE, label: "Bank cancellation advice", checks_shown: "BG ref & effective stop date" }
+
+  BG_ORIGINAL_LOST:
+    kinds: [ISSUED_BG, SBLC]
+    headline: "Original BG lost — close without original (gate)"
+    why: "Requires indemnity bond and CFO/Legal approval gate (Gate 5)."
+    next_status: CLOSED
+    options:
+      - { code: CLOSE_NO_ORIG, label: "Close without original (Gate 5)", action: gate5_close, what_happens: "Creates indemnity bond approval request.", then: "Awaiting approval", needs_approval: true }
+    documents_for_step:
+      - { doc_type: INDEMNITY_BOND, label: "Indemnity bond", checks_shown: "Legal-approved wording" }
+
+  BG_DEMAND_INVOKED:
+    kinds: [ISSUED_BG, SBLC]
+    headline: "Demand / Extend-or-Pay received"
+    why: "5-business-day URDG examination clock active. Compare Extend vs Pay costs."
+    next_status: INVOKED
+    options:
+      - { code: EXTEND_DEMAND, label: "Extend BG", action: extend_gate, what_happens: "Opens Gate 2 extension with renewal cost.", then: "Extended", needs_approval: true }
+      - { code: PAY_DEMAND, label: "Pay claim", action: gate4_pay, what_happens: "Opens Gate 4 invocation response.", then: "Claim paid", needs_approval: true }
+    documents_for_step:
+      - { doc_type: DEMAND_LETTER, label: "Bank demand / invocation letter", checks_shown: "Demand date, amount, clauses" }
+
+  BG_ACTIVE_NORMAL:
+    kinds: [ISSUED_BG, SBLC]
+    headline: "BG active — in force"
+    why: "Guarantee is active within sanctioned bank limit."
+    next_status: ACTIVE
+    options:
+      - { code: VIEW_DOCS, label: "View BG documents", action: view_docs, what_happens: "Shows signed BG copy and terms.", then: "In force", needs_approval: false }
+    documents_for_step:
+      - { doc_type: BG_COPY, label: "Signed BG copy", checks_shown: "BG ref, beneficiary, expiry, claim period" }
+
+  # --- RECEIVED BG ---
+  RBG_RECEIVED:
+    kinds: [RECEIVED_BG]
+    headline: "Received BG — compare with PO & verify with bank"
+    why: "Hold supplier advance payment until issuing bank confirms authenticity (5-bd SLA)."
+    next_status: ACTIVE
+    options:
+      - { code: SEND_VERIFY, label: "Send verification request", action: draft_letter, what_happens: "Requests SFMS/bank confirmation letter from issuing bank.", then: "Awaiting bank confirmation", needs_approval: false }
+      - { code: UPLOAD_CONFIRM, label: "Upload bank confirmation", action: upload_doc, what_happens: "Marks BG verified and unlocks advance payment.", then: "Active", needs_approval: false }
+    documents_for_step:
+      - { doc_type: BG_SCAN, label: "Received BG scan", checks_shown: "BG no, issuing bank, amount vs PO" }
+      - { doc_type: PO, label: "Purchase Order", checks_shown: "Required BG % & validity" }
+
+  RBG_VERIFIED_REPLY:
+    kinds: [RECEIVED_BG]
+    headline: "Verification reply received — confirm or reject"
+    why: "Check issuing bank response before releasing supplier advance."
+    next_status: ACTIVE
+    options:
+      - { code: RELEASE_ADVANCE, label: "Verified: release advance", action: verify_rbg, what_happens: "Clears advance payment hold.", then: "Active", needs_approval: false }
+      - { code: REJECT_RBG, label: "Failed: reject BG", action: reject_rbg, what_happens: "Keeps advance blocked and notifies supplier.", then: "On hold", needs_approval: false }
+    documents_for_step:
+      - { doc_type: BANK_CONFIRMATION, label: "Issuing bank confirmation", checks_shown: "SFMS ref, IFSC, amount & validity" }
+
+  RBG_EXPIRING:
+    kinds: [RECEIVED_BG]
+    headline: "Received BG expiring while PO is open"
+    why: "Ask supplier to extend the guarantee before expiry, or invoke to protect advance."
+    next_status: EXTENDED
+    options:
+      - { code: ASK_SUPPLIER_EXTEND, label: "Ask supplier to extend", action: draft_letter, what_happens: "Drafts extension request to supplier.", then: "Extended", needs_approval: false }
+      - { code: INVOKE_RBG, label: "Invoke guarantee", action: gate4_pay, what_happens: "Opens Gate 4 invocation decision.", then: "Invoked", needs_approval: true }
+    documents_for_step: []
+
+  RBG_DONE:
+    kinds: [RECEIVED_BG]
+    headline: "Contract complete — return original BG to supplier"
+    why: "Obligation fulfilled; return original guarantee and record acknowledgement."
+    next_status: CLOSED
+    options:
+      - { code: RETURN_ORIG, label: "Return original BG", action: close_case, what_happens: "Logs custody handover and closes case.", then: "Closed", needs_approval: false }
+    documents_for_step:
+      - { doc_type: RETURN_ACK, label: "Return acknowledgement", checks_shown: "Signed receipt from supplier" }
+
+  # --- GENERIC / RECON / DATA / CLOSED ---
+  DATA_ISSUE:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC, ISSUED_BG, SBLC, RECEIVED_BG]
+    headline: "Data problem — fix before proceeding"
+    why: "Resolve the missing approval, duplicate, or naming/date discrepancy first."
+    next_status: ACTIVE
+    options:
+      - { code: FIX_DATA, label: "Fix this issue", action: fix_data, what_happens: "Clears blocker and re-runs rules.", then: "Active", needs_approval: false }
+    documents_for_step: []
+
+  RECON_BREAK:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC, ISSUED_BG, SBLC, RECEIVED_BG]
+    headline: "Reconciliation break — SAP vs Bank mismatch"
+    why: "Investigate difference between TRM, FI noted item and bank statement."
+    next_status: ACTIVE
+    options:
+      - { code: CHASE_RECON, label: "Ask bank / finance to resolve", action: draft_letter, what_happens: "Drafts reconciliation discrepancy query.", then: "Break resolved", needs_approval: false }
+    documents_for_step:
+      - { doc_type: BANK_STATEMENT, label: "Bank statement line", checks_shown: "Charge/margin/noted item difference" }
+
+  CLOSED:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC, ISSUED_BG, SBLC, RECEIVED_BG]
+    headline: "Case closed — limit & margin released"
+    why: "Instrument is closed and archived with full audit trail."
+    next_status: CLOSED
+    options: []
+    documents_for_step: []
+
+  NO_PLAYBOOK:
+    kinds: [IMPORT_LC, INLAND_LC, EXPORT_LC, ISSUED_BG, SBLC, RECEIVED_BG]
+    headline: "Review case status"
+    why: "No specific playbook matched this status/flag combination."
+    next_status: ACTIVE
+    options:
+      - { code: VIEW_DETAILS, label: "Review details", action: view_docs, what_happens: "Opens case terms and history.", then: "Reviewed", needs_approval: false }
+    documents_for_step: []

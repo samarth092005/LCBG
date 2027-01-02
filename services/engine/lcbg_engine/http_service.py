@@ -28,7 +28,7 @@ from lcbg_engine.agents.uc_orchestrator import (
 from lcbg_engine.audit_checks import build_audit_pack
 from lcbg_engine.blockers import derive_blockers
 from lcbg_engine.config_engine import evaluate_config_rules
-from lcbg_engine.deal_state import build_deal_state
+from lcbg_engine.deal_state import build_deal_state, situation
 from lcbg_engine.docs.doc_checks import classify_document, parse_mt700_46a_47a, run_cross_document_checks
 from lcbg_engine.draft_package import build_draft_package
 from lcbg_engine.dummy.scenario_generator import generate_curated_scenarios
@@ -207,6 +207,11 @@ class EngineHandler(BaseHTTPRequestHandler):
                 blockers = (body or {}).get("blockers")
                 default_source = str((body or {}).get("default_source") or "SAP")
                 self._send_json(200, build_deal_state(inst, as_of=as_of, blockers=blockers, default_source=default_source))
+            elif self.path == "/situation":
+                deal = (body or {}).get("deal") or {}
+                as_of_raw = (body or {}).get("as_of")
+                as_of = date.fromisoformat(str(as_of_raw)[:10]) if as_of_raw else date.today()
+                self._send_json(200, situation(deal, as_of=as_of))
             elif self.path == "/docs/classify":
                 text = str((body or {}).get("text") or "")
                 slot = (body or {}).get("declared_slot")

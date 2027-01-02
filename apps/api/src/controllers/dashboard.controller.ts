@@ -193,10 +193,27 @@ export class DashboardController {
       : [];
     const totals = limits.filter((l) => l.limitType === 'TOTAL');
     const sumSanctioned = totals.reduce((a, b) => a + Number(b.sanctionedInr || 0), 0);
-    const sumUsed = totals.reduce((a, b) => a + Number(b.usedInr || 0), 0);
+    // Deploy 1 §B: Compute live utilisation per bank/bucket from OPEN issued instruments
+    const liveUsedMap: Record<string, number> = {};
+    for (const i of open) {
+      const code = String(i.bank_short || '').toUpperCase();
+      if (!code) continue;
+      const amt = Number(i.amount_inr || 0);
+      const isLc = String(i.kind || '').toUpperCase().includes('LC') && String(i.kind || '').toUpperCase() !== 'SBLC';
+      const bucket = isLc ? 'LC' : 'BG';
+      liveUsedMap[`${code}:${bucket}`] = (liveUsedMap[`${code}:${bucket}`] || 0) + amt;
+      liveUsedMap[`${code}:TOTAL`] = (liveUsedMap[`${code}:TOTAL`] || 0) + amt;
+    }
+    const sumUsed = open.reduce((a, b) => a + Number(b.amount_inr || 0), 0);
     const topSub = limits
       .filter((l) => l.limitType !== 'TOTAL')
-      .sort((a, b) => Number(b.utilisationPct || 0) - Number(a.utilisationPct || 0))[0];
+      .map((l) => {
+        const code = String(l.bank?.shortCode || '').toUpperCase();
+        const used = liveUsedMap[`${code}:${l.limitType}`] || 0;
+        const sanc = Number(l.sanctionedInr || 0);
+        return { bank: code, type: l.limitType, pct: sanc > 0 ? Math.round((used / sanc) * 1000) / 10 : 0 };
+      })
+      .sort((a, b) => b.pct - a.pct)[0];
 
     const releasedRows = await this.data.prisma.moneyReleased.findMany();
     const openBreaks = await this.data.prisma.reconBreak.findMany({
@@ -210,6 +227,7 @@ export class DashboardController {
       take: 10,
     });
     const banks = await this.data.prisma.bank.findMany({ orderBy: { id: 'asc' } });
+    const pendingDecisionsCount = await this.data.prisma.agentProposal.count({ where: { status: 'PENDING' } });
 
     const statusCounts: Record<string, number> = {};
     for (const i of insts) statusCounts[i.status] = (statusCounts[i.status] || 0) + 1;
@@ -229,7 +247,7 @@ export class DashboardController {
         },
         limitUsed: {
           overallPct: sumSanctioned > 0 ? Math.round((sumUsed / sumSanctioned) * 1000) / 10 : 0,
-          topSubLimit: topSub ? { bank: topSub.bank?.shortCode, type: topSub.limitType, pct: Number(topSub.utilisationPct || 0) } : null,
+          topSubLimit: topSub ? { bank: topSub.bank, type: topSub.type, pct: topSub.pct } : null,
         },
         overdueForClosure: {
           count: overdue.length,
@@ -276,12 +294,13 @@ export class DashboardController {
         };
       })(),
       exposureByBank: banks.map((b) => {
+        const code = String(b.shortCode || '').toUpperCase();
         const lc = limits.find((l) => l.bankId === b.id && l.limitType === 'LC');
         const bg = limits.find((l) => l.bankId === b.id && l.limitType === 'BG');
         return {
           bank: b.shortCode,
-          lcUsedInr: Number(lc?.usedInr || 0),
-          bgUsedInr: Number(bg?.usedInr || 0),
+          lcUsedInr: liveUsedMap[`${code}:LC`] || 0,
+          bgUsedInr: liveUsedMap[`${code}:BG`] || 0,
           lcLimitInr: Number(lc?.sanctionedInr || 0),
           bgLimitInr: Number(bg?.sanctionedInr || 0),
         };
@@ -318,13 +337,27 @@ export class DashboardController {
         status: a.status,
         recommended_action: a.recommendedAction,
       })),
-      cfoSummary: {
-        limitTiedUpInr: Math.round(overdue.reduce((a, b) => a + Number(b.amount_inr || 0), 0)),
-        marginBlockedInr: Math.round(open.reduce((a, b) => a + Number(b.required_margin_inr || 0), 0)),
-        deadBgCommissionInr: Math.round(overdue.reduce((a, b) => a + Number(b.commission_wasted_to_date || 0), 0)),
-        freedThisMonthInr: Math.round(releasedRows.reduce((a, b) => a + Number(b.limitFreedInr || 0), 0)),
-        pendingDecisions: await this.data.prisma.agentProposal.count({ where: { status: 'PENDING' } }),
-      },
+      cfoSummary: (() => {
+        const deadOrExpired = open.filter((b) => {
+          const st = String(b.status || '').toUpperCase();
+          const fl = String(b.milestone || b.attention_flag || '').toLowerCase();
+          return st === 'OVERDUE_FOR_CLOSURE' || st === 'EXPIRED' || fl.includes('past claim') || fl.includes('overdue');
+        });
+        const marginBlocked = open.reduce((a, b) => a + Number(b.required_margin_inr || 0), 0);
+        const deadComm = deadOrExpired.reduce((a, b) => {
+          const amt = Number(b.amount_inr || 0);
+          const rate = Number(b.commission_rate || 0);
+          const frac = rate > 0 && rate < 1 ? rate : rate / 100;
+          return a + Number(b.commission_wasted_to_date || Math.round(amt * frac * 0.25));
+        }, 0);
+        return {
+          limitTiedUpInr: Math.round(deadOrExpired.reduce((a, b) => a + Number(b.amount_inr || 0), 0)),
+          marginBlockedInr: Math.round(marginBlocked),
+          deadBgCommissionInr: Math.round(deadComm),
+          freedThisMonthInr: Math.round(releasedRows.reduce((a, b) => a + Number(b.limitFreedInr || 0), 0)),
+          pendingDecisions: pendingDecisionsCount,
+        };
+      })(),
       queueByActor: await this.engine
         .groupQueue(
           openAlerts.map((a) => ({

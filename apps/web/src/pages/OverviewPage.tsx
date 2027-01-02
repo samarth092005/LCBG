@@ -81,7 +81,7 @@ export const OverviewPage: React.FC<{
         <div>
           <h1 className="page-h1">{greeting}, {user.name.split(' ')[0]}</h1>
           <p className="page-sub">
-            As of {formatDate(data.asOf)} · Demo snapshot
+            As of {formatDate(data.asOf)} · Demo date
             {user.companyCode ? ` · CO ${user.companyCode}` : ''}
           </p>
         </div>
