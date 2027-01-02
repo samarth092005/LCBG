@@ -432,12 +432,17 @@ export class AdminController {
         });
 
         // PW-2: Register sample document pack metadata rows (correct & wrong) from scenario YAML
+        const splitLabels = (val: unknown): string[] => {
+          if (Array.isArray(val)) return val.map((x) => String(x).trim()).filter(Boolean);
+          if (typeof val === 'string') return val.split(',').map((x) => x.trim()).filter(Boolean);
+          return [];
+        };
         const packDocs: Array<{ label: string; state: string; docType: string }> = [];
-        for (const d of (sc.docs_correct || []) as string[]) {
-          packDocs.push({ label: String(d), state: 'VERIFIED', docType: 'OTHER' });
+        for (const d of splitLabels(sc.docs_correct)) {
+          packDocs.push({ label: d, state: 'VERIFIED', docType: 'OTHER' });
         }
-        for (const d of (sc.docs_wrong || []) as string[]) {
-          packDocs.push({ label: String(d), state: 'NEEDS_REVIEW', docType: 'VERIFICATION_FAILED' });
+        for (const d of splitLabels(sc.docs_wrong)) {
+          packDocs.push({ label: d, state: 'NEEDS_REVIEW', docType: 'VERIFICATION_FAILED' });
         }
         for (const pd of packDocs) {
           const sha = crypto.createHash('sha256').update(`${createdInst.dealNo}:${pd.label}:${pd.state}`).digest('hex');
@@ -564,6 +569,202 @@ export class AdminController {
       statutory_notes: statutoryNotes,
       maturity_ladder: maturityLadder,
       month_end_packs: monthEndPacks.filter(Boolean),
+    };
+  }
+
+  /** Slice 1 (vertical): Hydrate S062 (SBI-BG-27-0062) completely WITHOUT touching the other 99 cases. */
+  @Post('admin/demo/hydrate-s062')
+  async hydrateS062(@Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const asOf = await this.data.getAsOfDate();
+
+    const inst = await this.data.prisma.instrument.findFirst({
+      where: { dealNo: 'SC-S062' },
+      include: { bank: true, counterparty: true },
+    });
+    if (!inst) {
+      throw new NotFoundException('SC-S062 (SBI-BG-27-0062) not found in database.');
+    }
+
+    await this.data.prisma.$transaction(async (tx) => {
+      // 1. Clean ONLY S062's bogus 1-char OTHER docs + child state (event_log is append-only, never deleted)
+      await tx.$executeRawUnsafe(`DELETE FROM required_document WHERE instrument_id = $1`, inst.id);
+      await tx.document.deleteMany({ where: { instrumentId: inst.id, docType: 'OTHER' } });
+      await tx.fiPosting.deleteMany({ where: { instrumentId: inst.id } });
+      await tx.flow.deleteMany({ where: { instrumentId: inst.id } });
+      await tx.closureCheck.deleteMany({ where: { instrumentId: inst.id } });
+      await tx.blocker.deleteMany({ where: { dealNo: 'SC-S062' } });
+      await tx.moneyReleased.deleteMany({ where: { instrumentId: inst.id } });
+
+      // 2. Real commercial terms (10% margin FD = ₹20 L, 1.2% p.a. commission)
+      await tx.instrument.update({
+        where: { id: inst.id },
+        data: {
+          bgType: 'PERFORMANCE',
+          marginPct: 10,
+          requiredMarginInr: 2000000,
+          marginFdNo: 'FD-SBI-2026-0062',
+          commissionRate: 0.012,
+          status: 'ACTIVE',
+          milestone: 'Expires in 30 days, no decision',
+          releaseDate: null,
+          cancellationDate: null,
+        },
+      });
+
+      // 3. Real flows: Margin FD + 4 quarterly commission charges + 18% GST
+      const marginFlow = await tx.flow.create({
+        data: {
+          instrumentId: inst.id,
+          sapFlowId: 'S062-MARGIN-01',
+          flowType: 'MARGIN_FD',
+          category: 'MARGIN',
+          amount: 2000000,
+          currency: 'INR',
+          amountInr: 2000000,
+          dueDate: new Date('2026-04-23'),
+          posted: true,
+          source: 'MOCK',
+        },
+      });
+      await tx.fiPosting.create({
+        data: {
+          instrumentId: inst.id,
+          flowId: marginFlow.id,
+          fiDocNo: '1900000062',
+          fiscalYear: 2026,
+          lineNo: 1,
+          glAccount: '110200',
+          amount: 2000000,
+          currency: 'INR',
+          postingDate: new Date('2026-04-23'),
+          referenceKey: 'FD-SBI-2026-0062',
+          source: 'MOCK',
+        },
+      });
+
+      const qDates = ['2026-04-23', '2026-07-23', '2026-10-23', '2027-01-23'];
+      for (let i = 0; i < qDates.length; i += 1) {
+        const cFlow = await tx.flow.create({
+          data: {
+            instrumentId: inst.id,
+            sapFlowId: `S062-COMM-Q${i + 1}`,
+            flowType: 'BG_COMMISSION',
+            category: 'COMMISSION',
+            amount: 60000,
+            currency: 'INR',
+            amountInr: 60000,
+            dueDate: new Date(qDates[i]),
+            posted: true,
+            source: 'MOCK',
+          },
+        });
+        await tx.fiPosting.create({
+          data: {
+            instrumentId: inst.id,
+            flowId: cFlow.id,
+            fiDocNo: `19000006${i}0`,
+            fiscalYear: Number(qDates[i].slice(0, 4)),
+            lineNo: 1,
+            glAccount: '520410',
+            amount: 70800, // 60,000 + 18% GST
+            currency: 'INR',
+            taxCode: 'G1',
+            postingDate: new Date(qDates[i]),
+            referenceKey: `SBI-BG-27-0062-Q${i + 1}`,
+            source: 'MOCK',
+          },
+        });
+      }
+
+      // 4. Required document slots in engine-owned required_document table
+      const reqSlots = [
+        { docType: 'BG_COPY', label: 'Signed BG copy (SBI-BG-27-0062)', state: 'REQUIRED' },
+        { docType: 'COMPLETION_CERT', label: 'Completion / work-done certificate', state: 'REQUIRED' },
+        { docType: 'RELEASE_LETTER', label: 'Beneficiary release / discharge letter', state: 'REQUIRED' },
+        { docType: 'CANCELLATION_ADVICE', label: 'SBI bank cancellation advice', state: 'REQUIRED' },
+        { docType: 'FD_RELEASE_ADVICE', label: 'Margin FD release advice (FD-SBI-2026-0062)', state: 'DUE' },
+      ];
+      for (const s of reqSlots) {
+        await tx.$executeRawUnsafe(
+          `INSERT INTO required_document (instrument_id, doc_type, label, copies, state, updated_at)
+           VALUES ($1, $2, $3, 1, $4, NOW())`,
+          inst.id,
+          s.docType,
+          s.label,
+          s.state,
+        );
+      }
+
+      // 5. Named closure checks (BG_1 to BG_5)
+      const checks = [
+        { code: 'BG_1', label: 'Beneficiary release letter received & matched', auto: false },
+        { code: 'BG_2', label: 'SBI bank cancellation advice received & matched', auto: false },
+        { code: 'BG_3', label: 'Bank cancellation confirmed (second user / verified)', auto: false },
+        { code: 'BG_4', label: 'Claim expiry passed or bank cancelled earlier', auto: true },
+        { code: 'BG_5', label: 'Margin FD FD-SBI-2026-0062 released & credited', auto: true },
+      ];
+      for (const c of checks) {
+        await tx.closureCheck.create({
+          data: {
+            instrumentId: inst.id,
+            itemCode: c.code,
+            itemLabel: c.label,
+            done: false,
+            auto: c.auto,
+          },
+        });
+      }
+
+      // 6. Single clean blocker matching the scenario open item
+      await tx.blocker.create({
+        data: {
+          id: 'BLK-S062-R09',
+          dealNo: 'SC-S062',
+          step: 'EXPIRY_DECISION',
+          ruleId: 'R09',
+          why: 'BG expires in 30 days (23 Apr 2027) — decide Extend 6m or Release & Close.',
+          whoseMove: 'TREASURY',
+          reasonCode: 'EXPIRING_30D',
+          daysWaiting: 0,
+          normalDays: 7,
+          severity: 'HIGH',
+          fixTypes: ['RELEASE_LETTER', 'CANCELLATION_ADVICE'],
+          status: 'OPEN',
+        },
+      });
+    });
+
+    // 7. Readable history entries (append-only event_log)
+    const existingLogs = await this.data.prisma.eventLog.count({ where: { instrumentId: inst.id } });
+    if (existingLogs === 0) {
+      await this.data.logEvent(user, 'BG_ISSUED', 'instrument', inst.id.toString(), null, {
+        summary: 'SBI issued Performance BG SBI-BG-27-0062 (₹2.00 cr) for State Housing Development Board',
+        amount_inr: 20000000,
+        date: '2026-04-23',
+      }, inst.id);
+      await this.data.logEvent(user, 'APPROVAL_GRANTED', 'instrument', inst.id.toString(), null, {
+        summary: 'Gate 1 Creation approved by Vikram Mehta (DoA: Standard)',
+        approver: 'Vikram Mehta',
+      }, inst.id);
+      await this.data.logEvent(user, 'MARGIN_FD_CREATED', 'instrument', inst.id.toString(), null, {
+        summary: 'Margin FD FD-SBI-2026-0062 (10% = ₹20.00 L) booked with SBI',
+        margin_inr: 2000000,
+      }, inst.id);
+    }
+
+    return {
+      ok: true,
+      slice: 'S062',
+      instrument_id: Number(inst.id),
+      deal_no: 'SC-S062',
+      bank_ref_no: 'SBI-BG-27-0062',
+      as_of: asOf,
+      margin_inr: 2000000,
+      commission_paid_inr: 240000,
+      commission_rate: 0.012,
+      note: 'S062 hydrated cleanly (other 99 cases untouched).',
     };
   }
 }

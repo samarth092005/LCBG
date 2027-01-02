@@ -191,16 +191,114 @@ export class InstrumentsController {
       where: { OR: [{ instrumentId: inst.id }, { entity: 'instrument', entityId: inst.id.toString() }] },
       orderBy: { occurredAt: 'desc' },
     });
+    const reqDocs = await this.data.prisma.$queryRawUnsafe<Array<Record<string, unknown>>>(
+      `SELECT id, doc_type, label, copies, due_date, state, document_id, reject_reason
+       FROM required_document WHERE instrument_id = $1 ORDER BY id ASC`,
+      inst.id,
+    );
+    const mappedInst = this.data.mapInstrument(inst);
+    const mappedDocs = (inst.documents || []).map((d: any) => ({
+      id: Number(d.id),
+      doc_type: d.docType,
+      file_name: d.fileName,
+      sha256: d.sha256,
+      doc_date: d.docDate ? d.docDate.toISOString().slice(0, 10) : null,
+      state: d.state || 'MATCHED',
+      extraction_status: d.state || 'MATCHED',
+      uploaded_at: d.uploadedAt ? d.uploadedAt.toISOString() : null,
+      note: d.note || null,
+      fields_json: d.fieldsJson || null,
+    }));
+    const mappedChecks = (inst.closureChecks || []).map((c: any) => ({
+      id: Number(c.id),
+      item_code: c.itemCode,
+      item_label: c.itemLabel,
+      done: Boolean(c.done),
+      auto: Boolean(c.auto),
+      done_by: c.doneBy ? String(c.doneBy) : null,
+      done_at: c.doneAt ? c.doneAt.toISOString() : null,
+      note: null,
+    }));
+    const mappedHistory = history.map((h: any) => {
+      const afterObj = (h.after && typeof h.after === 'object') ? (h.after as Record<string, unknown>) : {};
+      return {
+        id: Number(h.id),
+        event_type: h.eventType,
+        actor_id: h.actorId,
+        actor_type: h.actorType,
+        occurred_at: h.occurredAt.toISOString(),
+        summary: String(afterObj.summary || afterObj.note || h.eventType.replace(/_/g, ' ')),
+        after: h.after,
+      };
+    });
+    const asOf = await this.data.getAsOfDate();
+    const daysLeft = inst.endDate ? Math.round((inst.endDate.getTime() - new Date(asOf).getTime()) / 86400000) : null;
+    const isExpiring = Boolean(daysLeft !== null && daysLeft >= 0 && daysLeft <= 45) || String(inst.milestone || '').toLowerCase().includes('expire');
+    const cardAmt = Number(inst.amountInr || inst.amount || 0);
+    const cardRate = Number(inst.commissionRate || 0);
+    const rateFrac = cardRate > 0 && cardRate < 1 ? cardRate : cardRate / 100;
+    const extendCost6m = Math.round(cardAmt * rateFrac * 0.5);
+    const marginInr = Number(inst.requiredMarginInr || 0);
+    const card = isExpiring && String(inst.status).toUpperCase() !== 'CLOSED'
+      ? {
+          situation: 'EXPIRING_SOON',
+          headline: `Expires in ${daysLeft ?? 30} days — decide Extend or Release`,
+          why: `If not released before ${inst.endDate ? inst.endDate.toISOString().slice(0, 10) : 'expiry'}, ₹${(cardAmt / 1e7).toFixed(2)} cr limit and ₹${(marginInr / 1e5).toFixed(2)} L margin FD remain locked.`,
+          options: [
+            { code: 'RELEASE', label: 'Release & Close', frees_limit_inr: cardAmt, frees_margin_inr: marginInr, estimated_cost_inr: 0 },
+            { code: 'EXTEND_6M', label: 'Extend 6 months', estimated_cost_inr: extendCost6m, commission_rate_pct: Math.round(rateFrac * 10000) / 100 },
+          ],
+        }
+      : String(inst.status).toUpperCase() === 'CLOSED'
+        ? {
+            situation: 'CLOSED',
+            headline: 'Case closed — limit & margin released',
+            why: `Released ₹${(cardAmt / 1e7).toFixed(2)} cr limit and ₹${(marginInr / 1e5).toFixed(2)} L margin FD.`,
+            options: [],
+          }
+        : null;
     return serializeJson({
-      ...this.data.mapInstrument(inst),
-      as_of: await this.data.getAsOfDate(),
+      ...mappedInst,
+      as_of: asOf,
+      card,
+      docs: mappedDocs.map((d) => d.doc_type),
+      uploaded_documents: mappedDocs,
+      flow: {
+        lanes: [],
+        steps: [],
+        required_documents: reqDocs.map((r) => ({
+          id: Number(r.id),
+          doc_type: String(r.doc_type),
+          label: String(r.label),
+          copies: Number(r.copies || 1),
+          due_date: r.due_date ? String(r.due_date).slice(0, 10) : null,
+          state: String(r.state || 'REQUIRED'),
+          document_id: r.document_id ? Number(r.document_id) : null,
+        })),
+        next_action: card ? card.headline : null,
+      },
       versions: inst.versions,
-      closure_checks: inst.closureChecks,
+      closure_checks: mappedChecks,
       alerts: inst.alerts,
       breaks: inst.breaks,
       validations: inst.validations,
-      history,
+      history: mappedHistory,
     });
+  }
+
+  /** Slice 1: Single canonical card endpoint for Register row, Drawer, Case Page & Home. */
+  @Get('instruments/:id/card')
+  async getInstrumentCard(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    const detail: any = await this.getInstrument(id, email);
+    return {
+      id: detail.id,
+      deal_no: detail.deal_no,
+      bank_ref_no: detail.bank_ref_no,
+      status: detail.status,
+      attention_flag: detail.attention_flag || detail.milestone,
+      card: detail.card,
+      next_step: detail.card?.headline || detail.next_step || 'Monitor',
+    };
   }
 
   @Get('instruments/:id/flows')
@@ -945,17 +1043,52 @@ export class InstrumentsController {
           throw new ConflictException(`C2 violation: Closure checklist incomplete (${codes}). Complete C1-C5 or get CLOSURE_NO_ORIGINAL approved.`);
         }
       }
-      await this.data.prisma.instrument.update({ where: { id: dbInst.id }, data: { status: 'CLOSED' } });
+      const asOfStr = await this.data.getAsOfDate();
+      const freedLimit = Number(dbInst.amountInr || dbInst.amount || 0);
+      const freedMargin = Number(dbInst.requiredMarginInr || 0);
+      const cRate = Number(dbInst.commissionRate || 0);
+      const cFrac = cRate > 0 && cRate < 1 ? cRate : cRate / 100;
+      const yearlyCommAvoided = Math.round(freedLimit * cFrac);
+      await this.data.prisma.instrument.update({
+        where: { id: dbInst.id },
+        data: { status: 'CLOSED', releaseDate: new Date(asOfStr), cancellationDate: new Date(asOfStr) },
+      });
+      await this.data.prisma.moneyReleased.upsert({
+        where: { instrumentId: dbInst.id },
+        update: {
+          closedOn: new Date(asOfStr),
+          limitFreedInr: freedLimit,
+          marginReleasedInr: freedMargin,
+          yearlyCommissionAvoided: yearlyCommAvoided,
+        },
+        create: {
+          instrumentId: dbInst.id,
+          closedOn: new Date(asOfStr),
+          limitFreedInr: freedLimit,
+          marginReleasedInr: freedMargin,
+          yearlyCommissionAvoided: yearlyCommAvoided,
+        },
+      });
+      await this.data.prisma.blocker.updateMany({
+        where: { dealNo: dbInst.dealNo, status: 'OPEN' },
+        data: { status: 'RESOLVED', resolvedBy: user.email, resolvedAt: new Date(), resolvedNote: 'Closed via UC1 approval.' },
+      });
       await this.data.logEvent(
         user,
         'UC1_TREASURY_CLOSED',
         'instrument',
         dbInst.id.toString(),
         { status: dbInst.status },
-        { status: 'CLOSED', note: body.note || 'Approved for closure after bank cancellation verification.', step: 'TREASURY_CLOSE', treasury_approved_by: user.email },
+        {
+          summary: `Closed by ${user.email} — freed ₹${(freedLimit / 1e7).toFixed(2)} cr limit & ₹${(freedMargin / 1e5).toFixed(2)} L margin FD`,
+          status: 'CLOSED',
+          note: body.note || 'Approved for closure after bank cancellation verification.',
+          step: 'TREASURY_CLOSE',
+          treasury_approved_by: user.email,
+        },
         dbInst.id,
       );
-      return { ok: true, step: 'TREASURY_CLOSE', status: 'CLOSED', treasury_approved_by: user.email, persisted: 'postgres' };
+      return { ok: true, step: 'TREASURY_CLOSE', status: 'CLOSED', treasury_approved_by: user.email, limit_freed_inr: freedLimit, margin_released_inr: freedMargin, persisted: 'postgres' };
     }
     const snap = this.data.getSnapshot();
     const inst = (snap.instruments || []).find((i: any) => String(i.id) === String(id) || i.deal_no === id);

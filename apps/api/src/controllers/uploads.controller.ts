@@ -526,14 +526,21 @@ export class UploadsController {
       docClassification = null;
     }
     const isImageNoOcr = Boolean(file.mimetype?.startsWith('image/')) && !rawText.trim();
+    const expectedRef = (inst.bankRefNo || inst.dealNo || '').toUpperCase();
+    const upperText = rawText.toUpperCase();
+    const refPresent = Boolean(expectedRef && (upperText.includes(expectedRef) || upperText.includes(inst.dealNo.toUpperCase())));
     const docState = isImageNoOcr
       ? 'OCR_UNAVAILABLE'
       : (docClassification as any)?.mismatch
         ? 'NEEDS_REVIEW'
-        : 'MATCHED';
+        : refPresent || !['RELEASE_LETTER', 'CANCELLATION_ADVICE'].includes(docType.toUpperCase())
+          ? 'MATCHED'
+          : 'NEEDS_REVIEW';
     const fieldsJson: Record<string, unknown> = {
       classification: docClassification,
       doc_type_mismatch: Boolean((docClassification as any)?.mismatch),
+      ref_matched: refPresent,
+      expected_ref: expectedRef || null,
       ocr_status: isImageNoOcr ? 'OCR_UNAVAILABLE' : 'EXTRACTED',
       warning: isImageNoOcr
         ? 'Image could not be read (OCR not configured) — check manually or upload a text PDF.'
@@ -558,7 +565,53 @@ export class UploadsController {
         fieldsJson: fieldsJson as any,
       },
     });
-    await this.data.logEvent(user, 'DOCUMENT_UPLOADED', 'document', record.id.toString(), null, { instrumentId, docType, fileName: safeName, sha256, state: docState, doc_type_mismatch: fieldsJson.doc_type_mismatch }, inst.id);
+
+    // Slice 1: Link uploaded doc to its required_document slot & auto-tick matching closure check when MATCHED
+    await this.data.prisma.$executeRawUnsafe(
+      `UPDATE required_document
+         SET document_id = $1, state = $2, updated_at = NOW()
+       WHERE instrument_id = $3 AND UPPER(doc_type) = UPPER($4)`,
+      record.id,
+      docState === 'MATCHED' ? 'VERIFIED' : 'RECEIVED',
+      inst.id,
+      docType,
+    );
+    if (docState === 'MATCHED') {
+      const upperType = docType.toUpperCase();
+      const autoCodes: string[] = [];
+      if (upperType === 'RELEASE_LETTER') autoCodes.push('BG_1');
+      if (upperType === 'CANCELLATION_ADVICE') autoCodes.push('BG_2', 'BG_3', 'BG_4');
+      if (upperType === 'FD_RELEASE_ADVICE') autoCodes.push('BG_5');
+      if (autoCodes.length > 0) {
+        await this.data.prisma.closureCheck.updateMany({
+          where: { instrumentId: inst.id, itemCode: { in: autoCodes } },
+          data: {
+            done: true,
+            doneBy: user.id ? BigInt(user.id) : null,
+            doneAt: new Date(),
+            evidenceDocumentId: record.id,
+          },
+        });
+      }
+    }
+
+    await this.data.logEvent(
+      user,
+      'DOCUMENT_UPLOADED',
+      'document',
+      record.id.toString(),
+      null,
+      {
+        summary: `Uploaded ${docType.replace(/_/g, ' ')} (${safeName}) — ${docState}`,
+        instrumentId,
+        docType,
+        fileName: safeName,
+        sha256,
+        state: docState,
+        doc_type_mismatch: fieldsJson.doc_type_mismatch,
+      },
+      inst.id,
+    );
     return serializeJson({
       id: Number(record.id),
       instrumentId,

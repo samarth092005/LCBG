@@ -389,6 +389,47 @@ export const InstrumentDetailPage: React.FC<{
           >
             {inst.one_line_summary || `${inst.bank_ref_no || inst.deal_no} (${String(inst.status || '').replace(/_/g, ' ')}) — ${inst.open_item || 'Next move: ' + (inst.owner || 'Treasury Ops')}${inst.end_date ? ` · valid until ${inst.end_date}` : ''}.`}
           </div>
+          {/* Slice 1: Single guided decision card (Extend or Release) */}
+          {inst.card && (
+            <div
+              className="card"
+              style={{
+                marginTop: '0.6rem',
+                padding: '0.75rem 0.95rem',
+                borderLeft: `3px solid ${inst.card.situation === 'CLOSED' ? 'var(--m-ok)' : 'var(--m-amber)'}`,
+                maxWidth: 720,
+              }}
+            >
+              <div style={{ fontSize: 13.5, fontWeight: 600 }}>{inst.card.headline}</div>
+              <div className="card-sub" style={{ marginTop: 2 }}>{inst.card.why}</div>
+              {Array.isArray(inst.card.options) && inst.card.options.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginTop: '0.6rem' }}>
+                  {inst.card.options.map((opt: any) => (
+                    <button
+                      key={opt.code}
+                      type="button"
+                      className={`m-btn ${opt.code === 'RELEASE' ? 'm-btn-primary' : 'm-btn-ghost'} m-btn-sm`}
+                      onClick={() => {
+                        if (opt.code === 'RELEASE') {
+                          setTab('docs');
+                          onToast('Upload Release Letter & Cancellation Advice to close this BG.');
+                        } else {
+                          onToast(`Estimated 6m extension cost: ${formatInrExact(opt.estimated_cost_inr || 0)}`);
+                        }
+                      }}
+                    >
+                      {opt.label}
+                      {opt.code === 'RELEASE' && opt.frees_limit_inr
+                        ? ` (frees ${formatInrShort(opt.frees_limit_inr)} + ${formatInrShort(opt.frees_margin_inr || 0)} FD)`
+                        : opt.estimated_cost_inr
+                          ? ` (${formatInrShort(opt.estimated_cost_inr)})`
+                          : ''}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {/* PW-7 / PW-9 / PW-12: Compact Trade Controls strip from live engine endpoints */}
           {(p2Checks || p5Extras) && (
             <div style={{ marginTop: '0.5rem', display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center', fontSize: 11.5 }}>
