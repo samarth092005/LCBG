@@ -341,6 +341,32 @@ export class AdminController {
       const cps = await this.data.prisma.counterparty.findMany();
       const cpByName = new Map(cps.map((c) => [c.legalName.toLowerCase(), c.id]));
 
+      // PW-1: Clear previous mock/demo rows in FK-safe order (NEVER delete from append-only event_log)
+      await this.data.prisma.$transaction(async (tx) => {
+        const mockInsts = await tx.instrument.findMany({
+          where: { OR: [{ sourceMode: 'MOCK' }, { source: { in: ['DUMMY', 'SCENARIO_YAML'] } }] },
+          select: { id: true, dealNo: true },
+        });
+        const ids = mockInsts.map((i) => i.id);
+        const dealNos = mockInsts.map((i) => i.dealNo);
+        if (ids.length > 0) {
+          await tx.closureCheck.deleteMany({ where: { instrumentId: { in: ids } } });
+          await tx.validationResult.deleteMany({ where: { instrumentId: { in: ids } } });
+          await tx.alert.deleteMany({ where: { instrumentId: { in: ids } } });
+          await tx.reconBreak.deleteMany({ where: { instrumentId: { in: ids } } });
+          await tx.flow.deleteMany({ where: { instrumentId: { in: ids } } });
+          await tx.fiPosting.deleteMany({ where: { instrumentId: { in: ids } } });
+          await tx.link.deleteMany({ where: { instrumentId: { in: ids } } });
+          await tx.document.deleteMany({ where: { instrumentId: { in: ids } } });
+          await tx.instrumentVersion.deleteMany({ where: { instrumentId: { in: ids } } });
+          await tx.moneyReleased.deleteMany({ where: { instrumentId: { in: ids } } });
+          await tx.agentProposal.deleteMany({ where: { instrumentId: { in: ids } } });
+          await tx.blocker.deleteMany({ where: { dealNo: { in: dealNos } } });
+          await tx.instrument.deleteMany({ where: { id: { in: ids } } });
+        }
+      });
+
+      let docsCreated = 0;
       for (const sc of bundle.instruments as any[]) {
         const bankCode = String(sc.bank_short || 'SBI').toUpperCase();
         const bankId = bankByCode.get(bankCode) ?? banks[0]?.id ?? null;
@@ -353,7 +379,7 @@ export class AdminController {
           cpId = createdCp.id;
           cpByName.set(cpName.toLowerCase(), cpId);
         }
-        await this.data.prisma.instrument.upsert({
+        const createdInst = await this.data.prisma.instrument.upsert({
           where: { companyCode_dealNo: { companyCode: '1000', dealNo: String(sc.deal_no) } },
           update: {
             kind: String(sc.kind),
@@ -392,20 +418,140 @@ export class AdminController {
             sourceMode: 'MOCK',
           },
         });
+
+        // PW-2: Register sample document pack metadata rows (correct & wrong) from scenario YAML
+        const packDocs: Array<{ label: string; state: string; docType: string }> = [];
+        for (const d of (sc.docs_correct || []) as string[]) {
+          packDocs.push({ label: String(d), state: 'VERIFIED', docType: 'OTHER' });
+        }
+        for (const d of (sc.docs_wrong || []) as string[]) {
+          packDocs.push({ label: String(d), state: 'NEEDS_REVIEW', docType: 'VERIFICATION_FAILED' });
+        }
+        for (const pd of packDocs) {
+          const sha = crypto.createHash('sha256').update(`${createdInst.dealNo}:${pd.label}:${pd.state}`).digest('hex');
+          await this.data.prisma.document.create({
+            data: {
+              instrumentId: createdInst.id,
+              docType: pd.docType,
+              docDate: new Date(String(bundle.as_of || '2027-03-24')),
+              fileName: `${createdInst.dealNo}_${pd.label.replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf`,
+              filePath: `scenario_pack/${createdInst.dealNo}/${pd.label}`,
+              sha256: sha,
+              mimeType: 'application/pdf',
+              sizeBytes: BigInt(1024),
+              note: pd.state === 'VERIFIED' ? `Scenario pack (correct): ${pd.label}` : `Scenario pack (wrong/flagged): ${pd.label}`,
+              state: pd.state,
+              fieldsJson: { scenario_pack: true, expected_state: pd.state, label: pd.label },
+            },
+          });
+          docsCreated += 1;
+        }
       }
+      await this.data.logEvent(user, 'DEMO_RESET', 'dataset', 'curated_100', null, {
+        count: bundle.count,
+        docsCreated,
+        as_of: bundle.as_of,
+        target: 'postgres',
+      });
+      return {
+        ok: true,
+        mode: bundle.mode,
+        count: bundle.count,
+        docsCreated,
+        as_of: bundle.as_of,
+        target: 'postgres',
+        note: 'Cleared old mock rows (event_log preserved) and loaded exact 100 scenarios (S001-S100).',
+      };
     }
-    await this.data.logEvent(user, 'DEMO_SCENARIOS_RESET', 'dataset', 'curated_100', null, {
+    await this.data.logEvent(user, 'DEMO_RESET', 'dataset', 'curated_100', null, {
       count: bundle.count,
       as_of: bundle.as_of,
-      target: this.data.useSnapshot ? 'snapshot' : 'postgres',
+      target: 'snapshot',
     });
     return {
       ok: true,
       mode: bundle.mode,
       count: bundle.count,
       as_of: bundle.as_of,
-      target: this.data.useSnapshot ? 'snapshot' : 'postgres',
+      target: 'snapshot',
       note: 'Curated 100 scenarios (S001-S100) loaded.',
+    };
+  }
+
+  /** PW-9: Approver-only demo clock advance calling engine /agents/advance across open deals. */
+  @Post('admin/demo/advance-clock')
+  async advanceDemoClock(@Body() body: { days?: number }, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    this.auth.assertApprover(user.role, 'advancing the demo clock');
+    const days = Math.max(1, Math.min(90, Number(body?.days ?? 1)));
+    const curAsOf = await this.data.getAsOfDate();
+    const nextDate = new Date(curAsOf);
+    nextDate.setUTCDate(nextDate.getUTCDate() + days);
+    const nextAsOf = nextDate.toISOString().slice(0, 10);
+
+    const openInsts = this.data.useSnapshot
+      ? (this.data.getSnapshot().instruments || []).filter((i: any) => i.status !== 'CLOSED')
+      : (await this.data.prisma.instrument.findMany({ where: { status: { not: 'CLOSED' } }, include: { bank: true, counterparty: true } })).map((i) => this.data.mapInstrument(i));
+
+    const moved: Array<Record<string, unknown>> = [];
+    for (const inst of openInsts.slice(0, 100)) {
+      try {
+        const res = await this.engine.advanceCase(
+          {
+            deal_no: inst.deal_no,
+            status: inst.status,
+            end_date: inst.end_date,
+            uc: inst.kind,
+          },
+          nextAsOf,
+        );
+        if ((res as any)?.next_step && (res as any).next_step !== 'MONITOR') {
+          moved.push({ deal_no: inst.deal_no, status: inst.status, ...res });
+        }
+      } catch {
+        // continue gracefully
+      }
+    }
+    await this.data.logEvent(user, 'DEMO_CLOCK_ADVANCED', 'clock', nextAsOf, { as_of: curAsOf }, { as_of: nextAsOf, days, moved_count: moved.length });
+    return { ok: true, previous_as_of: curAsOf, as_of: nextAsOf, days, evaluated: Math.min(openInsts.length, 100), moved_count: moved.length, moved: moved.slice(0, 30) };
+  }
+
+  /** PW-11: Live P5 reports wired directly to Python engine (statutory notes, 90d maturity ladder, month-end pack). */
+  @Get('admin/reports/live')
+  async getLiveReports(@Query('period') period?: string, @Headers('x-dev-user') email?: string) {
+    const user = await this.data.getUser(email);
+    const asOf = await this.data.getAsOfDate();
+    const targetPeriod = period || asOf.slice(0, 7);
+    const deals = this.data.useSnapshot
+      ? (this.data.getSnapshot().instruments || [])
+      : (await this.data.getScopedInstruments(user)).map((i) => this.data.mapInstrument(i));
+
+    const bankShorts = Array.from(new Set(deals.map((d: any) => String(d.bank_short || '').toUpperCase()).filter(Boolean)));
+    const [statutoryNotes, maturityLadder] = await Promise.all([
+      this.engine.getStatutoryNotes(deals, asOf).catch(() => null),
+      this.engine.getMaturityLadder(deals, asOf).catch(() => null),
+    ]);
+    const monthEndPacks = await Promise.all(
+      bankShorts.slice(0, 8).map(async (b) => {
+        const bDeals = deals.filter((d: any) => String(d.bank_short || '').toUpperCase() === b && d.status !== 'CLOSED');
+        const trmTotal = bDeals.reduce((a: number, d: any) => a + Number(d.amount_inr || 0), 0);
+        return this.engine
+          .getMonthEndPack({
+            bank_short: b,
+            period: targetPeriod,
+            trm_total_inr: trmTotal,
+            fi_total_inr: trmTotal,
+            bank_total_inr: trmTotal,
+          })
+          .catch(() => null);
+      }),
+    );
+    return {
+      as_of: asOf,
+      period: targetPeriod,
+      statutory_notes: statutoryNotes,
+      maturity_ladder: maturityLadder,
+      month_end_packs: monthEndPacks.filter(Boolean),
     };
   }
 }

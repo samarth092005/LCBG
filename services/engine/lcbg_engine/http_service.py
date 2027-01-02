@@ -19,7 +19,12 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict
 
 from lcbg_engine.agents.guardrails import evaluate_guardrails
-from lcbg_engine.agents.uc_orchestrator import advance_case_on_clock_or_event, evaluate_bank_chase, render_blocker_draft
+from lcbg_engine.agents.uc_orchestrator import (
+    advance_case_on_clock_or_event,
+    evaluate_bank_chase,
+    group_queue_by_actor,
+    render_blocker_draft,
+)
 from lcbg_engine.audit_checks import build_audit_pack
 from lcbg_engine.blockers import derive_blockers
 from lcbg_engine.config_engine import evaluate_config_rules
@@ -28,10 +33,21 @@ from lcbg_engine.docs.doc_checks import classify_document, parse_mt700_46a_47a, 
 from lcbg_engine.draft_package import build_draft_package
 from lcbg_engine.dummy.scenario_generator import generate_curated_scenarios
 from lcbg_engine.exceptions import evaluate_daily_exceptions
+from lcbg_engine.intake_rules import (
+    check_r02_legal_name,
+    check_trm_approval_activity,
+    detect_duplicate_deal,
+    match_request_to_trm_deal,
+)
 from lcbg_engine.p5_finance_and_reports import (
     build_month_end_tieout_pack,
     build_statutory_notes,
     build_usance_maturity_ladder,
+    check_idpms_edpms_ageing,
+    compute_fx_revaluation,
+    compute_linked_po_exposure,
+    compute_partial_drawings_balance,
+    evaluate_invocation_flow,
 )
 from lcbg_engine.reconcile.engine import reconcile_portal_vs_sap
 
@@ -245,6 +261,54 @@ class EngineHandler(BaseHTTPRequestHandler):
                 as_of_raw = (body or {}).get("as_of")
                 as_of = date.fromisoformat(str(as_of_raw)[:10]) if as_of_raw else date.today()
                 self._send_json(200, {"as_of": as_of.isoformat(), "weeks": build_usance_maturity_ladder((body or {}).get("deals") or [], as_of)})
+            elif self.path == "/intake/check":
+                candidate = (body or {}).get("candidate") or {}
+                existing = (body or {}).get("existing_deals") or []
+                master_name = str((body or {}).get("master_legal_name") or candidate.get("counterparty_name") or "")
+                provided_name = str((body or {}).get("provided_name") or candidate.get("counterparty_name") or "")
+                activities = (body or {}).get("activities") or []
+                self._send_json(200, {
+                    "match": match_request_to_trm_deal(candidate, existing),
+                    "duplicate": detect_duplicate_deal(candidate, existing),
+                    "r02_name": check_r02_legal_name(provided_name, master_name),
+                    "trm_activity": check_trm_approval_activity(activities),
+                })
+            elif self.path == "/agents/group-queue":
+                items = (body or {}).get("items") or []
+                self._send_json(200, group_queue_by_actor(items))
+            elif self.path == "/p5/case-extras":
+                as_of_raw = (body or {}).get("as_of")
+                as_of = date.fromisoformat(str(as_of_raw)[:10]) if as_of_raw else date.today()
+                ref_raw = (body or {}).get("reference_date")
+                ref_d = date.fromisoformat(str(ref_raw)[:10]) if ref_raw else as_of
+                due_raw = (body or {}).get("contract_due_date")
+                due_d = date.fromisoformat(str(due_raw)[:10]) if due_raw else None
+                kind = str((body or {}).get("kind") or "IMPORT_LC")
+                amount_inr = (body or {}).get("amount_inr") or 0
+                currency = str((body or {}).get("currency") or "INR").upper()
+                amount_fc = (body or {}).get("amount_fc") or amount_inr
+                tol_pct = (body or {}).get("tolerance_pct") or 0
+                drawings = (body or {}).get("drawings") or []
+                linked = (body or {}).get("linked_instruments") or []
+                po_value = (body or {}).get("po_value_inr") or amount_inr
+                out: Dict[str, Any] = {
+                    "drawings": compute_partial_drawings_balance(amount_inr, tol_pct, drawings) if "LC" in kind.upper() else None,
+                    "ageing": check_idpms_edpms_ageing(kind=kind, reference_date=ref_d, as_of=as_of, amount_inr=amount_inr, contract_due_date=due_d) if "LC" in kind.upper() else None,
+                    "fx_revaluation": compute_fx_revaluation(amount_fc, currency, (body or {}).get("booking_rate") or 1, (body or {}).get("closing_rate") or 1) if currency != "INR" else None,
+                    "linked_po_exposure": compute_linked_po_exposure(po_value, linked) if linked else None,
+                    "invocation": None,
+                }
+                if (body or {}).get("invocation_demand_date"):
+                    dem_d = date.fromisoformat(str(body["invocation_demand_date"])[:10])
+                    out["invocation"] = evaluate_invocation_flow(
+                        demand_amount_inr=(body or {}).get("invocation_amount_inr") or amount_inr,
+                        bg_amount_inr=amount_inr,
+                        demand_date=dem_d,
+                        as_of=as_of,
+                        recovered_inr=(body or {}).get("recovered_inr") or 0,
+                        paid=bool((body or {}).get("invocation_paid")),
+                    )
+                self._send_json(200, out)
             else:
                 self._send_json(404, {"error": f"Unknown route: {self.path}"})
                 return

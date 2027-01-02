@@ -102,7 +102,15 @@ export const InstrumentDetailPage: React.FC<{
     }
   };
 
-  useEffect(() => { load(); }, [id, user.email]);
+  const [p2Checks, setP2Checks] = useState<any>(null);
+  const [p5Extras, setP5Extras] = useState<any>(null);
+  const [draftLetter, setDraftLetter] = useState<any>(null);
+
+  useEffect(() => {
+    load();
+    apiFetch(`/instruments/${id}/p2-checks`, user.email).then(setP2Checks).catch(() => setP2Checks(null));
+    apiFetch(`/instruments/${id}/p5-extras`, user.email).then(setP5Extras).catch(() => setP5Extras(null));
+  }, [id, user.email]);
 
   const openLetter = (type: string) => {
     apiFetch(`/instruments/${id}/draft-letter?type=${type}`, user.email)
@@ -381,6 +389,57 @@ export const InstrumentDetailPage: React.FC<{
           >
             {inst.one_line_summary || `${inst.bank_ref_no || inst.deal_no} (${String(inst.status || '').replace(/_/g, ' ')}) — ${inst.open_item || 'Next move: ' + (inst.owner || 'Treasury Ops')}${inst.end_date ? ` · valid until ${inst.end_date}` : ''}.`}
           </div>
+          {/* PW-7 / PW-9 / PW-12: Compact Trade Controls strip from live engine endpoints */}
+          {(p2Checks || p5Extras) && (
+            <div style={{ marginTop: '0.5rem', display: 'flex', flexWrap: 'wrap', gap: '0.6rem', alignItems: 'center', fontSize: 11.5 }}>
+              {p2Checks?.extend_or_release?.options?.[0] && (
+                <span className="m-chip m-chip-neutral">
+                  Extend 6m cost: ₹{Number(p2Checks.extend_or_release.options[0].estimated_cost_inr || 0).toLocaleString('en-IN')} ({p2Checks.extend_or_release.options[0].commission_rate_pct}%)
+                </span>
+              )}
+              {p2Checks?.received_bg_gate && (
+                <span className={`m-chip ${p2Checks.received_bg_gate.verified ? 'm-chip-ok' : 'm-chip-warn'}`}>
+                  Received BG: {p2Checks.received_bg_gate.verified ? 'Verified' : 'Advance blocked · 5d SLA'}
+                </span>
+              )}
+              {p5Extras?.drawings && (
+                <span className="m-chip m-chip-neutral">
+                  LC Balance: ₹{Number(p5Extras.drawings.remaining_balance || 0).toLocaleString('en-IN')}
+                </span>
+              )}
+              {p5Extras?.ageing && (
+                <span className={`m-chip ${p5Extras.ageing.flagged ? 'm-chip-warn' : 'm-chip-neutral'}`}>
+                  {p5Extras.ageing.regime}: {p5Extras.ageing.age_days}d ({p5Extras.ageing.bucket})
+                </span>
+              )}
+              <button
+                type="button"
+                className="m-btn m-btn-ghost m-btn-sm"
+                onClick={async () => {
+                  try {
+                    const res = await apiFetch(`/instruments/${id}/draft-letter`, user.email, {
+                      method: 'POST',
+                      body: JSON.stringify({ blocker_type: 'CHASE' }),
+                    });
+                    setDraftLetter(res);
+                  } catch {
+                    setDraftLetter(null);
+                  }
+                }}
+              >
+                Draft chase letter
+              </button>
+            </div>
+          )}
+          {draftLetter && (
+            <div className="card" style={{ marginTop: '0.5rem', padding: '0.65rem 0.85rem', fontSize: 12, maxWidth: 680 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
+                <strong>{draftLetter.subject}</strong>
+                <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => setDraftLetter(null)}>Close</button>
+              </div>
+              <pre style={{ whiteSpace: 'pre-wrap', margin: 0, fontFamily: 'inherit', color: 'var(--m-muted)' }}>{draftLetter.body}</pre>
+            </div>
+          )}
         </div>
         {isOperator && (
           <div style={{ position: 'relative' }}>

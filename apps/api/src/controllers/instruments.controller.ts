@@ -1770,7 +1770,10 @@ export class InstrumentsController {
     if (!inst) throw new NotFoundException('Instrument not found');
     const amt = Number(inst.amount_inr || inst.amount || 0);
     const rate = Number(inst.commission_rate ?? 0);
-    const extendCost6m = Math.round(amt * (rate / 100) * 0.5 * 100) / 100;
+    // PW-6: commission_rate is stored as a fraction (e.g. 0.012 = 1.2%); do NOT divide fractions by 100.
+    const rateFrac = rate > 0 && rate < 1 ? rate : rate / 100;
+    const ratePctDisplay = Math.round(rateFrac * 10000) / 100;
+    const extendCost6m = Math.round(amt * rateFrac * 0.5 * 100) / 100;
     const isBg = String(inst.kind || '').toUpperCase().includes('BG');
     const isReceivedBg = String(inst.kind || '').toUpperCase() === 'RECEIVED_BG';
     const docs = new Set((inst.docs || []).map((d: string) => String(d).toUpperCase()));
@@ -1781,10 +1784,10 @@ export class InstrumentsController {
       extend_or_release: isBg
         ? {
             options: [
-              { code: 'EXTEND_6M', label: 'Extend 6 months', estimated_cost_inr: extendCost6m, commission_rate_pct: rate },
+              { code: 'EXTEND_6M', label: 'Extend 6 months', estimated_cost_inr: extendCost6m, commission_rate_pct: ratePctDisplay },
               { code: 'RELEASE', label: 'Obtain release & close', estimated_cost_inr: 0, limit_freed_inr: amt },
             ],
-            recommendation: rate > 0 ? 'Compare contract need vs renewal cost' : 'Commission rate missing — needs review',
+            recommendation: rateFrac > 0 ? 'Compare contract need vs renewal cost' : 'Commission rate missing — needs review',
           }
         : null,
       received_bg_gate: isReceivedBg
@@ -1808,5 +1811,67 @@ export class InstrumentsController {
         CLOSURE_NO_ORIGINAL: 'GATE_5_CLOSURE_NO_ORIGINAL',
       },
     };
+  }
+
+  /** PW-12: Live P5 extras (partial drawings balance, IDPMS/EDPMS ageing, FX reval, linked PO, invocation). */
+  @Get('instruments/:id/p5-extras')
+  async getP5Extras(@Param('id') id: string, @Headers('x-dev-user') email?: string) {
+    await this.data.getUser(email);
+    const asOf = await this.data.getAsOfDate();
+    let inst: any = null;
+    if (this.data.useSnapshot) {
+      inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+    } else {
+      const isNum = /^\d+$/.test(id);
+      const dbInst = await this.data.prisma.instrument.findFirst({
+        where: isNum ? { OR: [{ id: BigInt(id) }, { dealNo: id }] } : { dealNo: id },
+        include: { bank: true, counterparty: true, documents: true },
+      });
+      if (dbInst) inst = this.data.mapInstrument(dbInst);
+    }
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const extras = await this.engine.getP5CaseExtras({
+      as_of: asOf,
+      kind: inst.kind,
+      amount_inr: Number(inst.amount_inr || inst.amount || 0),
+      amount_fc: Number(inst.amount || inst.amount_inr || 0),
+      currency: inst.currency || 'INR',
+      tolerance_pct: Number(inst.tolerance_pct || 0),
+      reference_date: inst.start_date || asOf,
+      contract_due_date: inst.end_date || null,
+      drawings: inst.drawings || [],
+      linked_instruments: [],
+    });
+    return { deal_no: inst.deal_no, as_of: asOf, ...extras };
+  }
+
+  /** PW-9: Generate a deterministic draft bank letter for any blocker (human sends; never auto-sent). */
+  @Post('instruments/:id/draft-letter')
+  async draftBlockerLetter(
+    @Param('id') id: string,
+    @Body() body: { blocker_type?: string; new_expiry_date?: string; extend_cost_inr?: number },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    let inst: any = null;
+    if (this.data.useSnapshot) {
+      inst = (this.data.getSnapshot().instruments || []).find((i: any) => String(i.id) === id || i.deal_no === id);
+    } else {
+      const isNum = /^\d+$/.test(id);
+      const dbInst = await this.data.prisma.instrument.findFirst({
+        where: isNum ? { OR: [{ id: BigInt(id) }, { dealNo: id }] } : { dealNo: id },
+        include: { bank: true, counterparty: true },
+      });
+      if (dbInst) inst = this.data.mapInstrument(dbInst);
+    }
+    if (!inst) throw new NotFoundException('Instrument not found');
+    const draft = await this.engine.draftLetter({
+      blocker_type: body?.blocker_type || 'CHASE',
+      deal: inst,
+      new_expiry_date: body?.new_expiry_date,
+      extend_cost_inr: body?.extend_cost_inr,
+    });
+    await this.data.logEvent(user, 'DRAFT_LETTER_GENERATED', 'instrument', String(inst.id), null, { blocker_type: body?.blocker_type || 'CHASE' });
+    return { deal_no: inst.deal_no, ...draft };
   }
 }

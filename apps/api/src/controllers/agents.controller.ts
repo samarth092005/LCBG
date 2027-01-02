@@ -454,7 +454,7 @@ export class AgentsController {
     @Headers('x-dev-user') email?: string,
   ) {
     const user = await this.data.getUser(email);
-    this.auth.assertCanWrite(user.role);
+    this.auth.assertMakerOnly(user.role, 'creating approval proposals');
     const gate = normalizeGateName(body.gate || body.proposal_type || body.agent);
     if (this.data.useSnapshot && body.deal_no) {
       const existingPending = (this.data.getSnapshot().agent_proposals || []).find(

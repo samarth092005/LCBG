@@ -213,4 +213,111 @@ export class EngineClientService {
     ].join('\n');
     return runPythonJson<T>(script, { instruments }, 10000);
   }
+
+  private async postJson<T>(path: string, body: Record<string, unknown>, timeoutMs = 10000): Promise<T> {
+    if (!this.baseUrl) {
+      throw new Error(`ENGINE_URL is not configured for ${path}`);
+    }
+    const resp = await fetch(`${this.baseUrl}${path}`, {
+      method: 'POST',
+      headers: this.headers,
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!resp.ok) {
+      throw new Error(`Engine HTTP ${path} failed: ${resp.status}`);
+    }
+    return (await resp.json()) as T;
+  }
+
+  /** PW-3: Classify uploaded document text against declared slot. */
+  async classifyDocument<T = Record<string, unknown>>(text: string, declaredSlot?: string): Promise<T> {
+    return this.postJson<T>('/docs/classify', { text, declared_slot: declaredSlot });
+  }
+
+  /** PW-3: Cross-document LC checks (46A / invoice / BL / BoE). */
+  async checkDocuments<T = Record<string, unknown>>(
+    lc: Record<string, unknown>,
+    docs: Array<Record<string, unknown>>,
+    requiredDocTypes?: string[],
+  ): Promise<T> {
+    return this.postJson<T>('/docs/check', { lc, docs, required_doc_types: requiredDocTypes });
+  }
+
+  /** PW-3: Parse MT700 46A/47A required documents checklist. */
+  async parseMt700_46a<T = Record<string, unknown>>(text: string): Promise<T> {
+    return this.postJson<T>('/docs/parse-46a', { text });
+  }
+
+  /** PW-4: Intake rules (TRM matching, duplicate check, R02 legal name, 01/02 activities). */
+  async evaluateIntake<T = Record<string, unknown>>(payload: {
+    candidate: Record<string, unknown>;
+    existing_deals: Array<Record<string, unknown>>;
+    master_legal_name?: string;
+    provided_name?: string;
+    activities?: Array<Record<string, unknown>>;
+  }): Promise<T> {
+    return this.postJson<T>('/intake/check', payload);
+  }
+
+  /** PW-9: Deterministic UC orchestrator advance on clock or event. */
+  async advanceCase<T = Record<string, unknown>>(deal: Record<string, unknown>, asOf: string, event?: string): Promise<T> {
+    return this.postJson<T>('/agents/advance', { deal, as_of: asOf, event });
+  }
+
+  /** PW-9: Bank chase day 3/7/12 tracker. */
+  async evaluateChase<T = Record<string, unknown>>(sentDate: string, asOf: string, replied = false): Promise<T> {
+    return this.postJson<T>('/agents/chase', { sent_date: sentDate, as_of: asOf, replied });
+  }
+
+  /** PW-9: Blocker draft letter generator (human sends; never auto-sent). */
+  async draftLetter<T = Record<string, unknown>>(payload: {
+    blocker_type: string;
+    deal: Record<string, unknown>;
+    new_expiry_date?: string;
+    extend_cost_inr?: number;
+  }): Promise<T> {
+    return this.postJson<T>('/agents/draft-letter', payload);
+  }
+
+  /** PW-10: Group queue items by who must act (BANK/COUNTERPARTY/OUR_TEAM/DATA). */
+  async groupQueue<T = Record<string, Array<Record<string, unknown>>>>(
+    items: Array<Record<string, unknown>>,
+  ): Promise<T> {
+    return this.postJson<T>('/agents/group-queue', { items });
+  }
+
+  /** PW-11: Month-end tie-out pack per bank with sign-off lock. */
+  async getMonthEndPack<T = Record<string, unknown>>(payload: {
+    bank_short: string;
+    period: string;
+    trm_total_inr: number;
+    fi_total_inr: number;
+    bank_total_inr: number;
+    breaks?: Array<Record<string, unknown>>;
+    signed_by?: string | null;
+  }): Promise<T> {
+    return this.postJson<T>('/reports/month-end-pack', payload);
+  }
+
+  /** PW-11: Schedule III / Ind AS 37 / Ind AS 109 / Ind AS 7 statutory notes. */
+  async getStatutoryNotes<T = Record<string, unknown>>(
+    deals: Array<Record<string, unknown>>,
+    asOf: string,
+  ): Promise<T> {
+    return this.postJson<T>('/reports/statutory-notes', { deals, as_of: asOf });
+  }
+
+  /** PW-11: 90-day weekly usance maturity ladder. */
+  async getMaturityLadder<T = Record<string, unknown>>(
+    deals: Array<Record<string, unknown>>,
+    asOf: string,
+  ): Promise<T> {
+    return this.postJson<T>('/reports/maturity-ladder', { deals, as_of: asOf });
+  }
+
+  /** PW-12: Partial drawings, IDPMS/EDPMS ageing, FX revaluation, linked PO & invocation flow. */
+  async getP5CaseExtras<T = Record<string, unknown>>(payload: Record<string, unknown>): Promise<T> {
+    return this.postJson<T>('/p5/case-extras', payload);
+  }
 }

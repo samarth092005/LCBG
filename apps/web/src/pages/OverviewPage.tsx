@@ -180,6 +180,53 @@ export const OverviewPage: React.FC<{
         </div>
       )}
 
+      {/* PW-10: CFO Summary & Queue by Owner */}
+      {data.cfoSummary && (
+        <div className="card" style={{ marginBottom: '1.25rem', padding: '0.9rem 1.15rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '0.65rem' }}>
+            <div>
+              <div style={{ fontSize: 13, fontWeight: 600 }}>CFO View · Decisions &amp; Queue by Owner</div>
+              <div className="card-sub">
+                {data.cfoSummary.pendingDecisions} pending decision{data.cfoSummary.pendingDecisions === 1 ? '' : 's'} waiting on Vikram Mehta
+              </div>
+            </div>
+            {user.role === 'APPROVER' && (
+              <button
+                type="button"
+                className="m-btn m-btn-ghost m-btn-sm"
+                onClick={async () => {
+                  try {
+                    const res = await apiFetch('/admin/demo/advance-clock', user.email, {
+                      method: 'POST',
+                      body: JSON.stringify({ days: 7 }),
+                    });
+                    alert(`Clock moved to ${res.as_of}. ${res.moved_count} open case(s) triggered.`);
+                  } catch (e: unknown) {
+                    alert(e instanceof Error ? e.message : 'Clock advance failed');
+                  }
+                }}
+              >
+                Advance clock +7d
+              </button>
+            )}
+          </div>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.5rem', fontSize: 12.5 }}>
+            <span>Limit tied up: <strong className="mono">{formatInrShort(data.cfoSummary.limitTiedUpInr)}</strong></span>
+            <span>Margin blocked: <strong className="mono">{formatInrShort(data.cfoSummary.marginBlockedInr)}</strong></span>
+            <span>Dead BG comm.: <strong className="mono" style={{ color: 'var(--m-rose)' }}>{formatInrShort(data.cfoSummary.deadBgCommissionInr)}</strong></span>
+            <span>Freed YTD: <strong className="mono">{formatInrShort(data.cfoSummary.freedThisMonthInr)}</strong></span>
+          </div>
+          {data.queueByActor && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '0.65rem', fontSize: 11.5, color: 'var(--m-muted)' }}>
+              <span>Bank: <strong>{(data.queueByActor.BANK || []).length}</strong></span>
+              <span>Counterparty: <strong>{(data.queueByActor.COUNTERPARTY || []).length}</strong></span>
+              <span>Our team: <strong>{(data.queueByActor.OUR_TEAM || []).length}</strong></span>
+              <span>Data: <strong>{(data.queueByActor.DATA || []).length}</strong></span>
+            </div>
+          )}
+        </div>
+      )}
+
       {/* 2 Side-by-Side Charts */}
       <div className="grid-2" style={{ marginBottom: '1.25rem' }}>
         <div className="card">

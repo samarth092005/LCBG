@@ -36,6 +36,7 @@ import {
 import { getRepoRoot, runPythonJson } from '../common/python-runner';
 import { assertFileValid, getDataDir, sha256Buffer } from '../common/upload.util';
 import { DataService, serializeJson } from '../data.service';
+import { EngineClientService } from '../engine-client.service';
 import { renderDraftLetter } from '../mail/templates';
 import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from '../reports.service';
 
@@ -49,6 +50,7 @@ export class DashboardController {
     private readonly reports: ReportsService,
     private readonly ai: AiService,
     private readonly auth: AuthService,
+    private readonly engine: EngineClientService,
   ) {}
 
   @Get('dashboard/summary')
@@ -316,6 +318,28 @@ export class DashboardController {
         status: a.status,
         recommended_action: a.recommendedAction,
       })),
+      cfoSummary: {
+        limitTiedUpInr: Math.round(overdue.reduce((a, b) => a + Number(b.amount_inr || 0), 0)),
+        marginBlockedInr: Math.round(open.reduce((a, b) => a + Number(b.required_margin_inr || 0), 0)),
+        deadBgCommissionInr: Math.round(overdue.reduce((a, b) => a + Number(b.commission_wasted_to_date || 0), 0)),
+        freedThisMonthInr: Math.round(releasedRows.reduce((a, b) => a + Number(b.limitFreedInr || 0), 0)),
+        pendingDecisions: await this.data.prisma.agentProposal.count({ where: { status: 'PENDING' } }),
+      },
+      queueByActor: await this.engine
+        .groupQueue(
+          openAlerts.map((a) => ({
+            id: Number(a.id),
+            title: a.title,
+            deal_no: a.instrument?.dealNo || null,
+            owner: (a as any).owner || (String(a.title || '').toLowerCase().includes('bank') ? 'BANK' : 'OUR_TEAM'),
+          })),
+        )
+        .catch(() => ({
+          BANK: openAlerts.filter((a) => String(a.title || '').toLowerCase().includes('bank')).map((a) => ({ id: Number(a.id), title: a.title, deal_no: a.instrument?.dealNo || null })),
+          COUNTERPARTY: [],
+          OUR_TEAM: openAlerts.filter((a) => !String(a.title || '').toLowerCase().includes('bank')).map((a) => ({ id: Number(a.id), title: a.title, deal_no: a.instrument?.dealNo || null })),
+          DATA: [],
+        })),
     });
   }
 

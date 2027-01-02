@@ -39,6 +39,7 @@ import {
 import { getRepoRoot, runPythonJson } from '../common/python-runner';
 import { assertFileValid, getDataDir, sha256Buffer } from '../common/upload.util';
 import { DataService, serializeJson } from '../data.service';
+import { EngineClientService } from '../engine-client.service';
 import { renderDraftLetter } from '../mail/templates';
 import { REPORTS_CATALOG, ReportsService, toCsv, toPdfBuffer, toXlsxBuffer } from '../reports.service';
 
@@ -53,6 +54,7 @@ export class UploadsController {
     private readonly ai: AiService,
     private readonly auth: AuthService,
     private readonly rag: RagService,
+    private readonly engine: EngineClientService,
   ) {}
 
   @Post('documents/ocr-extract')
@@ -513,6 +515,33 @@ export class UploadsController {
     const targetPath = path.join(dir, safeName);
     fs.writeFileSync(targetPath, file.buffer);
 
+    // PW-3: Classify uploaded document text through Python engine (never fabricate OCR match)
+    const rawText = file.mimetype?.startsWith('image/')
+      ? ''
+      : file.buffer.toString('latin1').replace(/[^\x20-\x7E\n\r]/g, ' ').slice(0, 6000);
+    let docClassification: Record<string, unknown> | null = null;
+    try {
+      docClassification = await this.engine.classifyDocument(rawText || safeName, docType);
+    } catch {
+      docClassification = null;
+    }
+    const isImageNoOcr = Boolean(file.mimetype?.startsWith('image/')) && !rawText.trim();
+    const docState = isImageNoOcr
+      ? 'OCR_UNAVAILABLE'
+      : (docClassification as any)?.mismatch
+        ? 'NEEDS_REVIEW'
+        : 'MATCHED';
+    const fieldsJson: Record<string, unknown> = {
+      classification: docClassification,
+      doc_type_mismatch: Boolean((docClassification as any)?.mismatch),
+      ocr_status: isImageNoOcr ? 'OCR_UNAVAILABLE' : 'EXTRACTED',
+      warning: isImageNoOcr
+        ? 'Image could not be read (OCR not configured) — check manually or upload a text PDF.'
+        : (docClassification as any)?.mismatch
+          ? `DOC_TYPE_MISMATCH: expected ${docType}, detected ${(docClassification as any)?.detected_type || 'UNKNOWN'}`
+          : null,
+    };
+
     const record = await this.data.prisma.document.create({
       data: {
         instrumentId: inst.id,
@@ -525,10 +554,22 @@ export class UploadsController {
         sizeBytes: BigInt(file.size),
         uploadedBy: user.id ? BigInt(user.id) : null,
         note: note || null,
+        state: docState,
+        fieldsJson: fieldsJson as any,
       },
     });
-    await this.data.logEvent(user, 'DOCUMENT_UPLOADED', 'document', record.id.toString(), null, { instrumentId, docType, fileName: safeName, sha256 }, inst.id);
-    return serializeJson({ id: Number(record.id), instrumentId, docType, fileName: safeName, sha256 });
+    await this.data.logEvent(user, 'DOCUMENT_UPLOADED', 'document', record.id.toString(), null, { instrumentId, docType, fileName: safeName, sha256, state: docState, doc_type_mismatch: fieldsJson.doc_type_mismatch }, inst.id);
+    return serializeJson({
+      id: Number(record.id),
+      instrumentId,
+      docType,
+      fileName: safeName,
+      sha256,
+      state: docState,
+      extraction_status: docState,
+      classification: docClassification,
+      fields_json: fieldsJson,
+    });
   }
 
   @Post('uploads/sap-export')

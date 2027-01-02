@@ -143,6 +143,13 @@ export const ReportsSetupPage: React.FC<{
     filterNote?: string;
   } | null>(null);
   const [downloadTarget, setDownloadTarget] = useState<CatalogItem | null>(null);
+  const [liveReports, setLiveReports] = useState<{
+    period?: string;
+    as_of?: string;
+    statutory_notes?: Record<string, unknown> | null;
+    maturity_ladder?: { weeks?: Array<Record<string, unknown>> } | null;
+    month_end_packs?: Array<Record<string, unknown>>;
+  } | null>(null);
   const [err, setErr] = useState('');
 
   useEffect(() => {
@@ -155,6 +162,9 @@ export const ReportsSetupPage: React.FC<{
       .catch((e: unknown) => {
         setErr(e instanceof Error ? e.message : 'Failed to load reports.');
       });
+    apiFetch('/admin/reports/live', user.email)
+      .then((res) => setLiveReports(res))
+      .catch(() => setLiveReports(null));
   }, [user.email]);
 
   const buildQuery = (fmt: string) => {
@@ -217,6 +227,36 @@ export const ReportsSetupPage: React.FC<{
       </div>
 
       {err && <div className="m-error" style={{ marginBottom: '0.85rem' }}>{err}</div>}
+
+      {/* PW-11: Live Engine P5 Statutory Notes & Month-end Packs */}
+      {liveReports && (
+        <div className="card" style={{ marginBottom: '1rem', padding: '0.9rem 1.15rem' }}>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem' }}>
+            <div>
+              <div style={{ fontSize: 13.5, fontWeight: 600 }}>Live Statutory Notes &amp; Month-end Pack ({liveReports.period})</div>
+              <div className="card-sub">Ind AS 37 / Ind AS 109 / Ind AS 7 · computed live by Python engine as of {liveReports.as_of}</div>
+            </div>
+            <span className="m-chip m-chip-neutral">{(liveReports.month_end_packs || []).length} banks</span>
+          </div>
+          {liveReports.statutory_notes && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.5rem', fontSize: 12.5, marginBottom: '0.5rem' }}>
+              <span>Ind AS 37 Contingent: <strong className="mono">₹{Number((liveReports.statutory_notes as any).ind_as_37_contingent_inr || 0).toLocaleString('en-IN')}</strong></span>
+              <span>Ind AS 109 Financial BG: <strong className="mono">₹{Number((liveReports.statutory_notes as any).ind_as_109_financial_bg_inr || 0).toLocaleString('en-IN')}</strong></span>
+              <span>LC Commitments: <strong className="mono">₹{Number((liveReports.statutory_notes as any).lc_commitments_inr || 0).toLocaleString('en-IN')}</strong></span>
+              <span>Restricted Margin FD: <strong className="mono">₹{Number((liveReports.statutory_notes as any).restricted_margin_fd_inr || 0).toLocaleString('en-IN')}</strong></span>
+            </div>
+          )}
+          {Array.isArray(liveReports.month_end_packs) && liveReports.month_end_packs.length > 0 && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', fontSize: 11.5 }}>
+              {liveReports.month_end_packs.map((p: any) => (
+                <span key={p.bank_short} className="m-chip m-chip-neutral">
+                  {p.bank_short}: ₹{(Number(p.trm_total_inr || 0) / 1e7).toFixed(2)} cr {p.locked ? '· Locked' : '· Open'}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
         {REPORT_GROUPS.map((group) => {
