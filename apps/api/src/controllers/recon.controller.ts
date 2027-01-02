@@ -291,7 +291,7 @@ export class ReconController {
       data: {
         period: body.period,
         openBreaks: openBreaks.length,
-        signedBy: user.id ? BigInt(user.id) : null,
+        signedBy: user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null,
       },
     });
     await this.data.logEvent(user, 'PERIOD_SIGNOFF', 'period_signoff', body.period, null, serializeJson(row));

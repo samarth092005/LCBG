@@ -236,7 +236,7 @@ export class UploadsController {
         statementDate: stmtDate ? new Date(stmtDate) : new Date(),
         fileName: safeName,
         sha256,
-        uploadedBy: user.id ? BigInt(user.id) : null,
+        uploadedBy: user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null,
         status: parsedRows.length > 0 ? 'PARSED' : 'NEEDS_REVIEW',
       },
     });
@@ -305,7 +305,7 @@ export class UploadsController {
               if (`${ch.itemCode} ${ch.itemLabel}`.toLowerCase().includes('margin') && !ch.done) {
                 await this.data.prisma.closureCheck.update({
                   where: { id: ch.id },
-                  data: { done: true, doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
+                  data: { done: true, doneBy: user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null, doneAt: new Date() },
                 });
                 checksTicked += 1;
               }
@@ -359,7 +359,7 @@ export class UploadsController {
             if (`${ch.itemCode} ${ch.itemLabel}`.toLowerCase().includes('commission') && !ch.done) {
               await this.data.prisma.closureCheck.update({
                 where: { id: ch.id },
-                data: { done: true, doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
+                data: { done: true, doneBy: user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null, doneAt: new Date() },
               });
               checksTicked += 1;
             }
@@ -665,7 +665,7 @@ export class UploadsController {
         sha256,
         mimeType: file.mimetype,
         sizeBytes: BigInt(file.size),
-        uploadedBy: user.id ? BigInt(user.id) : null,
+        uploadedBy: user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null,
         note: note || null,
         state: docState,
         fieldsJson: fieldsJson as any,
@@ -693,7 +693,7 @@ export class UploadsController {
           where: { instrumentId: inst.id, itemCode: { in: autoCodes } },
           data: {
             done: true,
-            doneBy: user.id ? BigInt(user.id) : null,
+            doneBy: user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null,
             doneAt: new Date(),
             evidenceDocumentId: record.id,
           },

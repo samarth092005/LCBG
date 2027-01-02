@@ -552,7 +552,7 @@ export class InstrumentsController {
     }
     const updated = await this.data.prisma.closureCheck.update({
       where: { instrumentId_itemCode: { instrumentId: BigInt(id), itemCode: code } },
-      data: { done: Boolean(body.done), doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
+      data: { done: Boolean(body.done), doneBy: user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null, doneAt: new Date() },
     });
     await this.data.logEvent(
       user,
@@ -586,7 +586,7 @@ export class InstrumentsController {
         holder: body.holder,
         since: body.since ? new Date(body.since) : new Date(),
         note: body.note || null,
-        recordedBy: user.id ? BigInt(user.id) : null,
+        recordedBy: user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null,
       },
     });
     await this.data.logEvent(user, 'CUSTODY_RECORDED', 'custody_log', row.id.toString(), null, body, BigInt(id));
@@ -2210,9 +2210,10 @@ export class InstrumentsController {
 
     // Tick ONLY the proof-backed checks whose doc is actually MATCHED
     const proofCheckCodes = isBg ? ['BG_1', 'BG_2', 'BG_3'] : ['LC_1', 'LC_2', 'LC_5'];
+    const doneById = user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null;
     await this.data.prisma.closureCheck.updateMany({
       where: { instrumentId: inst.id, itemCode: { in: proofCheckCodes } },
-      data: { done: true, doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
+      data: { done: true, doneBy: doneById, doneAt: new Date() },
     });
 
     const asOfStr = await this.data.getAsOfDate();

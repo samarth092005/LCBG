@@ -594,7 +594,7 @@ export class AgentsController {
       where: { id: existing.id },
       data: {
         status: 'APPROVED',
-        reviewedBy: user.id ? BigInt(user.id) : null,
+        reviewedBy: user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null,
         reviewNote: body?.note || 'Approved',
         reviewedAt: new Date(),
       },
@@ -667,7 +667,7 @@ export class AgentsController {
       where: { id: existing.id },
       data: {
         status: nextStatus,
-        reviewedBy: user.id ? BigInt(user.id) : null,
+        reviewedBy: user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null,
         reviewNote: noteText,
         reviewedAt: new Date(),
       },

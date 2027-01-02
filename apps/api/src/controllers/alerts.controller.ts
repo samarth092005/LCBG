@@ -285,7 +285,7 @@ export class AlertsController {
         decision: body.decision,
         decisionNote: body.note,
         status: 'ACTIONED',
-        decidedBy: user.id ? BigInt(user.id) : null,
+        decidedBy: user.id && /^\d+$/.test(String(user.id)) ? BigInt(user.id) : null,
         decidedAt: new Date(),
       },
     });
