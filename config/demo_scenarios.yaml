@@ -43,7 +43,7 @@ scenarios:
   docs_correct: PO, Pro forma invoice
   docs_wrong: ''
   open_item: Approve creation (Gate 1)
-  owner: CFO / Approver
+  owner: Vikram Mehta
   demo_point: Approver sees check results and recommendation on one line
   next_status: Approved - create in SAP
 - id: S003
@@ -219,7 +219,7 @@ scenarios:
   docs_correct: TRM deal
   docs_wrong: ''
   open_item: Record approval or reverse deal
-  owner: CFO / Approver
+  owner: Vikram Mehta
   demo_point: 'LC keyed straight into S21 with no Gate 1 and no TRM checker: exception'
   next_status: Active
 - id: S011
@@ -351,7 +351,7 @@ scenarios:
   docs_correct: MT700, B/L, Packing list
   docs_wrong: Invoice 6% above LC amount, tolerance 5%
   open_item: Decide waiver
-  owner: CFO / Approver
+  owner: Vikram Mehta
   demo_point: Invoice amount vs LC x (1 + 39A)
   next_status: Utilised
 - id: S017
@@ -373,7 +373,7 @@ scenarios:
   docs_correct: MT700, Invoice, Packing list
   docs_wrong: B/L on-board date 25 days before presentation
   open_item: Decide waiver
-  owner: CFO / Approver
+  owner: Vikram Mehta
   demo_point: 'Presented after 21 days from shipment: discrepant'
   next_status: Utilised
 - id: S018
@@ -395,7 +395,7 @@ scenarios:
   docs_correct: MT700, Invoice, Packing list
   docs_wrong: B/L on-board date after 44C
   open_item: Decide waiver
-  owner: CFO / Approver
+  owner: Vikram Mehta
   demo_point: B/L date, not invoice date, decides shipment (brief interpretation)
   next_status: Utilised
 - id: S019
@@ -461,7 +461,7 @@ scenarios:
   docs_correct: MT700, MT734, Invoice, B/L
   docs_wrong: Discrepancy notice lists 2 items
   open_item: Waive or reject
-  owner: CFO / Approver
+  owner: Vikram Mehta
   demo_point: 2-banking-day clock; waiver note drafted
   next_status: Utilised
 - id: S022
@@ -1165,7 +1165,7 @@ scenarios:
   docs_correct: Tender
   docs_wrong: ''
   open_item: Approve creation
-  owner: CFO / Approver
+  owner: Vikram Mehta
   demo_point: Bid / EMD BG, short validity
   next_status: Approved - create in SAP
 - id: S054
@@ -1292,12 +1292,12 @@ scenarios:
   expiry_offset_days: 365
   claim_expiry_offset_days: 455
   status: In approval
-  attention_flag: Needs CFO (above Rs 5 cr)
+  attention_flag: Needs Vikram Mehta (above Rs 5 cr)
   rules: R13
   docs_correct: Contract
   docs_wrong: ''
-  open_item: CFO approval
-  owner: CFO / Approver
+  open_item: Vikram Mehta approval
+  owner: Vikram Mehta
   demo_point: 'DoA: treasury head cannot approve this amount'
   next_status: Approved - create in SAP
 - id: S060
@@ -1407,8 +1407,8 @@ scenarios:
   docs_correct: BG copy
   docs_wrong: ''
   open_item: Decide today
-  owner: CFO / Approver
-  demo_point: Third reminder goes to CFO
+  owner: Vikram Mehta
+  demo_point: Third reminder goes to Vikram Mehta
   next_status: Released
 - id: S065
   group: 7
@@ -1451,7 +1451,7 @@ scenarios:
   docs_correct: Demand letter
   docs_wrong: ''
   open_item: Extend or pay, deadline 10 days
-  owner: CFO / Approver
+  owner: Vikram Mehta
   demo_point: Both options costed with deadline
   next_status: Extended
 - id: S067
@@ -1583,7 +1583,7 @@ scenarios:
   docs_correct: BG copy, Release letter, Cancellation advice
   docs_wrong: ''
   open_item: Confirm cancellation advice
-  owner: CFO / Approver
+  owner: Vikram Mehta
   demo_point: Maker uploads, checker confirms
   next_status: Closed
 - id: S073
@@ -1627,7 +1627,7 @@ scenarios:
   docs_correct: Release letter, Indemnity bond
   docs_wrong: ''
   open_item: Closure without original (gate)
-  owner: CFO / Approver
+  owner: Vikram Mehta
   demo_point: Alternate closure path with indemnity
   next_status: Closed
 - id: S075
@@ -1649,7 +1649,7 @@ scenarios:
   docs_correct: Demand letter
   docs_wrong: ''
   open_item: Respond to invocation
-  owner: CFO / Approver
+  owner: Vikram Mehta
   demo_point: Immediate escalation; validity of demand checked
   next_status: Closed
 - id: S076

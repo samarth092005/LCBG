@@ -99,7 +99,7 @@ export const PortfolioPage: React.FC<{
     }
     if (r.status === 'OVERDUE_FOR_CLOSURE' || r.status === 'EXPIRED') return 'Send cancellation request';
     if (r.status === 'READY_TO_CLOSE') return r.kind === 'RECEIVED_BG' ? 'Return original BG / close' : 'Collect bank cancellation';
-    if (r.status === 'INVOKED') return 'Legal / CFO decision needed';
+    if (r.status === 'INVOKED') return 'Legal / Treasury decision needed';
     if (r.status === 'PAYMENT_DUE') return 'Arrange payment funds';
     if (r.status === 'IN_CLAIM_PERIOD') return 'Get original / release back';
     if (r.status === 'EXPIRING_SOON') return 'Decide extend or release';

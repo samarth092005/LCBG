@@ -46,7 +46,7 @@ const SUGGESTIONS = [
   'Which BGs are overdue and how much margin can we free?',
   'Where is our bank limit utilisation tightest right now?',
   'Summarise our open reconciliation breaks.',
-  'Generate a short CFO narrative for month-end.',
+  'Generate a short executive narrative for month-end.',
 ];
 
 /** Pure React inline formatter: supports **bold** and `code` without dangerouslySetInnerHTML. */

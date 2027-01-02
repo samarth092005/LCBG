@@ -93,7 +93,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
             type="button"
             className="m-btn m-btn-soft"
             disabled={!isApprover}
-            title={!isApprover ? 'CFO / Approver (Vikram Mehta) required to run reconciliation' : undefined}
+            title={!isApprover ? 'Vikram Mehta required to run reconciliation' : undefined}
             onClick={() => apiFetch('/recon/run', user.email, { method: 'POST', body: JSON.stringify({}) })
               .then((res) => { setStatusMsg({ kind: 'ok', text: res?.message || 'Reconciliation finished.' }); onToast('Reconciliation complete.'); load(); })
               .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
@@ -132,7 +132,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
             disabled={!isApprover || openBreakCount > 0}
             title={
               !isApprover
-                ? 'Approver role required to sign off a period'
+                ? 'Vikram Mehta approval required to sign off a period'
                 : openBreakCount > 0
                   ? `Cannot sign off while ${openBreakCount} open break(s) remain`
                   : undefined
@@ -477,7 +477,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
                       type="button"
                       className="m-btn m-btn-primary m-btn-sm"
                       disabled={!isApprover}
-                      title={!isApprover ? 'Approver role required to accept breaks' : undefined}
+                      title={!isApprover ? 'Vikram Mehta required to accept breaks' : undefined}
                       onClick={() => apiFetch(`/recon/breaks/${selected.id}/accept`, user.email, { method: 'POST', body: JSON.stringify({ reason: note || 'Accepted by Approver' }) })
                         .then(() => { setNote(''); setStatusMsg({ kind: 'ok', text: 'Break accepted.' }); onToast('Break accepted.'); load(); })
                         .catch((e) => setStatusMsg({ kind: 'err', text: e.message }))}
@@ -495,7 +495,7 @@ export const ReconcilePage: React.FC<{ user: SessionUser; onToast: (msg: string)
       {sub === 'signoff' && (
         <div className="card">
           <h3 className="card-title" style={{ marginBottom: '0.5rem' }}>Period Sign-off History</h3>
-          <p className="card-sub" style={{ marginBottom: '1rem' }}>CFO / Approver (Vikram Mehta) can sign off a period only when zero open breaks exceed ₹1.00 L.</p>
+          <p className="card-sub" style={{ marginBottom: '1rem' }}>Vikram Mehta can sign off a period only when zero open breaks exceed ₹1.00 L.</p>
           {signoffs.length === 0 ? (
             <p className="card-sub">No periods signed off yet.</p>
           ) : (

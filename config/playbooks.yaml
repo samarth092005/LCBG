@@ -196,7 +196,7 @@ playbooks:
   BG_ORIGINAL_LOST:
     kinds: [ISSUED_BG, SBLC]
     headline: "Original BG lost — close without original (gate)"
-    why: "Requires indemnity bond and CFO/Legal approval gate (Gate 5)."
+    why: "Requires indemnity bond and Vikram Mehta / Legal approval gate (Gate 5)."
     next_status: CLOSED
     options:
       - { code: CLOSE_NO_ORIG, label: "Close without original (Gate 5)", action: gate5_close, what_happens: "Creates indemnity bond approval request.", then: "Awaiting approval", needs_approval: true }

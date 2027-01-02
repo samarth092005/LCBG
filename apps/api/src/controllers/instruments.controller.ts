@@ -2027,6 +2027,239 @@ export class InstrumentsController {
     return { deal_no: inst.deal_no, ...draft };
   }
 
+  /** Proof-gated execution helper used by BOTH self-confirm (/decide) and approver approval (/approvals/:token/decide). */
+  private async executeOption(
+    inst: any,
+    optCode: string,
+    actor: any,
+    noteText: string,
+    asOfStr: string,
+    eventType: 'SELF_CONFIRMED' | 'APPROVED_BY',
+  ) {
+    const code = String(optCode || '').toUpperCase();
+    const isCancelOrRelease = ['RELEASE', 'LET_LAPSE', 'SEND_CANCEL_REQ', 'RETURN_ORIG', 'CLOSE_LC'].includes(code);
+
+    if (isCancelOrRelease) {
+      // NEVER close without proof! Move to awaiting bank cancellation advice.
+      const nextFlag = code === 'SEND_CANCEL_REQ' ? 'Awaiting bank cancellation' : 'Awaiting bank cancellation advice';
+      await this.data.prisma.instrument.update({
+        where: { id: inst.id },
+        data: { milestone: nextFlag },
+      });
+      await this.data.logEvent(
+        actor,
+        eventType,
+        'instrument',
+        inst.id.toString(),
+        { status: inst.status, milestone: inst.milestone },
+        {
+          summary: `${eventType} ${code.replace(/_/g, ' ')} by ${actor.name} — ${noteText}. Moved to "${nextFlag}" (cannot close until required proof docs are MATCHED).`,
+          status: inst.status,
+          milestone: nextFlag,
+          reason: noteText,
+          option_code: code,
+        },
+        inst.id,
+      );
+      return {
+        status: inst.status,
+        milestone: nextFlag,
+        message: `${eventType} — ${nextFlag}. Upload required MATCHED proof documents to close.`,
+      };
+    }
+
+    if (code === 'WAIVE') {
+      const nextFlag = 'Discrepancy waived — ready for payment';
+      const nextStatus = inst.status === 'DISCREPANCY' || inst.status === 'ACTIVE' ? 'UTILISED' : inst.status;
+      await this.data.prisma.instrument.update({
+        where: { id: inst.id },
+        data: { status: nextStatus, milestone: nextFlag },
+      });
+      // Resolve ONLY discrepancy blockers for this deal
+      await this.data.prisma.blocker.updateMany({
+        where: {
+          dealNo: inst.dealNo,
+          status: 'OPEN',
+          OR: [
+            { reasonCode: { contains: 'DISCREP', mode: 'insensitive' } },
+            { why: { contains: 'discrep', mode: 'insensitive' } },
+            { why: { contains: 'waive', mode: 'insensitive' } },
+          ],
+        },
+        data: {
+          status: 'RESOLVED',
+          resolvedBy: actor.email || actor.name,
+          resolvedAt: new Date(),
+          resolvedNote: `${eventType}: ${noteText}`,
+        },
+      });
+      await this.data.logEvent(
+        actor,
+        eventType,
+        'instrument',
+        inst.id.toString(),
+        { status: inst.status, milestone: inst.milestone },
+        {
+          summary: `${eventType} WAIVE discrepancy by ${actor.name} — ${noteText}. Discrepancy cleared; ready for payment.`,
+          status: nextStatus,
+          milestone: nextFlag,
+          reason: noteText,
+          option_code: code,
+        },
+        inst.id,
+      );
+      return {
+        status: nextStatus,
+        milestone: nextFlag,
+        message: `${eventType} — Discrepancy waived by ${actor.name}.`,
+      };
+    }
+
+    if (code === 'REJECT') {
+      const nextFlag = 'Presentation refused — returned to bank';
+      await this.data.prisma.instrument.update({
+        where: { id: inst.id },
+        data: { milestone: nextFlag },
+      });
+      await this.data.logEvent(
+        actor,
+        eventType,
+        'instrument',
+        inst.id.toString(),
+        { status: inst.status, milestone: inst.milestone },
+        { summary: `${eventType} REJECT presentation by ${actor.name} — ${noteText}`, milestone: nextFlag, option_code: code },
+        inst.id,
+      );
+      return { status: inst.status, milestone: nextFlag, message: `${eventType} — Presentation refused.` };
+    }
+
+    if (['EXTEND_6M', 'EXTEND_LC', 'EXTEND_SHIPMENT'].includes(code)) {
+      const nextFlag = 'Extension request sent to bank';
+      await this.data.prisma.instrument.update({
+        where: { id: inst.id },
+        data: { milestone: nextFlag },
+      });
+      await this.data.logEvent(
+        actor,
+        eventType,
+        'instrument',
+        inst.id.toString(),
+        { status: inst.status, milestone: inst.milestone },
+        { summary: `${eventType} ${code.replace(/_/g, ' ')} by ${actor.name} — ${noteText}`, milestone: nextFlag, option_code: code },
+        inst.id,
+      );
+      return { status: inst.status, milestone: nextFlag, message: `${eventType} — Extension request drafted.` };
+    }
+
+    await this.data.logEvent(
+      actor,
+      eventType,
+      'instrument',
+      inst.id.toString(),
+      null,
+      { summary: `${eventType} ${code.replace(/_/g, ' ')} by ${actor.name} — ${noteText}`, reason: noteText, option_code: code },
+      inst.id,
+    );
+    return { status: inst.status, milestone: inst.milestone, message: `${eventType} — ${code.replace(/_/g, ' ')}` };
+  }
+
+  /** Proof-gated closure: ONLY closes when required docs are MATCHED (never blind close). */
+  @Post('instruments/:id/confirm-close')
+  async confirmCloseWithProof(
+    @Param('id') id: string,
+    @Body() body: { note?: string },
+    @Headers('x-dev-user') email?: string,
+  ) {
+    const user = await this.data.getUser(email);
+    this.auth.assertCanWrite(user.role);
+    const isNum = /^\d+$/.test(id);
+    const inst = await this.data.prisma.instrument.findFirst({
+      where: isNum ? { OR: [{ id: BigInt(id) }, { dealNo: id }] } : { dealNo: id },
+      include: { documents: true, closureChecks: true },
+    });
+    if (!inst) throw new NotFoundException('Instrument not found');
+
+    const docs = inst.documents || [];
+    const matchedTypes = new Set(
+      docs
+        .filter((d) => ['MATCHED', 'VERIFIED'].includes(String(d.state || '').toUpperCase()))
+        .map((d) => String(d.docType || '').toUpperCase()),
+    );
+    const isBg = String(inst.kind || '').toUpperCase().includes('BG') || String(inst.kind || '').toUpperCase() === 'SBLC';
+    const requiredForClose = isBg ? ['RELEASE_LETTER', 'CANCELLATION_ADVICE'] : ['BOE', 'FD_RELEASE_ADVICE'];
+    const missing = requiredForClose.filter((dt) => {
+      if (dt === 'RELEASE_LETTER') return !(matchedTypes.has('RELEASE_LETTER') || matchedTypes.has('COMPLETION_CERT') || matchedTypes.has('ORIGINAL_BG_RETURNED'));
+      if (dt === 'CANCELLATION_ADVICE') return !matchedTypes.has('CANCELLATION_ADVICE');
+      return !matchedTypes.has(dt);
+    });
+
+    if (missing.length > 0) {
+      throw new BadRequestException({
+        code: 'PROOF_REQUIRED',
+        rule: 'R11',
+        reason: `Cannot close without MATCHED proof document(s): ${missing.join(', ')}`,
+      });
+    }
+
+    // Tick ONLY the proof-backed checks whose doc is actually MATCHED
+    const proofCheckCodes = isBg ? ['BG_1', 'BG_2', 'BG_3'] : ['LC_1', 'LC_2', 'LC_5'];
+    await this.data.prisma.closureCheck.updateMany({
+      where: { instrumentId: inst.id, itemCode: { in: proofCheckCodes } },
+      data: { done: true, doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
+    });
+
+    const asOfStr = await this.data.getAsOfDate();
+    const amtInr = Number(inst.amountInr || inst.amount || 0);
+    const freedMargin = Number(inst.requiredMarginInr || 0);
+    const cRate = Number(inst.commissionRate || 0);
+    const cFrac = cRate > 0 && cRate < 1 ? cRate : cRate / 100;
+    const yearlyCommAvoided = Math.round(amtInr * cFrac);
+    const noteText = String(body?.note || '').trim() || 'Closed after proof documents matched';
+
+    await this.data.prisma.instrument.update({
+      where: { id: inst.id },
+      data: {
+        status: 'CLOSED',
+        milestone: 'Closed — proof verified',
+        releaseDate: new Date(asOfStr),
+        cancellationDate: new Date(asOfStr),
+      },
+    });
+    await this.data.prisma.moneyReleased.upsert({
+      where: { instrumentId: inst.id },
+      update: { closedOn: new Date(asOfStr), limitFreedInr: amtInr, marginReleasedInr: freedMargin, yearlyCommissionAvoided: yearlyCommAvoided },
+      create: { instrumentId: inst.id, closedOn: new Date(asOfStr), limitFreedInr: amtInr, marginReleasedInr: freedMargin, yearlyCommissionAvoided: yearlyCommAvoided },
+    });
+    await this.data.prisma.blocker.updateMany({
+      where: { dealNo: inst.dealNo, status: 'OPEN' },
+      data: { status: 'RESOLVED', resolvedBy: user.email, resolvedAt: new Date(), resolvedNote: `Closed with MATCHED proof: ${noteText}` },
+    });
+    await this.data.logEvent(
+      user,
+      'CLOSED',
+      'instrument',
+      inst.id.toString(),
+      { status: inst.status },
+      {
+        summary: `Closed with MATCHED proof (${Array.from(matchedTypes).join(', ')}) — freed ₹${(amtInr / 1e7).toFixed(2)} cr limit & ₹${(freedMargin / 1e5).toFixed(2)} L margin FD.`,
+        status: 'CLOSED',
+        matched_docs: Array.from(matchedTypes),
+        note: noteText,
+      },
+      inst.id,
+    );
+
+    return {
+      ok: true,
+      status: 'CLOSED',
+      limit_freed_inr: amtInr,
+      margin_released_inr: freedMargin,
+      yearly_commission_avoided: yearlyCommAvoided,
+      matched_docs: Array.from(matchedTypes),
+      message: `Closed with verified proof — freed ₹${(amtInr / 1e7).toFixed(2)} cr limit`,
+    };
+  }
+
   /** Deploy 2 §C + §B5: Execute a card decision respecting approval_policy (OFF / ABOVE_AMOUNT / ALWAYS). */
   @Post('instruments/:id/decide')
   async decideCardOption(
@@ -2095,54 +2328,17 @@ export class InstrumentsController {
       };
     }
 
-    // OFF or within DoA band -> SELF_CONFIRMED
+    // OFF or within DoA band -> SELF_CONFIRMED (proof-gated: NEVER auto-closes!)
     const asOfStr = await this.data.getAsOfDate();
-    const isClose = ['RELEASE', 'CLOSE_LC', 'LET_LAPSE', 'RETURN_ORIG', 'SEND_CANCEL_REQ'].includes(optCode);
-    if (isClose) {
-      const freedLimit = amtInr;
-      const freedMargin = Number(inst.requiredMarginInr || 0);
-      const cRate = Number(inst.commissionRate || 0);
-      const cFrac = cRate > 0 && cRate < 1 ? cRate : cRate / 100;
-      const yearlyCommAvoided = Math.round(freedLimit * cFrac);
-      await this.data.prisma.instrument.update({
-        where: { id: inst.id },
-        data: { status: 'CLOSED', releaseDate: new Date(asOfStr), cancellationDate: new Date(asOfStr) },
-      });
-      await this.data.prisma.moneyReleased.upsert({
-        where: { instrumentId: inst.id },
-        update: { closedOn: new Date(asOfStr), limitFreedInr: freedLimit, marginReleasedInr: freedMargin, yearlyCommissionAvoided: yearlyCommAvoided },
-        create: { instrumentId: inst.id, closedOn: new Date(asOfStr), limitFreedInr: freedLimit, marginReleasedInr: freedMargin, yearlyCommissionAvoided: yearlyCommAvoided },
-      });
-      await this.data.prisma.blocker.updateMany({
-        where: { dealNo: inst.dealNo, status: 'OPEN' },
-        data: { status: 'RESOLVED', resolvedBy: user.email, resolvedAt: new Date(), resolvedNote: `SELF_CONFIRMED: ${noteText}` },
-      });
-      await this.data.prisma.closureCheck.updateMany({
-        where: { instrumentId: inst.id },
-        data: { done: true, doneBy: user.id ? BigInt(user.id) : null, doneAt: new Date() },
-      });
-      await this.data.logEvent(
-        user,
-        'SELF_CONFIRMED',
-        'instrument',
-        inst.id.toString(),
-        { status: inst.status },
-        { summary: `SELF_CONFIRMED close by ${user.name} — ${noteText}. Freed ₹${(freedLimit / 1e7).toFixed(2)} cr limit & ₹${(freedMargin / 1e5).toFixed(2)} L margin FD.`, status: 'CLOSED', reason: noteText, option_code: optCode },
-        inst.id,
-      );
-      return { ok: true, mode: 'SELF_CONFIRMED', status: 'CLOSED', limit_freed_inr: freedLimit, margin_released_inr: freedMargin, policy, message: `SELF_CONFIRMED — Closed and freed ₹${(freedLimit / 1e7).toFixed(2)} cr` };
-    }
-
-    await this.data.logEvent(
-      user,
-      'SELF_CONFIRMED',
-      'instrument',
-      inst.id.toString(),
-      null,
-      { summary: `SELF_CONFIRMED ${optCode.replace(/_/g, ' ')} by ${user.name} — ${noteText}`, reason: noteText, option_code: optCode },
-      inst.id,
-    );
-    return { ok: true, mode: 'SELF_CONFIRMED', status: inst.status, policy, message: `SELF_CONFIRMED — ${optCode.replace(/_/g, ' ')}` };
+    const res = await this.executeOption(inst, optCode, user, noteText, asOfStr, 'SELF_CONFIRMED');
+    return {
+      ok: true,
+      mode: 'SELF_CONFIRMED',
+      status: res.status,
+      milestone: res.milestone,
+      policy,
+      message: res.message,
+    };
   }
 
   /** Deploy 2 §B5: Approver link / side panel detail endpoint (no login required in demo). */
@@ -2169,7 +2365,7 @@ export class InstrumentsController {
     });
   }
 
-  /** Deploy 2 §C: Approver decides Approve / Return with note; logs APPROVED_BY / RETURNED_BY. */
+  /** Deploy 2 §C: Approver decides Approve / Return with note; APPROVE executes the option, RETURN keeps note on card. */
   @Post('approvals/:token/decide')
   async decideApprovalByToken(
     @Param('token') token: string,
@@ -2180,8 +2376,10 @@ export class InstrumentsController {
     if (!match) throw new NotFoundException('Approval request not found');
     const pl = (match.payload || {}) as Record<string, unknown>;
     const approverName = String(pl.approver_name || 'Vikram Mehta');
+    const optCode = String(pl.option_code || match.proposalType || '').toUpperCase();
     const isApprove = String(body?.decision || '').toUpperCase() === 'APPROVE';
     const noteText = String(body?.note || '').trim() || (isApprove ? 'Approved' : 'Returned for clarification');
+
     await this.data.prisma.agentProposal.update({
       where: { id: match.id },
       data: {
@@ -2190,15 +2388,42 @@ export class InstrumentsController {
         reviewedAt: new Date(),
       },
     });
-    const evType = isApprove ? 'APPROVED_BY' : 'RETURNED_BY';
+
     const aprActor = { id: 'approver-1', email: approverName, name: approverName, role: 'APPROVER', profit_centers: [] };
+    if (isApprove && match.instrumentId) {
+      const inst = await this.data.prisma.instrument.findUnique({ where: { id: match.instrumentId } });
+      if (inst) {
+        const asOfStr = await this.data.getAsOfDate();
+        const execRes = await this.executeOption(inst, optCode, aprActor, noteText, asOfStr, 'APPROVED_BY');
+        return {
+          ok: true,
+          status: 'APPROVED',
+          event_type: 'APPROVED_BY',
+          approver: approverName,
+          note: noteText,
+          instrument_status: execRes.status,
+          milestone: execRes.milestone,
+          message: execRes.message,
+        };
+      }
+    }
+
+    if (!isApprove && match.instrumentId) {
+      const returnFlag = `Returned by ${approverName}: ${noteText}`;
+      await this.data.prisma.instrument.update({
+        where: { id: match.instrumentId },
+        data: { milestone: returnFlag },
+      });
+    }
+
+    const evType = isApprove ? 'APPROVED_BY' : 'RETURNED_BY';
     await this.data.logEvent(
       aprActor as any,
       evType,
       'instrument',
       match.instrumentId ? match.instrumentId.toString() : String(pl.deal_no || match.id),
       { approval_status: 'PENDING' },
-      { summary: `${evType} ${approverName} — ${noteText}`, approver: approverName, note: noteText, option_code: pl.option_code },
+      { summary: `${evType} ${approverName} — ${noteText}`, approver: approverName, note: noteText, option_code: optCode },
       match.instrumentId || undefined,
     );
     return {

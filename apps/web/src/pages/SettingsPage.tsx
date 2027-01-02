@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { Locked, Renew, Security, UserAvatar } from '@carbon/icons-react';
 import { apiFetch } from '../api/client';
 import { SessionUser } from '../components/AuthView';
+import { formatRole } from '../utils/format';
 
 type SettingsTab = 'workspace' | 'sources';
 
@@ -172,7 +173,7 @@ export const SettingsPage: React.FC<{
               <div style={{ display: 'grid', gap: 8, fontSize: 13 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 6, borderBottom: '1px solid var(--m-border)' }}>
                   <span style={{ color: 'var(--m-muted)' }}>Role</span>
-                  <strong>{user.role.replace('_', ' ')}</strong>
+                  <strong>{formatRole(user.role)}</strong>
                 </div>
                 {user.companyCode && (
                   <div style={{ display: 'flex', justifyContent: 'space-between', paddingBottom: 6, borderBottom: '1px solid var(--m-border)' }}>
@@ -188,7 +189,7 @@ export const SettingsPage: React.FC<{
 
             <div className="card">
               <h3 className="card-title">Users</h3>
-              <p className="card-sub" style={{ marginBottom: 12 }}>One working login (Treasury) + approver by link (no login).</p>
+              <p className="card-sub" style={{ marginBottom: 12 }}>One working login (Treasury) + approval by link (no login).</p>
               <div style={{ display: 'grid', gap: 8 }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, paddingBottom: 6, borderBottom: '1px solid var(--m-border)' }}>
                   <div>
@@ -202,7 +203,7 @@ export const SettingsPage: React.FC<{
                     <div style={{ fontWeight: 500 }}>{settings.approver_name || 'Vikram Mehta'}</div>
                     <div style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>Approval link / side panel · no login</div>
                   </div>
-                  <span className="m-chip m-chip-neutral">Approver</span>
+                  <span className="m-chip m-chip-neutral">Vikram Mehta</span>
                 </div>
               </div>
             </div>
@@ -247,7 +248,7 @@ export const SettingsPage: React.FC<{
                 />
               </div>
               <div>
-                <div className="card-sub" style={{ marginBottom: 4 }}>Approver name</div>
+                <div className="card-sub" style={{ marginBottom: 4 }}>Designated reviewer</div>
                 <input
                   className="m-input"
                   type="text"

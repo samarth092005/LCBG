@@ -308,21 +308,55 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
         <div>
           <h1 className="page-h1">Action Queue</h1>
           <p className="page-sub">
-            {openAlerts.length} open alerts · {openBlockers.length} blockers · {pendingApprovals.length} pending approvals · {exceptions.length} daily exceptions
+            {openAlerts.length} Treasury (you) · {openBlockers.length} Bank · {pendingApprovals.length} Vikram Mehta · {exceptions.length} daily exceptions
           </p>
         </div>
+      </div>
+
+      {/* Deploy 2 §F: Grouped by owner — Treasury (you) / Bank / Vikram Mehta */}
+      <div className="kpi-sub-grid" style={{ marginBottom: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
+        <button
+          type="button"
+          className="mini-kpi"
+          style={{ textAlign: 'left', cursor: 'pointer', border: tab === 'alerts' ? '1.5px solid var(--m-accent)' : undefined }}
+          onClick={() => setTab('alerts')}
+        >
+          <div className="card-sub">Treasury (you)</div>
+          <div className="mini-kpi-val" style={{ fontSize: 22 }}>{openAlerts.length}</div>
+          <div className="card-sub">Open decisions &amp; checks</div>
+        </button>
+        <button
+          type="button"
+          className="mini-kpi"
+          style={{ textAlign: 'left', cursor: 'pointer', border: tab === 'blockers' ? '1.5px solid var(--m-accent)' : undefined }}
+          onClick={() => setTab('blockers')}
+        >
+          <div className="card-sub">Bank</div>
+          <div className="mini-kpi-val" style={{ fontSize: 22 }}>{openBlockers.length}</div>
+          <div className="card-sub">Pending bank items &amp; chases</div>
+        </button>
+        <button
+          type="button"
+          className="mini-kpi"
+          style={{ textAlign: 'left', cursor: 'pointer', border: tab === 'approvals' ? '1.5px solid var(--m-accent)' : undefined }}
+          onClick={() => setTab('approvals')}
+        >
+          <div className="card-sub">Vikram Mehta</div>
+          <div className="mini-kpi-val" style={{ fontSize: 22 }}>{pendingApprovals.length}</div>
+          <div className="card-sub">Waiting for approval</div>
+        </button>
       </div>
 
       {/* Single unified tab row */}
       <div className="subtabs">
         <button type="button" className={`subtab ${tab === 'alerts' ? 'active' : ''}`} onClick={() => setTab('alerts')}>
-          Alerts ({openAlerts.length})
+          Treasury (you) ({openAlerts.length})
         </button>
         <button type="button" className={`subtab ${tab === 'blockers' ? 'active' : ''}`} onClick={() => setTab('blockers')}>
-          Blockers ({openBlockers.length})
+          Bank ({openBlockers.length})
         </button>
         <button type="button" className={`subtab ${tab === 'approvals' ? 'active' : ''}`} onClick={() => setTab('approvals')}>
-          Approvals ({pendingApprovals.length})
+          Vikram Mehta ({pendingApprovals.length})
         </button>
         <button type="button" className={`subtab ${tab === 'exceptions' ? 'active' : ''}`} onClick={() => setTab('exceptions')}>
           Exceptions ({exceptions.length})
@@ -432,7 +466,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
               <option value="all">All groups</option>
               <option value="overdue">Overdue</option>
               <option value="week">Due soon</option>
-              <option value="decisions">Approver Decisions</option>
+              <option value="decisions">Vikram Mehta Decisions</option>
               <option value="data">Data issues</option>
             </select>
             <select className="m-select" value={sev} onChange={(e) => setSev(e.target.value)} style={{ width: 'auto' }}>
@@ -666,7 +700,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                 <textarea
                   className="m-textarea"
                   rows={3}
-                  placeholder="Tell the maker what needs to be fixed or uploaded…"
+                  placeholder="Tell Treasury what needs to be fixed or uploaded…"
                   value={returnNote}
                   onChange={(e) => setReturnNote(e.target.value)}
                 />
@@ -678,7 +712,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                     disabled={busy || returnNote.trim().length < 3}
                     onClick={() => handleApproval(returnTarget.id, 'reject', returnNote.trim())}
                   >
-                    Return to Maker
+                    Return to Treasury
                   </button>
                 </div>
               </div>
@@ -720,7 +754,7 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
                               <button type="button" className="m-btn m-btn-ghost m-btn-sm" disabled={busy} onClick={() => { setReturnNote(''); setReturnTarget({ id: p.id, summary: p.summary }); }}>Return</button>
                             </div>
                           ) : (
-                            <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>Awaiting CFO</span>
+                            <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>Waiting for Vikram Mehta</span>
                           )
                         ) : (
                           <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>{p.reviewed_by || 'Reviewed'}</span>

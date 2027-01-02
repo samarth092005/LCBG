@@ -144,7 +144,7 @@ export const InstrumentDetailPage: React.FC<{
     let s1 = '';
     let s2 = '';
     let nextAct = 'No action needed today';
-    let nextOwner = 'MAKER';
+    let nextOwner = 'Treasury';
     let nextDue = inst.end_date ? formatDate(inst.end_date) : '—';
     let cta: { label: string; onClick: () => void } | null = null;
     let waitNote = '';
@@ -161,7 +161,7 @@ export const InstrumentDetailPage: React.FC<{
       s1 = `This guarantee's claim period ended on ${formatDate(inst.claim_expiry_date)} (${Math.abs(dClaim || 0)} days ago), but it is still open at ${bankName}.`;
       s2 = `${amtShort} of limit and ${marginShort} margin are blocked${wastedInr > 0 ? `, and ${formatInrExact(wastedInr)} in commission (incl. GST) has been wasted since claim expiry.` : '.'}`;
       nextAct = `Send cancellation request to ${bankName}`;
-      nextOwner = 'MAKER';
+      nextOwner = 'Treasury';
       nextDue = 'Today';
       cta = { label: 'Open draft letter', onClick: () => openLetter('CANCELLATION') };
       waitNote = `${bankName} — cancellation advice. Once the bank confirms, ${marginShort} margin returns and ${amtShort} limit is freed.`;
@@ -170,16 +170,16 @@ export const InstrumentDetailPage: React.FC<{
       s1 = `Release has been received, so this ${isBg ? 'guarantee' : 'LC'} is ready to close at ${bankName}.`;
       s2 = `${amtShort} limit and ${marginShort} margin stay blocked until bank cancellation arrives.`;
       nextAct = `Follow up cancellation advice from ${bankName}`;
-      nextOwner = 'MAKER';
+      nextOwner = 'Treasury';
       nextDue = 'this week';
       cta = { label: 'Open draft letter', onClick: () => openLetter('CANCELLATION') };
       waitNote = `${bankName} — final cancellation advice.`;
     } else if (inst.status === 'INVOKED') {
       tone = 'red';
       s1 = `A demand or invocation has been raised on this ${amtShort} guarantee.`;
-      s2 = `Immediate review is required with legal, treasury and the CFO.`;
+      s2 = `Immediate review is required with legal and treasury.`;
       nextAct = 'Decide extend vs pay';
-      nextOwner = 'CFO & Legal';
+      nextOwner = 'Treasury & Legal';
       nextDue = 'today';
       waitNote = 'Us — decision on the invocation demand.';
     } else if (isReceivedBg && !(inst.docs || []).includes('BANK_VERIFICATION')) {
@@ -206,7 +206,7 @@ export const InstrumentDetailPage: React.FC<{
         ? `Funds must be in the ${bankName} account before maturity. After payment, submit the Bill of Entry to close the import entry.`
         : `Upload the bank acceptance advice before releasing funds so the payment proof matches the deal.`;
       nextAct = hasAcceptanceProof ? `Arrange funds for ${formatDate(inst.maturity_date)}` : `Upload bank acceptance proof`;
-      nextOwner = 'MAKER';
+      nextOwner = 'Treasury';
       nextDue = formatDate(inst.maturity_date);
       waitNote = hasAcceptanceProof
         ? `Us — fund the ${bankName} account before maturity.`
@@ -216,7 +216,7 @@ export const InstrumentDetailPage: React.FC<{
       s1 = `This guarantee passed its validity date (${formatDate(inst.end_date)}) and is inside the claim period until ${formatDate(inst.claim_expiry_date)} (${dClaim} days left).`;
       s2 = `${amtShort} limit and ${marginShort} margin remain locked until the claim period ends or the original is returned.`;
       nextAct = 'Collect original or release letter';
-      nextOwner = 'MAKER';
+      nextOwner = 'Treasury';
       nextDue = formatDate(inst.claim_expiry_date);
       cta = { label: 'Open draft letter', onClick: () => openLetter('CANCELLATION') };
       waitNote = `${inst.counterparty_name} — return original BG or release letter.`;
@@ -232,17 +232,17 @@ export const InstrumentDetailPage: React.FC<{
     } else if (inst.status === 'REQUESTED' || inst.status === 'IN_APPROVAL') {
       tone = 'amber';
       s1 = `This ${amtShort} ${isBg ? 'guarantee' : 'letter of credit'} request is awaiting Gate 1 (Creation) approval.`;
-      s2 = `Once approved by an APPROVER, it moves to "Approved — create in SAP" and waits for the bank issue advice.`;
+      s2 = `Once approved by Vikram Mehta, it moves to "Approved — create in SAP" and waits for the bank issue advice.`;
       nextAct = 'Await Gate 1 approval';
-      nextOwner = 'APPROVER';
+      nextOwner = 'Vikram Mehta';
       nextDue = 'Pending';
-      waitNote = 'Action Queue — different APPROVER must review and approve creation.';
+      waitNote = 'Action Queue — Vikram Mehta reviews and approves creation.';
     } else if (inst.status === 'APPROVED_CREATE_IN_SAP') {
       tone = 'amber';
       s1 = `This ${amtShort} ${isBg ? 'guarantee' : 'letter of credit'} request is approved and ready to create in SAP.`;
       s2 = `After ${bankName} issues it, upload the issue advice (MT700 / BG scan) and record the ISSUED event.`;
       nextAct = `Open at ${bankName} & upload issue advice`;
-      nextOwner = 'MAKER';
+      nextOwner = 'Treasury';
       nextDue = 'Pending';
       waitNote = `${bankName} — issue advice / MT700 needed to activate.`;
     } else if (inst.status === 'PAID') {
@@ -252,7 +252,7 @@ export const InstrumentDetailPage: React.FC<{
         ? `Complete remaining closure checks and obtain bank cancellation.`
         : `Ensure Bill of Entry (IDPMS) is uploaded and margin FD release is recorded to close the LC.`;
       nextAct = isBg ? 'Complete closure checks' : 'Upload Bill of Entry & close LC';
-      nextOwner = 'MAKER';
+      nextOwner = 'Treasury';
       nextDue = 'Before closure';
       waitNote = 'Payment completed — remaining compliance & margin release pending.';
     } else if (inst.status === 'DATA_ISSUE') {
@@ -260,7 +260,7 @@ export const InstrumentDetailPage: React.FC<{
       s1 = `Key information is missing or invalid on this deal (for example, claim expiry date).`;
       s2 = `Fix the data before relying on its limit or closure status.`;
       nextAct = 'Complete missing fields';
-      nextOwner = 'MAKER';
+      nextOwner = 'Treasury';
       nextDue = 'Today';
       waitNote = 'Treasury — enter missing data under Technical tab.';
     } else {
@@ -268,7 +268,7 @@ export const InstrumentDetailPage: React.FC<{
       s1 = `This ${amtShort} ${isBg ? (BG_TYPE_WORDS[inst.bg_type] || '').toLowerCase() + ' guarantee' : 'letter of credit'} is active at ${bankName} until ${formatDate(inst.end_date)}${dEnd > 0 ? ` (${dEnd} days left)` : ''}.`;
       s2 = `${isBg ? `${marginShort} margin is held in FD${inst.claim_expiry_date ? ` and claims are allowed until ${formatDate(inst.claim_expiry_date)}` : ''}.` : ''}`;
       nextAct = inst.card?.headline || (dEnd > 30 ? 'Review 30 days before expiry' : 'Review expiry decision');
-      nextOwner = 'MAKER';
+      nextOwner = 'Treasury';
       nextDue = formatDate(inst.end_date);
       cta = null;
       waitNote = inst.card?.why || '';
@@ -428,6 +428,41 @@ export const InstrumentDetailPage: React.FC<{
                           : ''}
                     </button>
                   ))}
+                </div>
+              )}
+              {inst.status !== 'CLOSED' && inst.status !== 'RELEASED' && (
+                (String(inst.milestone || '').toLowerCase().includes('awaiting bank cancellation') ||
+                 (Array.isArray(inst.uploaded_documents) &&
+                  inst.uploaded_documents.some((d: any) => d.doc_type === 'RELEASE_LETTER' && ['MATCHED', 'VERIFIED'].includes(String(d.state || d.status || '').toUpperCase())) &&
+                  inst.uploaded_documents.some((d: any) => d.doc_type === 'CANCELLATION_ADVICE' && ['MATCHED', 'VERIFIED'].includes(String(d.state || d.status || '').toUpperCase()))))
+              ) && (
+                <div style={{ marginTop: '0.6rem', display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="m-btn m-btn-primary m-btn-sm"
+                    onClick={async () => {
+                      try {
+                        const res = await apiFetch(`/instruments/${id}/confirm-close`, user.email, {
+                          method: 'POST',
+                          body: JSON.stringify({ note: 'Closed from case card after proof documents matched' }),
+                        });
+                        onToast(res.message || 'Closed with verified proof');
+                        load();
+                      } catch (e: unknown) {
+                        onToast(e instanceof Error ? e.message : 'Required proof documents not matched yet');
+                      }
+                    }}
+                  >
+                    Confirm &amp; Close (Proof Verified)
+                  </button>
+                  <span style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>
+                    Requires MATCHED release letter &amp; bank cancellation advice.
+                  </span>
+                </div>
+              )}
+              {inst.milestone && (
+                <div className="card-sub" style={{ marginTop: 6, fontWeight: 500, color: String(inst.milestone).startsWith('Returned by') ? 'var(--m-rose)' : 'var(--m-accent)' }}>
+                  Status update: {inst.milestone}
                 </div>
               )}
             </div>
@@ -663,9 +698,9 @@ export const InstrumentDetailPage: React.FC<{
                         ? 'File uploaded — record cancellation event'
                         : 'Bank cancellation advice missing'}
                   <br />
-                  2. Step 1 (Maker): {ownerBy ? `Confirmed by ${ownerBy} ✓` : 'Pending confirmation'}
+                  2. Step 1 (Treasury): {ownerBy ? `Confirmed by ${ownerBy} ✓` : 'Pending confirmation'}
                   <br />
-                  3. Step 2 (Approver): {inst.uc1_workflow?.treasury_approved_by ? `Closed by ${inst.uc1_workflow.treasury_approved_by} ✓` : 'Pending approval (R11)'}
+                  3. Step 2 (Vikram Mehta): {inst.uc1_workflow?.treasury_approved_by ? `Closed by ${inst.uc1_workflow.treasury_approved_by} ✓` : 'Pending approval (R11)'}
                 </div>
 
                 {pendingCancelEvent && (
@@ -808,7 +843,7 @@ export const InstrumentDetailPage: React.FC<{
                   )}
                   {!hasCancelAdvice && latestCancelUpload && !pendingCancelEvent && isApprover && (
                     <span style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>
-                      Waiting for MAKER to click &ldquo;Record Cancellation Event&rdquo; (so you can confirm it).
+                      Waiting for Treasury to click &ldquo;Record Cancellation Event&rdquo; (so you can confirm it).
                     </span>
                   )}
                   {user.role === 'MAKER' && !ownerBy && (
@@ -817,7 +852,7 @@ export const InstrumentDetailPage: React.FC<{
                       className="m-btn m-btn-soft m-btn-sm"
                       onClick={() => apiFetch(`/instruments/${id}/uc1-signoff`, user.email, { method: 'POST', body: JSON.stringify({ step: 'OWNER_CONFIRM' }) }).then(() => { onToast('Step 1 confirmation saved. Different APPROVER required for Step 2.'); load(); }).catch((e) => onToast(e.message))}
                     >
-                      Step 1: Confirm Complete (Maker)
+                      Step 1: Confirm Complete (Treasury)
                     </button>
                   )}
                   {isApprover && (
@@ -833,12 +868,12 @@ export const InstrumentDetailPage: React.FC<{
                   )}
                   {sameUser && (
                     <span style={{ fontSize: 11.5, color: 'var(--m-rose)' }}>
-                      You completed Step 1 — a different APPROVER must approve Step 2.
+                      You completed Step 1 — Vikram Mehta must approve Step 2.
                     </span>
                   )}
                   {user.role === 'VIEWER' && (
                     <span style={{ fontSize: 12, color: 'var(--m-muted)' }}>
-                      Step 1 requires MAKER; Step 2 requires APPROVER (different user).
+                      Step 1 requires Treasury; Step 2 requires Vikram Mehta.
                     </span>
                   )}
                 </div>
@@ -1466,7 +1501,7 @@ export const InstrumentDetailPage: React.FC<{
               </div>
 
               <div className="m-field" style={{ marginBottom: '0.4rem' }}>
-                <label className="m-label">Reason or note for Approver (optional)</label>
+                <label className="m-label">Reason or note for Vikram Mehta (optional)</label>
                 <textarea
                   className="m-textarea"
                   rows={3}

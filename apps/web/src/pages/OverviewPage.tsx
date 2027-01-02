@@ -20,6 +20,7 @@ export const OverviewPage: React.FC<{
 }> = ({ user, onNavigate }) => {
   const [data, setData] = useState<any>(null);
   const [topBlocked, setTopBlocked] = useState<any[]>([]);
+  const [needsYou, setNeedsYou] = useState<any[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -27,7 +28,8 @@ export const OverviewPage: React.FC<{
     Promise.allSettled([
       apiFetch('/dashboard/summary', user.email),
       apiFetch('/instruments', user.email),
-    ]).then(([sumRes, instRes]) => {
+      apiFetch('/alerts', user.email),
+    ]).then(([sumRes, instRes, alertRes]) => {
       if (sumRes.status === 'fulfilled') {
         setData(sumRes.value);
       } else {
@@ -40,6 +42,19 @@ export const OverviewPage: React.FC<{
           .sort((a, b) => Number(b.amount_inr || 0) - Number(a.amount_inr || 0))
           .slice(0, 5);
         setTopBlocked(candidates);
+      }
+      if (alertRes.status === 'fulfilled') {
+        const seen = new Set<string>();
+        const openTreasury = (alertRes.value?.rows || [])
+          .filter((a: any) => a.status === 'OPEN')
+          .filter((a: any) => {
+            const key = `${a.deal_no || a.instrument_id || a.id}:${a.rule_id || a.title || ''}`;
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          })
+          .slice(0, 5);
+        setNeedsYou(openTreasury);
       }
     });
   }, [user.email]);
@@ -185,51 +200,61 @@ export const OverviewPage: React.FC<{
         </div>
       )}
 
-      {/* PW-10: CFO Summary & Queue by Owner */}
+      {/* Deploy 2 §G: 4 Money Numbers + Needs You Today (top 5) */}
       {data.cfoSummary && (
-        <div className="card" style={{ marginBottom: '1.25rem', padding: '0.9rem 1.15rem' }}>
-          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '0.65rem' }}>
+        <div className="card" style={{ marginBottom: '1.25rem', padding: '0.95rem 1.15rem' }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', marginBottom: '0.75rem' }}>
             <div>
-              <div style={{ fontSize: 13, fontWeight: 600 }}>CFO View · Decisions &amp; Queue by Owner</div>
+              <div style={{ fontSize: 13.5, fontWeight: 600 }}>Money Summary &amp; Needs You Today</div>
               <div className="card-sub">
                 {data.cfoSummary.pendingDecisions} pending decision{data.cfoSummary.pendingDecisions === 1 ? '' : 's'} waiting on Vikram Mehta
               </div>
             </div>
-            {user.role === 'APPROVER' && (
-              <button
-                type="button"
-                className="m-btn m-btn-ghost m-btn-sm"
-                onClick={async () => {
-                  try {
-                    const res = await apiFetch('/admin/demo/advance-clock', user.email, {
-                      method: 'POST',
-                      body: JSON.stringify({ days: 7 }),
-                    });
-                    alert(`Clock moved to ${res.as_of}. ${res.moved_count} open case(s) triggered.`);
-                  } catch (e: unknown) {
-                    alert(e instanceof Error ? e.message : 'Clock advance failed');
-                  }
-                }}
-              >
-                Advance clock +7d
-              </button>
+            <button type="button" className="m-btn m-btn-ghost m-btn-sm" onClick={() => onNavigate('/alerts')}>
+              Open Action Queue →
+            </button>
+          </div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: '0.85rem', fontSize: 12.5, paddingBottom: '0.8rem', borderBottom: '1px solid var(--m-border)' }}>
+            <div>
+              <div className="card-sub">Limit used</div>
+              <strong className="mono" style={{ fontSize: 16 }}>{formatInrShort(data.cfoSummary.limitUsedInr || openTotal)}</strong>
+            </div>
+            <div>
+              <div className="card-sub">Margin blocked</div>
+              <strong className="mono" style={{ fontSize: 16 }}>{formatInrShort(data.cfoSummary.marginBlockedInr)}</strong>
+            </div>
+            <div>
+              <div className="card-sub">Commission on dead BGs</div>
+              <strong className="mono" style={{ fontSize: 16, color: 'var(--m-rose)' }}>{formatInrShort(data.cfoSummary.deadBgCommissionInr)}</strong>
+            </div>
+            <div>
+              <div className="card-sub">Freed this month</div>
+              <strong className="mono" style={{ fontSize: 16, color: 'var(--m-ok)' }}>{formatInrShort(data.cfoSummary.freedThisMonthInr)}</strong>
+            </div>
+          </div>
+          <div style={{ marginTop: '0.75rem' }}>
+            <div className="card-sub" style={{ fontWeight: 600, marginBottom: '0.4rem' }}>Needs you today (top 5)</div>
+            {needsYou.length === 0 ? (
+              <div className="card-sub">No open items requiring action today.</div>
+            ) : (
+              <div style={{ display: 'grid', gap: '0.35rem' }}>
+                {needsYou.map((it: any) => (
+                  <button
+                    key={`${it.id}-${it.deal_no || ''}`}
+                    type="button"
+                    className="m-btn m-btn-ghost m-btn-sm"
+                    style={{ justifyContent: 'space-between', width: '100%', padding: '0.4rem 0.6rem', border: '1px solid var(--m-border)', borderRadius: 6 }}
+                    onClick={() => onNavigate(it.instrument_id ? `/instruments/${it.instrument_id}` : '/alerts')}
+                  >
+                    <span style={{ textAlign: 'left', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      <strong>{it.bank_ref_no || it.deal_no || 'Case'}</strong> — {it.message || it.title || it.rule_id}
+                    </span>
+                    <span style={{ fontSize: 11.5, color: 'var(--m-accent)', flexShrink: 0, marginLeft: 8 }}>Open →</span>
+                  </button>
+                ))}
+              </div>
             )}
           </div>
-          <div style={{ display: 'flex', flexWrap: 'wrap', gap: '1.5rem', fontSize: 12.5 }}>
-            <span>Limit used: <strong className="mono">{formatInrShort(data.cfoSummary.limitUsedInr || openTotal)}</strong></span>
-            <span>Limit stuck in dead BGs: <strong className="mono">{formatInrShort(data.cfoSummary.limitTiedUpInr)}</strong></span>
-            <span>Margin blocked: <strong className="mono">{formatInrShort(data.cfoSummary.marginBlockedInr)}</strong></span>
-            <span>Dead BG comm.: <strong className="mono" style={{ color: 'var(--m-rose)' }}>{formatInrShort(data.cfoSummary.deadBgCommissionInr)}</strong></span>
-            <span>Freed YTD: <strong className="mono">{formatInrShort(data.cfoSummary.freedThisMonthInr)}</strong></span>
-          </div>
-          {data.queueByActor && (
-            <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.75rem', marginTop: '0.65rem', fontSize: 11.5, color: 'var(--m-muted)' }}>
-              <span>Bank: <strong>{(data.queueByActor.BANK || []).length}</strong></span>
-              <span>Counterparty: <strong>{(data.queueByActor.COUNTERPARTY || []).length}</strong></span>
-              <span>Our team: <strong>{(data.queueByActor.OUR_TEAM || []).length}</strong></span>
-              <span>Data: <strong>{(data.queueByActor.DATA || []).length}</strong></span>
-            </div>
-          )}
         </div>
       )}
 
