@@ -309,55 +309,21 @@ export const AlertsPage: React.FC<{ user: SessionUser; onToast: (msg: string) =>
         <div>
           <h1 className="page-h1">Action Queue</h1>
           <p className="page-sub">
-            {openAlerts.length} Treasury (you) · {openBlockers.length} Bank · {pendingApprovals.length} Vikram Mehta · {exceptions.length} daily exceptions
+            One clean queue for decisions, bank chases, approvals, and exceptions.
           </p>
         </div>
       </div>
 
-      {/* Deploy 2 §F: Grouped by owner — Treasury (you) / Bank / Vikram Mehta */}
-      <div className="kpi-sub-grid" style={{ marginBottom: '1rem', gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))' }}>
-        <button
-          type="button"
-          className="mini-kpi"
-          style={{ textAlign: 'left', cursor: 'pointer', border: tab === 'alerts' ? '1.5px solid var(--m-accent)' : undefined }}
-          onClick={() => setTab('alerts')}
-        >
-          <div className="card-sub">Treasury (you)</div>
-          <div className="mini-kpi-val" style={{ fontSize: 22 }}>{openAlerts.length}</div>
-          <div className="card-sub">Open decisions &amp; checks</div>
-        </button>
-        <button
-          type="button"
-          className="mini-kpi"
-          style={{ textAlign: 'left', cursor: 'pointer', border: tab === 'blockers' ? '1.5px solid var(--m-accent)' : undefined }}
-          onClick={() => setTab('blockers')}
-        >
-          <div className="card-sub">Bank</div>
-          <div className="mini-kpi-val" style={{ fontSize: 22 }}>{bankQueueAlerts.length + openBlockers.length}</div>
-          <div className="card-sub">Pending bank items &amp; chases</div>
-        </button>
-        <button
-          type="button"
-          className="mini-kpi"
-          style={{ textAlign: 'left', cursor: 'pointer', border: tab === 'approvals' ? '1.5px solid var(--m-accent)' : undefined }}
-          onClick={() => setTab('approvals')}
-        >
-          <div className="card-sub">Vikram Mehta</div>
-          <div className="mini-kpi-val" style={{ fontSize: 22 }}>{pendingApprovals.length}</div>
-          <div className="card-sub">Waiting for approval</div>
-        </button>
-      </div>
-
-      {/* Single unified tab row */}
+      {/* Single unified tab row (removed noisy 3 KPI summary boxes) */}
       <div className="subtabs">
         <button type="button" className={`subtab ${tab === 'alerts' ? 'active' : ''}`} onClick={() => setTab('alerts')}>
-          Treasury (you) ({openAlerts.length})
+          Needs action ({openAlerts.length})
         </button>
         <button type="button" className={`subtab ${tab === 'blockers' ? 'active' : ''}`} onClick={() => setTab('blockers')}>
-          Bank ({openBlockers.length})
+          Waiting on bank ({openBlockers.length})
         </button>
         <button type="button" className={`subtab ${tab === 'approvals' ? 'active' : ''}`} onClick={() => setTab('approvals')}>
-          Vikram Mehta ({pendingApprovals.length})
+          Pending approval ({pendingApprovals.length})
         </button>
         <button type="button" className={`subtab ${tab === 'exceptions' ? 'active' : ''}`} onClick={() => setTab('exceptions')}>
           Exceptions ({exceptions.length})

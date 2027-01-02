@@ -108,7 +108,10 @@ export class AlertsController {
       if (EXCLUDED_OPEN.has(st)) continue;
       const flag = String(inst.milestone || '').trim();
       const flagLow = flag.toLowerCase();
-      const ref = String(inst.bankRefNo || inst.dealNo);
+      const rawRef = String(inst.bankRefNo || inst.dealNo);
+      const ref = rawRef.startsWith('SC-')
+        ? `REQ-2027-${String(inst.dealNo || inst.id || '').replace(/\D/g, '').padStart(4, '0').slice(-4)}`
+        : rawRef;
       const isPendingApproval = pendingInstIds.has(String(inst.id)) || st === 'IN_APPROVAL';
       const isBankWaiting =
         flagLow.includes('awaiting bank') ||

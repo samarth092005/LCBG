@@ -264,6 +264,14 @@ export const InstrumentDetailPage: React.FC<{
       nextOwner = 'Treasury';
       nextDue = 'Today';
       waitNote = 'Treasury — enter missing data under Technical tab.';
+    } else if (inst.status === 'EXPIRED') {
+      tone = 'red';
+      s1 = `This ${amtShort} ${isBg ? 'guarantee' : 'letter of credit'} expired on ${formatDate(inst.end_date)} and is still open at ${bankName}.`;
+      s2 = `${amtShort} limit and ${marginShort} margin remain blocked until closure proof is received.`;
+      nextAct = 'Close to release limit & margin';
+      nextOwner = 'Treasury';
+      nextDue = 'Overdue';
+      waitNote = 'Upload required closure proof to release limit & margin.';
     } else {
       tone = 'green';
       s1 = `This ${amtShort} ${isBg ? (BG_TYPE_WORDS[inst.bg_type] || '').toLowerCase() + ' guarantee' : 'letter of credit'} is active at ${bankName} until ${formatDate(inst.end_date)}${dEnd > 0 ? ` (${dEnd} days left)` : ''}.`;
@@ -457,7 +465,9 @@ export const InstrumentDetailPage: React.FC<{
                     Confirm &amp; Close (Proof Verified)
                   </button>
                   <span style={{ fontSize: 11.5, color: 'var(--m-muted)' }}>
-                    Requires MATCHED release letter &amp; bank cancellation advice.
+                    {view.isBg
+                      ? 'Requires MATCHED release letter & bank cancellation advice.'
+                      : 'Requires MATCHED Bill of Entry & margin release advice.'}
                   </span>
                 </div>
               )}
@@ -950,7 +960,7 @@ export const InstrumentDetailPage: React.FC<{
             <div className="fact-box"><div className="fk">Issued</div><div className="fv">{formatDate(inst.start_date)}</div><div className="fh">opening date</div></div>
             <div className={`fact-box ${view.dMat !== null && view.dMat <= 30 ? 'warn' : ''}`}><div className="fk">Payment due</div><div className="fv">{formatDate(inst.maturity_date)}</div><div className="fh">{view.dMat !== null ? `${view.dMat} days` : 'on sight'}</div></div>
             <div className="fact-box"><div className="fk">LC expiry</div><div className="fv">{formatDate(inst.end_date)}</div><div className="fh">{view.dEnd >= 0 ? `${view.dEnd} days left` : 'expired'}</div></div>
-            <div className="fact-box"><div className="fk">Margin held</div><div className="fv">{view.marginShort}</div><div className="fh">{inst.margin_pct ? `${Math.round(inst.margin_pct * 100)}%` : '—'}</div></div>
+            <div className="fact-box"><div className="fk">Margin held</div><div className="fv">{view.marginShort}</div><div className="fh">{inst.margin_pct ? `${inst.margin_pct > 1 ? Math.round(inst.margin_pct) : Math.round(inst.margin_pct * 100)}%` : '—'}</div></div>
           </>
         )}
       </div>
@@ -1381,87 +1391,25 @@ export const InstrumentDetailPage: React.FC<{
             );
           })()}
           {tab === 'history' && (
-            <div style={{ display: 'grid', gap: '1rem' }}>
-              <div className="card">
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.6rem', gap: 8 }}>
-                  <h4 className="card-title" style={{ margin: 0 }}>Timeline</h4>
-                  {isOperator && (
-                    <button
-                      type="button"
-                      className="m-btn m-btn-ghost m-btn-sm"
-                      onClick={() => setShowRecordEvent((v) => !v)}
-                    >
-                      {showRecordEvent ? 'Hide event form' : '+ Record bank event'}
-                    </button>
-                  )}
-                </div>
-                {isOperator && showRecordEvent && (
-                  <div style={{ marginBottom: '1rem' }}>
-                    <CaseActionsPanel minimal inst={inst} user={user} asOf={view.asOf} onGoDocs={() => setTab('docs')} onReload={load} onToast={onToast} />
-                  </div>
-                )}
-                {(inst.history || []).length === 0 ? <p className="card-sub">No portal edits recorded yet.</p> : inst.history.map((h: any) => (
+            <div className="card">
+              <h4 className="card-title" style={{ margin: '0 0 0.6rem 0' }}>Timeline</h4>
+              {(inst.history || []).length === 0 ? <p className="card-sub">No activity recorded yet.</p> : inst.history.map((h: any) => {
+                const rawActor = String(h.actor_id || 'System');
+                const cleanActor =
+                  rawActor.toLowerCase() === 'cfo@demo.local' || rawActor.toLowerCase() === 'maker@demo.local'
+                    ? 'Amit Kulkarni · Treasury'
+                    : rawActor.replace(/\s*\(Approver\)/gi, '').trim();
+                return (
                   <div key={h.id} style={{ padding: '0.65rem 0', borderBottom: '1px solid var(--m-border)', fontSize: 12.5 }}>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}>
                       <CheckmarkFilled size={13} color="#10b981" /> {String(h.event_type || '').replace(/_/g, ' ').toLowerCase().replace(/\b\w/g, (c) => c.toUpperCase())}
                     </div>
                     <div className="mono" style={{ fontSize: 11, color: 'var(--m-subtle)' }}>
-                      {h.occurred_at ? new Date(h.occurred_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'} · {h.actor_id}
+                      {h.occurred_at ? new Date(h.occurred_at).toLocaleString('en-IN', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) : '—'} · {cleanActor}
                     </div>
                   </div>
-                ))}
-              </div>
-
-              {isOperator && (
-                <details className="card">
-                  <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13.5, userSelect: 'none' }}>
-                    SAP &amp; Technical Details
-                  </summary>
-                  <div className="grid-2" style={{ marginTop: '0.9rem' }}>
-                    <details>
-                      <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: 13, marginBottom: '0.6rem', userSelect: 'none' }}>
-                        Edit references (Bank ref / Margin FD)
-                      </summary>
-                      {view.isBg && (
-                        <div className="m-field"><label className="m-label">Claim expiry date</label><input type="date" className="m-input mono" value={claimEdit} onChange={(e) => setClaimEdit(e.target.value)} /></div>
-                      )}
-                      <div className="m-field"><label className="m-label">Bank reference no</label><input className="m-input mono" value={bankRefEdit} onChange={(e) => setBankRefEdit(e.target.value)} /></div>
-                      {!view.isReceivedBg && (
-                        <div className="m-field"><label className="m-label">Margin FD no</label><input className="m-input mono" value={fdEdit} onChange={(e) => setFdEdit(e.target.value)} /></div>
-                      )}
-                      <button
-                        type="button"
-                        className="m-btn m-btn-primary m-btn-sm"
-                        onClick={() => apiFetch(`/instruments/${id}/portal-fields`, user.email, { method: 'PATCH', body: JSON.stringify({ claim_expiry_date: claimEdit || null, bank_ref_no: bankRefEdit || null, margin_fd_no: fdEdit || null }) }).then(() => { onToast('Saved & logged.'); load(); })}
-                      >
-                        Save fields
-                      </button>
-                    </details>
-                    <div>
-                      <h4 className="card-title" style={{ marginBottom: '0.6rem' }}>SAP details &amp; FI postings</h4>
-                      <div className="mono" style={{ fontSize: 12, color: 'var(--m-muted)', marginBottom: '0.75rem' }}>
-                        Deal no: {inst.deal_no} · Kind: {inst.kind} · v{inst.version_no}
-                      </div>
-                      {postingsErr ? <p className="card-sub">{postingsErr}</p> : (postings || []).length === 0 ? (
-                        <p className="card-sub">
-                          {inst.kind === 'EXPORT_LC' || inst.kind === 'RECEIVED_BG'
-                            ? 'No FI postings expected for this beneficiary deal.'
-                            : 'No FI postings recorded for this deal.'}
-                        </p>
-                      ) : (
-                        <table className="m-table">
-                          <thead><tr><th>FI Doc</th><th>GL</th><th style={{ textAlign: 'right' }}>Amount</th></tr></thead>
-                          <tbody>
-                            {(postings || []).map((p, idx) => (
-                              <tr key={idx}><td className="mono">{p.fi_doc_no}</td><td className="mono">{p.gl_account}</td><td className="num mono">{formatInrExact(p.amount)}</td></tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      )}
-                    </div>
-                  </div>
-                </details>
-              )}
+                );
+              })}
             </div>
           )}
         </>

@@ -853,7 +853,7 @@ export class AdminController {
           }, createdInst.id);
           if (scStatus !== 'REQUESTED') {
             await this.data.logEvent(aprUser as any, 'APPROVAL_GRANTED', 'instrument', createdInst.id.toString(), null, {
-              summary: 'Gate 1 Creation approved by Vikram Mehta (Approver)',
+              summary: 'Gate 1 Creation approved by Vikram Mehta',
               date: startIso,
             }, createdInst.id);
           }

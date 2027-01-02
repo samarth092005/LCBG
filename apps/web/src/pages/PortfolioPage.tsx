@@ -305,7 +305,7 @@ export const PortfolioPage: React.FC<{
                 <th style={{ textAlign: 'right' }}>Amount</th>
                 <th>{subTab === 'lcs' ? 'Expiry' : 'Valid until'}</th>
                 <th>Status</th>
-                <th>Next step</th>
+                <th style={{ textAlign: 'center', width: 64 }}>Info</th>
               </tr>
             </thead>
             <tbody>
@@ -343,35 +343,32 @@ export const PortfolioPage: React.FC<{
                     )}
                   </td>
                   <td>
-                    <div style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                      <StatusPill status={r.status} />
-                      {r.attention_flag && (
-                        <span
-                          title={`${r.attention_flag}${r.deal_no ? ` · ${r.deal_no}` : ''}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onInspect(r);
-                          }}
-                          style={{
-                            display: 'inline-flex',
-                            alignItems: 'center',
-                            justifyContent: 'center',
-                            width: 17,
-                            height: 17,
-                            borderRadius: '50%',
-                            fontSize: 10.5,
-                            fontWeight: 700,
-                            background: 'rgba(245,158,11,0.16)',
-                            color: '#92400e',
-                            cursor: 'help',
-                          }}
-                        >
-                          i
-                        </span>
-                      )}
-                    </div>
+                    <StatusPill status={r.status} />
                   </td>
-                  <td style={{ fontSize: 12, color: r.status === 'OVERDUE_FOR_CLOSURE' || r.status === 'INVOKED' ? 'var(--m-rose)' : 'var(--m-muted)' }}>{plainNextStep(r)}</td>
+                  <td style={{ textAlign: 'center' }}>
+                    <span
+                      title={`Next step: ${plainNextStep(r)}${r.attention_flag ? `\nFlag: ${r.attention_flag}` : ''}${r.deal_no ? `\nRef: ${r.deal_no}` : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onInspect(r);
+                      }}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        width: 22,
+                        height: 22,
+                        borderRadius: '50%',
+                        fontSize: 12,
+                        fontWeight: 700,
+                        background: r.attention_flag ? 'rgba(245,158,11,0.16)' : 'var(--m-surface-muted)',
+                        color: r.attention_flag ? '#92400e' : 'var(--m-muted)',
+                        cursor: 'help',
+                      }}
+                    >
+                      i
+                    </span>
+                  </td>
                 </tr>
               ))}
             </tbody>
